@@ -30,20 +30,19 @@ export function resolveRenderConcurrency({
   memoryBytes = totalmem(),
   freeMemoryBytes = freemem(),
   override = process.env.OPENCHATCUT_RENDER_CONCURRENCY,
+  accelMode,
 } = {}) {
   const count = cpuCount(cores);
   const configured = configuredConcurrency(override, count);
   if (configured !== null) return configured;
   if (count <= 2) return 1;
-  const cpuTarget = Math.round(count * 0.8);
-  // Reserve half of physical RAM for Electron, the OS and other applications;
-  // budget the remainder at ~1.25 GiB per headless render tab.
-  // Installed RAM is not the RAM available to this export. Keep the existing
-  // total-memory cap, but also leave 2 GiB of currently free memory for the OS
-  // and foreground apps. Explicit diagnostic overrides remain explicit.
+  const cpuRatio = accelMode === 'fast' ? 0.85 : accelMode === 'balanced' ? 0.5 : 0.8;
+  const perTabGib = accelMode === 'fast' ? 0.7 : accelMode === 'balanced' ? 0.5 : 1.25;
+  const reserveFreeGib = accelMode === 'fast' ? 0.8 : accelMode === 'balanced' ? 1.0 : 2;
+  const cpuTarget = Math.round(count * cpuRatio);
   const availableBudget = Number.isFinite(freeMemoryBytes) && freeMemoryBytes >= 0
-    ? Math.max(0, freeMemoryBytes - 2 * GIB) : 0;
-  const memoryTarget = Math.max(1, Math.floor(Math.min(memoryBytes * 0.5, availableBudget) / (1.25 * GIB)));
+    ? Math.max(0, freeMemoryBytes - reserveFreeGib * GIB) : 0;
+  const memoryTarget = Math.max(1, Math.floor(Math.min(memoryBytes * 0.5, availableBudget) / (perTabGib * GIB)));
   return Math.max(1, Math.min(MAX_RENDER_CONCURRENCY, cpuTarget, memoryTarget));
 }
 

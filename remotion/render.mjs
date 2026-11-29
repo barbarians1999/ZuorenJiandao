@@ -5,7 +5,7 @@
 // natively and no template porting is needed.
 import { openBrowser, RenderInternals, selectComposition, renderFrames, renderMedia, renderStill } from '@remotion/renderer';
 import path from 'node:path';
-import { cp, mkdir, readdir, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, stat, symlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
   h264FfmpegOverride,
@@ -21,7 +21,13 @@ import { resolveRenderTimeout } from './render-timeout.mjs';
 import { browserExecutable, resolveRenderGlBackend, withAbortableCompositionSelection } from './render-browser.mjs';
 import { nativeOpaqueVideoSources, nativeVideoExperimentEnabled } from './native-video.mjs';
 import { tryDirectCutExport, inspectDirectCutExport } from './direct-cut.mjs';
-import { buildSparseOverlayPlan, inspectOverlayHybridExport, tryOverlayHybridExport } from './overlay-hybrid.mjs';
+import {
+  buildSparseOverlayPlan,
+  computeOpaqueOverlayRanges,
+  inspectOverlayHybridExport,
+  pointInMergedRanges,
+  tryOverlayHybridExport,
+} from './overlay-hybrid.mjs';
 import { localVideoPath } from './native-video.mjs';
 import { summarizeExportPreflight } from '../shared/export-route-plan.mjs';
 import { binariesDirectory, currentRenderConcurrency, remotionFfmpegPath, remotionCancelSignal } from './render-runtime.mjs';
@@ -56,7 +62,14 @@ function directHardwareRenderer(directBinaries, abortSignal) {
 
 /** Render with the selected probed engine, then make a truthful software retry. */
 async function renderMediaOptimized(options) {
-  const { abortSignal, h264Profile, vaapiDevice, offthreadVideoThreads: configuredOffthreadVideoThreads, ...renderOptions } = options;
+  const {
+    abortSignal,
+    h264Profile,
+    vaapiDevice,
+    offthreadVideoThreads: configuredOffthreadVideoThreads,
+    accelMode = 'balanced',
+    ...renderOptions
+  } = options;
   const profile = normalizeH264Profile(renderOptions.codec, h264Profile);
   const hardwareAcceleration = remotionHardwareAcceleration(renderOptions.codec, { encoder: profile?.id });
   const customOverride = profile?.hardware && hardwareAcceleration === 'disable'
@@ -76,7 +89,7 @@ async function renderMediaOptimized(options) {
   const softwareOverride = renderFfmpegOverride();
   const hardwareOptions = {
     ...renderOptions,
-    concurrency: currentRenderConcurrency(),
+    concurrency: currentRenderConcurrency(accelMode),
     offthreadVideoCacheSizeInBytes: renderOptions.offthreadVideoCacheSizeInBytes ?? memorySettings.offthreadVideoCacheSizeInBytes,
     mediaCacheSizeInBytes: renderOptions.mediaCacheSizeInBytes ?? memorySettings.mediaCacheSizeInBytes,
     offthreadVideoThreads: configuredOffthreadVideoThreads ?? memorySettings.offthreadVideoThreads,
@@ -170,6 +183,7 @@ export async function inspectTimelineExportCapabilities(options) {
     fps: options.fps ?? options.state?.fps ?? 30,
     frameRange: options.frameRange,
     scale: options.scale ?? 1,
+    ...(options.mgTimingSummary ? { mgTimingSummary: options.mgTimingSummary } : {}),
     ...(direct
       ? {
         hybridPlan: {
@@ -305,74 +319,287 @@ async function getServeUrl() {
  * @param {number} [args.offthreadVideoThreads] Optional OffthreadVideo decoder limit.
  * @param {string} [args.separateAudioTo] Internal diagnostic PCM sidecar; normal exports keep muxed audio.
  */
-async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgress, signal }) {
+async function collectCompletedOverlayPlates(platesDir, plateFiles) {
+  for (const name of await readdir(platesDir)) {
+    const match = /^plate-(\d+)\.(png|jpe?g)$/i.exec(name);
+    if (!match) continue;
+    const full = path.join(platesDir, name);
+    try {
+      const info = await stat(full);
+      if (info.size > 0) plateFiles.set(Number(match[1]), full);
+    } catch {
+      // Ignore transient/deleted plate files
+    }
+  }
+}
+
+async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgress, signal, accelMode = 'balanced' }) {
+  const preferredGl = resolveRenderGlBackend(process.platform, { accelMode });
   if (!plan.hasOverlays) {
     return {
       spans: [{ from: plan.rangeStart, to: plan.rangeEnd, sampleFrame: null }],
       plateFiles: new Map(),
+      glBackend: preferredGl,
+      glFallback: false,
     };
   }
+  const hasMg = (overlayState.items ?? []).some(
+    (it) => it && it.kind === 'motion-graphic' && !overlayState.tracks?.[it.track]?.hidden && it.pictureDisabled !== true,
+  );
   const excludeRanges = (plan.compatSpans ?? []).map((s) => [s.from, s.to]);
-  if (!plan.hasCaptions) {
+  if (!plan.hasCaptions && !hasMg) {
     const precomputed = buildSparseOverlayPlan(overlayState, plan.rangeStart, plan.rangeEnd, null, excludeRanges);
     if (!precomputed.framesToRender.length) {
-      return { spans: precomputed.spans, plateFiles: new Map() };
+      return { spans: precomputed.spans, plateFiles: new Map(), glBackend: preferredGl, glFallback: false };
     }
   }
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
-  const baseInputProps = { state: overlayState, transparent: true, ...await nativeVideoInput(overlayState, undefined, signal) };
-  const selectionInputProps = plan.hasCaptions
+  const baseInputProps = {
+    state: overlayState,
+    transparent: true,
+    disableAudio: true,
+    ...await nativeVideoInput(overlayState, undefined, signal),
+  };
+  const opaqueRanges = computeOpaqueOverlayRanges(overlayState, plan);
+  const opaqueInputProps = { ...baseInputProps, transparent: false };
+  const needsSpanCollect = plan.hasCaptions || hasMg;
+  const selectionInputProps = needsSpanCollect
     ? { ...baseInputProps, __collectOverlaySpans: { rangeStart: plan.rangeStart, rangeEnd: plan.rangeEnd } }
     : baseInputProps;
   const cancelSignal = remotionCancelSignal(signal);
-  return withAbortableCompositionSelection({
-    signal,
-    selectionOptions: {
-      serveUrl,
-      id: COMPOSITION_ID,
-      inputProps: selectionInputProps,
-      ...resolveRenderMemorySettings(),
-      binariesDirectory: binariesDirectory(),
-      browserExecutable: browserExecutable(),
-      timeoutInMilliseconds: renderTimeoutInMilliseconds(),
-    },
-    run: async (composition, browser) => {
-      const captionSummary = plan.hasCaptions ? composition.props?.__overlayCaptionInfo ?? null : null;
-      const { spans, framesToRender } = buildSparseOverlayPlan(overlayState, plan.rangeStart, plan.rangeEnd, captionSummary, excludeRanges);
-      const plateFiles = new Map();
-      if (!framesToRender.length) return { spans, plateFiles };
+  const selectionCommon = {
+    serveUrl,
+    id: COMPOSITION_ID,
+    inputProps: selectionInputProps,
+    ...resolveRenderMemorySettings(),
+    binariesDirectory: binariesDirectory(),
+    browserExecutable: browserExecutable(),
+    timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+  };
 
-      const overlayConcurrency = framesToRender.length >= 20
-        ? Math.max(currentRenderConcurrency(), 6)
-        : currentRenderConcurrency();
+  let computedSpans = null;
+  let framesToRender = [];
+  const plateFiles = new Map();
+  let glFallback = false;
+  let activeGl = preferredGl;
+
+  const renderFrameList = async (composition, browser, framesList, glMode, offsetCount = 0, totalCount = framesList.length) => {
+    const overlayConcurrency = framesList.length >= 20
+      ? Math.max(currentRenderConcurrency(accelMode), accelMode === 'fast' ? 10 : 8)
+      : currentRenderConcurrency(accelMode);
+    const opaqueFrames = opaqueRanges.length > 0
+      ? framesList.filter((f) => pointInMergedRanges(opaqueRanges, f))
+      : [];
+    const alphaFrames = opaqueRanges.length > 0
+      ? framesList.filter((f) => !pointInMergedRanges(opaqueRanges, f))
+      : framesList;
+    let finishedBefore = offsetCount;
+    const runBatch = async (batchFrames, propsForBatch, imageFormat) => {
+      if (!batchFrames.length) return;
       await renderFrames({
         serveUrl,
         composition,
-        inputProps: baseInputProps,
-        frames: framesToRender,
+        inputProps: propsForBatch,
+        frames: batchFrames,
         outputDir: platesDir,
-        imageFormat: 'png',
+        imageFormat,
+        ...(imageFormat === 'jpeg' ? { jpegQuality: 92 } : {}),
         imageSequencePattern: 'plate-[frame].[ext]',
         muted: true,
         concurrency: overlayConcurrency,
-        chromiumOptions: { gl: resolveRenderGlBackend() },
+        chromiumOptions: { gl: glMode },
         browserExecutable: browserExecutable(),
         puppeteerInstance: browser,
         binariesDirectory: binariesDirectory(),
         cancelSignal,
         timeoutInMilliseconds: renderTimeoutInMilliseconds(),
         onStart: () => {},
-        onFrameUpdate: (rendered) => onPhaseProgress?.(rendered, framesToRender.length),
+        onFrameUpdate: (rendered) => onPhaseProgress?.(finishedBefore + rendered, totalCount),
       });
-      signal?.throwIfAborted();
-      for (const name of await readdir(platesDir)) {
-        const match = /^plate-(\d+)\.png$/i.exec(name);
-        if (match) plateFiles.set(Number(match[1]), path.join(platesDir, name));
+      finishedBefore += batchFrames.length;
+    };
+    await runBatch(opaqueFrames, opaqueInputProps, 'jpeg');
+    await runBatch(alphaFrames, baseInputProps, 'png');
+  };
+
+  try {
+    await withAbortableCompositionSelection({
+      signal,
+      glBackend: preferredGl,
+      selectionOptions: selectionCommon,
+      run: async (composition, browser) => {
+        const captionSummary = plan.hasCaptions ? composition.props?.__overlayCaptionInfo ?? null : null;
+        const mgSummary = hasMg ? composition.props?.__overlayMgInfo ?? null : null;
+        const sparse = buildSparseOverlayPlan(overlayState, plan.rangeStart, plan.rangeEnd, captionSummary, excludeRanges, mgSummary);
+        computedSpans = sparse.spans;
+        framesToRender = sparse.framesToRender;
+        if (!framesToRender.length) return;
+        await renderFrameList(composition, browser, framesToRender, preferredGl, 0, framesToRender.length);
+      },
+    });
+  } catch (error) {
+    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    await collectCompletedOverlayPlates(platesDir, plateFiles);
+    const remainingFrames = computedSpans
+      ? framesToRender.filter((f) => !plateFiles.has(f))
+      : null;
+    if (remainingFrames && remainingFrames.length === 0) {
+      return { spans: computedSpans, plateFiles, glBackend: preferredGl, glFallback: false };
+    }
+    console.warn(`[render] overlay plates GL (${preferredGl}) failed; falling back to swangle for ${remainingFrames ? remainingFrames.length : 'remaining'} frames: ${error instanceof Error ? error.message : String(error)}`);
+    glFallback = true;
+    activeGl = 'swangle';
+    await withAbortableCompositionSelection({
+      signal,
+      glBackend: 'swangle',
+      selectionOptions: selectionCommon,
+      run: async (composition, browser) => {
+        if (!computedSpans) {
+          const captionSummary = plan.hasCaptions ? composition.props?.__overlayCaptionInfo ?? null : null;
+          const mgSummary = hasMg ? composition.props?.__overlayMgInfo ?? null : null;
+          const sparse = buildSparseOverlayPlan(overlayState, plan.rangeStart, plan.rangeEnd, captionSummary, excludeRanges, mgSummary);
+          computedSpans = sparse.spans;
+          framesToRender = sparse.framesToRender;
+        }
+        const pending = framesToRender.filter((f) => !plateFiles.has(f));
+        if (!pending.length) return;
+        await renderFrameList(composition, browser, pending, 'swangle', plateFiles.size, framesToRender.length);
+      },
+    });
+  }
+
+  signal?.throwIfAborted();
+  await collectCompletedOverlayPlates(platesDir, plateFiles);
+  return {
+    spans: computedSpans ?? [{ from: plan.rangeStart, to: plan.rangeEnd, sampleFrame: null }],
+    plateFiles,
+    glBackend: activeGl,
+    glFallback,
+  };
+}
+
+async function renderSpritePlates({ sprites, baseState, spritesDir, signal, accelMode = 'balanced' }) {
+  const spriteFiles = new Map();
+  if (!sprites?.length) return spriteFiles;
+  const uniqueSprites = [];
+  const keyToUniqueIdx = new Map();
+  const spriteKeyIdxList = [];
+  for (const sp of sprites) {
+    const key = sp.spriteKey ?? sp.id;
+    let uidx = keyToUniqueIdx.get(key);
+    if (uidx === undefined) {
+      uidx = uniqueSprites.length;
+      keyToUniqueIdx.set(key, uidx);
+      uniqueSprites.push(sp);
+    }
+    spriteKeyIdxList.push(uidx);
+  }
+  const spriteTrackId = '__cc_sprite_track__';
+  const trackOrder = Array.isArray(baseState.trackOrder)
+    ? [...baseState.trackOrder.filter((id) => id !== spriteTrackId), spriteTrackId]
+    : [spriteTrackId];
+  const spriteState = {
+    ...baseState,
+    transitions: [],
+    captionsHidden: true,
+    captions: baseState.captions ? { ...baseState.captions, enabled: false } : baseState.captions,
+    watermark: baseState.watermark ? { ...baseState.watermark, enabled: false } : baseState.watermark,
+    durationInFrames: uniqueSprites.length,
+    trackOrder,
+    tracks: { [spriteTrackId]: { kind: 'video', muted: true } },
+    items: uniqueSprites.map((sp, i) => ({
+      ...sp.spriteItem,
+      id: `sprite_${i}`,
+      track: spriteTrackId,
+      startFrame: i,
+      durationInFrames: 1,
+    })),
+  };
+  const serveUrl = await getServeUrl();
+  signal?.throwIfAborted();
+  const inputProps = {
+    state: spriteState,
+    transparent: true,
+    disableAudio: true,
+    ...await nativeVideoInput(spriteState, undefined, signal),
+  };
+  const framesList = uniqueSprites.map((_, i) => i);
+  const cancelSignal = remotionCancelSignal(signal);
+  const selectionCommon = {
+    serveUrl,
+    id: COMPOSITION_ID,
+    inputProps,
+    ...resolveRenderMemorySettings(),
+    binariesDirectory: binariesDirectory(),
+    browserExecutable: browserExecutable(),
+    timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+  };
+  const concurrency = Math.max(currentRenderConcurrency(accelMode), Math.min(8, uniqueSprites.length));
+  const runSpriteBatch = async (composition, browser, pending, glMode) => {
+    if (!pending.length) return;
+    await renderFrames({
+      serveUrl,
+      composition,
+      inputProps,
+      frames: pending,
+      outputDir: spritesDir,
+      imageFormat: 'png',
+      imageSequencePattern: 'sprite-[frame].png',
+      muted: true,
+      concurrency,
+      chromiumOptions: { gl: glMode },
+      browserExecutable: browserExecutable(),
+      puppeteerInstance: browser,
+      binariesDirectory: binariesDirectory(),
+      cancelSignal,
+      timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+      onStart: () => {},
+      onFrameUpdate: () => {},
+    });
+  };
+  const collectSpritesByIndex = async () => {
+    const found = new Map();
+    for (const name of await readdir(spritesDir)) {
+      const m = /^sprite-(\d+)\.png$/i.exec(name);
+      if (!m) continue;
+      const full = path.join(spritesDir, name);
+      try {
+        const info = await stat(full);
+        if (info.size > 0) found.set(Number(m[1]), full);
+      } catch {
+        // Ignore transient file
       }
-      return { spans, plateFiles };
-    },
-  });
+    }
+    return found;
+  };
+  const preferredGl = resolveRenderGlBackend(process.platform, { accelMode });
+  try {
+    await withAbortableCompositionSelection({
+      signal,
+      glBackend: preferredGl,
+      selectionOptions: selectionCommon,
+      run: (composition, browser) => runSpriteBatch(composition, browser, framesList, preferredGl),
+    });
+  } catch (error) {
+    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    const completed = await collectSpritesByIndex();
+    const pending = framesList.filter((i) => !completed.has(i));
+    if (pending.length > 0) {
+      await withAbortableCompositionSelection({
+        signal,
+        glBackend: 'swangle',
+        selectionOptions: selectionCommon,
+        run: (composition, browser) => runSpriteBatch(composition, browser, pending, 'swangle'),
+      });
+    }
+  }
+  const collected = await collectSpritesByIndex();
+  for (let i = 0; i < sprites.length; i++) {
+    const p = collected.get(spriteKeyIdxList[i]);
+    if (p) spriteFiles.set(sprites[i].id, p);
+  }
+  return spriteFiles;
 }
 
 export async function renderTimeline({
@@ -396,6 +623,7 @@ export async function renderTimeline({
   directMediaBinaries,
   disableFastExport = false,
   muted = false,
+  accelMode = 'balanced',
 }) {
   if (!state || typeof state !== 'object' || !Array.isArray(state.items)) {
     throw new Error('renderTimeline: a valid TimelineState (with items[]) is required');
@@ -424,15 +652,19 @@ export async function renderTimeline({
     console.info(`[render] export summary: ${parts.join(' ')}`);
   };
 
+  const softwareFallbackProfile = { id: 'libx264', label: 'Software (libx264)', hardware: false, transport: 'server' };
+  const effectiveH264Profile = accelMode === 'compat' ? softwareFallbackProfile : h264Profile;
+  const effectiveDirectProfile = accelMode === 'compat' ? softwareFallbackProfile : (directMediaBinaries?.profile ?? h264Profile);
+
   const direct = !disableFastExport && await tryDirectCutExport({
     state, project, timelineId, outputLocation, onProgress, codec, frameRange, scale,
-    videoBitrate, h264Profile: directMediaBinaries?.profile ?? h264Profile, vaapiDevice, signal, separateAudioTo,
+    videoBitrate, h264Profile: effectiveDirectProfile, vaapiDevice, signal, separateAudioTo,
     uploadsDirectory: uploadsDirProvider(), assetsDirectory: ASSETS_DIR,
     allowTextWindows: true,
     renderVisualRange: (range, file, guardedSignal) => renderTimeline({ state, project, timelineId,
       outputLocation: file, codec: 'h264', frameRange: range, scale, videoBitrate,
-      h264Profile, vaapiDevice, signal: guardedSignal, offthreadVideoCacheSizeInBytes, mediaCacheSizeInBytes,
-      offthreadVideoThreads, disableFastExport: true }),
+      h264Profile: effectiveH264Profile, vaapiDevice, signal: guardedSignal, offthreadVideoCacheSizeInBytes, mediaCacheSizeInBytes,
+      offthreadVideoThreads, disableFastExport: true, accelMode }),
     ffmpegExecutable: directMediaBinaries?.ffmpeg,
     resolveMediaSource: directMediaBinaries?.resolveSource,
     ffprobeExecutable: directMediaBinaries?.ffprobe ?? RenderInternals.getExecutablePath({ type: 'ffprobe', indent: false,
@@ -447,6 +679,105 @@ export async function renderTimeline({
     logExportSummary(diagnostics, direct.encoder);
     return { ...direct, diagnostics };
   }
+
+  const createCompatSession = () => {
+    let sessionPromise = null;
+    let activeGl = resolveRenderGlBackend(process.platform, { accelMode });
+    let glFallback = false;
+    let closed = false;
+
+    const closeCurrent = async () => {
+      if (!sessionPromise) return;
+      const prev = sessionPromise;
+      sessionPromise = null;
+      try {
+        const s = await prev;
+        await s.browser.close({ silent: true }).catch(() => {});
+      } catch {
+        // Ignore broken browser during cleanup
+      }
+    };
+
+    const ensureSession = async (glMode) => {
+      if (closed) throw new Error('Compat browser session closed');
+      if (sessionPromise && activeGl === glMode) return sessionPromise;
+      await closeCurrent();
+      activeGl = glMode;
+      sessionPromise = (async () => {
+        const serveUrl = await getServeUrl();
+        signal?.throwIfAborted();
+        const inputProps = { state, project, timelineId, ...await nativeVideoInput(state, project, signal) };
+        const browser = await openBrowser('chrome', {
+          browserExecutable: browserExecutable(),
+          chromiumOptions: { gl: glMode },
+        });
+        try {
+          const composition = await selectComposition({
+            ...resolveRenderMemorySettings(),
+            serveUrl,
+            id: COMPOSITION_ID,
+            inputProps,
+            binariesDirectory: binariesDirectory(),
+            browserExecutable: browserExecutable(),
+            timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+            puppeteerInstance: browser,
+          });
+          return { serveUrl, inputProps, browser, composition };
+        } catch (err) {
+          await browser.close({ silent: true }).catch(() => {});
+          throw err;
+        }
+      })();
+      return sessionPromise;
+    };
+
+    return {
+      hadGlFallback: () => glFallback,
+      renderSpan: async ({ frameRange: compatRange, outputPath: compatOut, includeAudio, h264Profile: compatProfile, signal: compatSignal }) => {
+        const attemptRender = async (glMode) => {
+          const sess = await ensureSession(glMode);
+          return renderMediaOptimized({
+            serveUrl: sess.serveUrl,
+            composition: sess.composition,
+            codec: 'h264',
+            frameRange: compatRange,
+            inputProps: sess.inputProps,
+            outputLocation: compatOut,
+            h264Profile: compatProfile ?? effectiveDirectProfile,
+            vaapiDevice,
+            offthreadVideoCacheSizeInBytes,
+            mediaCacheSizeInBytes,
+            offthreadVideoThreads,
+            accelMode,
+            muted: !includeAudio,
+            scale: scale ?? 1,
+            videoBitrate,
+            chromiumOptions: { gl: glMode },
+            browserExecutable: browserExecutable(),
+            puppeteerInstance: sess.browser,
+            cancelSignal: remotionCancelSignal(compatSignal),
+            abortSignal: compatSignal,
+            timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+          });
+        };
+        try {
+          await attemptRender(activeGl);
+        } catch (err) {
+          if (compatSignal?.aborted || activeGl === 'swangle') throw err;
+          console.warn(`[render] compat span [${compatRange[0]}, ${compatRange[1]}] GL (${activeGl}) failed; falling back to swangle for this span: ${err instanceof Error ? err.message : String(err)}`);
+          glFallback = true;
+          await closeCurrent();
+          await attemptRender('swangle');
+        }
+      },
+      close: async () => {
+        closed = true;
+        await closeCurrent();
+      },
+    };
+  };
+
+  const compatSession = !disableFastExport ? createCompatSession() : null;
   const hybridOverlay = !disableFastExport && await tryOverlayHybridExport({
     state,
     project,
@@ -458,14 +789,17 @@ export async function renderTimeline({
     frameRange,
     scale: scale ?? 1,
     allowCompatSpans: true,
+    accelMode,
     videoBitrate,
-    h264Profile: directMediaBinaries?.profile ?? h264Profile,
+    h264Profile: effectiveDirectProfile,
     vaapiDevice,
     signal,
     separateAudioTo,
     uploadsDirectory: uploadsDirProvider(),
     assetsDirectory: ASSETS_DIR,
-    renderOverlayPlates,
+    renderOverlayPlates: (opts) => renderOverlayPlates({ ...opts, accelMode }),
+    renderSpritePlates: (opts) => renderSpritePlates({ ...opts, accelMode }),
+    compatSession,
     renderCompatRange: async ({
       frameRange: compatRange,
       outputPath: compatOut,
@@ -482,7 +816,7 @@ export async function renderTimeline({
         frameRange: compatRange,
         scale: scale ?? 1,
         videoBitrate,
-        h264Profile: compatProfile ?? directMediaBinaries?.profile ?? h264Profile,
+        h264Profile: compatProfile ?? effectiveDirectProfile,
         vaapiDevice,
         signal: compatSignal,
         muted: !includeAudio,
@@ -490,6 +824,7 @@ export async function renderTimeline({
         mediaCacheSizeInBytes,
         offthreadVideoThreads,
         disableFastExport: true,
+        accelMode,
       });
     },
     ffmpegExecutable: directMediaBinaries?.ffmpeg,
@@ -507,6 +842,7 @@ export async function renderTimeline({
       timingsMs: hybridOverlay.timingsMs ?? { total: Date.now() - startedAt },
       ...(hybridOverlay.workers !== undefined ? { workers: hybridOverlay.workers } : {}),
       ...(hybridOverlay.concurrencyFallback !== undefined ? { concurrencyFallback: hybridOverlay.concurrencyFallback } : {}),
+      ...(hybridOverlay.gpuStages ? { gpuStages: hybridOverlay.gpuStages } : {}),
       ...(hybridOverlay.plateCount !== undefined ? { plateCount: hybridOverlay.plateCount } : {}),
       ...(hybridOverlay.totalFrames !== undefined ? { totalFrames: hybridOverlay.totalFrames } : {}),
     };
@@ -522,8 +858,10 @@ export async function renderTimeline({
   const proresOptions = codec === 'prores'
     ? { proResProfile: 'hq', imageFormat: 'png' }
     : {};
-  const rendered = await withAbortableCompositionSelection({
+  const preferredGl = resolveRenderGlBackend(process.platform, { accelMode });
+  const runRemotionAttempt = (glMode) => withAbortableCompositionSelection({
     signal,
+    glBackend: glMode,
     selectionOptions: {
       serveUrl,
       id: COMPOSITION_ID,
@@ -539,11 +877,12 @@ export async function renderTimeline({
       frameRange,
       inputProps,
       outputLocation,
-      h264Profile,
+      h264Profile: effectiveH264Profile,
       vaapiDevice,
       offthreadVideoCacheSizeInBytes,
       mediaCacheSizeInBytes,
       offthreadVideoThreads,
+      accelMode,
       separateAudioTo,
       ...(muted ? { muted: true } : {}),
       scale: scale && Number.isFinite(scale) && scale > 0 ? scale : 1,
@@ -553,7 +892,7 @@ export async function renderTimeline({
           ? `${Math.round(videoBitrate / 1000)}k`
           : undefined,
       ...proresOptions,
-      chromiumOptions: { gl: resolveRenderGlBackend() },
+      chromiumOptions: { gl: glMode },
       browserExecutable: browserExecutable(),
       puppeteerInstance: browser,
       onProgress: onProgress ? ({ progress }) => onProgress(progress) : undefined,
@@ -562,6 +901,16 @@ export async function renderTimeline({
       timeoutInMilliseconds: renderTimeoutInMilliseconds(),
     }),
   });
+  let rendered;
+  let usedGlMode = preferredGl;
+  try {
+    rendered = await runRemotionAttempt(preferredGl);
+  } catch (error) {
+    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    console.warn(`[render] Remotion GL (${preferredGl}) failed; retrying with swangle: ${error instanceof Error ? error.message : String(error)}`);
+    usedGlMode = 'swangle';
+    rendered = await runRemotionAttempt('swangle');
+  }
   signal?.throwIfAborted();
   const fallbackReasons = {
     ...(directCutDeclined ? { directCut: directCutDeclined } : {}),
@@ -570,6 +919,11 @@ export async function renderTimeline({
   const diagnostics = {
     route: 'remotion',
     ...(Object.keys(fallbackReasons).length ? { fallbackReasons } : {}),
+    gpuStages: {
+      draw: usedGlMode === 'swangle' ? 'cpu' : 'gpu',
+      decode: 'cpu',
+      encode: rendered.encoder?.hardware ? 'gpu' : 'cpu',
+    },
     timingsMs: { total: Date.now() - startedAt },
   };
   logExportSummary(diagnostics, rendered.encoder);

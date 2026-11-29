@@ -86,6 +86,7 @@ export async function renderExportPlan(
       frameRange: plan.frameRange,
       scale: plan.scale,
       videoBitrate: plan.videoBitrate,
+      accelMode: plan.accelMode,
       ...await h264RenderOptions(plan.media.codec),
       onProgress: renderProgress,
       onProgressStage: (phase: 'rendering' | 'finalizing') => renderProgress.setPhase(phase),
@@ -158,11 +159,15 @@ export async function exportRouteCapabilities(body: ExportRequest | null, signal
     resolveMediaSource: resolveDirectMediaSource,
   });
   const eligible = !plan.retimeFps ? inspected.renderRoute : null;
+  const softwareProfile = { id: 'libx264', label: 'Software (libx264)', hardware: false, transport: 'server' as const };
+  const h264 = plan.accelMode === 'compat' ? softwareProfile : capabilities.h264;
+  const directCutProfile = plan.accelMode === 'compat' ? softwareProfile : await resolveH264EncoderProfile(ffmpegBin());
   return {
     ...capabilities,
+    h264,
     preflight: inspected.preflight,
     ...(eligible ? {
-      directCut: { ...await resolveH264EncoderProfile(ffmpegBin()), renderRoute: eligible },
+      directCut: { ...directCutProfile, renderRoute: eligible },
     } : {}),
   };
 }

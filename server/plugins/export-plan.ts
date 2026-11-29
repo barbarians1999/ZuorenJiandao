@@ -15,6 +15,8 @@ import { sanitizeFileName } from '../file-name.ts';
 export { EXPORT_FPS_OPTIONS, EXPORT_RESOLUTIONS, exportScale } from '../../src/export/mediaSettings.ts';
 export type { ExportResolution } from '../../src/export/mediaSettings.ts';
 
+export type ExportAccelMode = 'balanced' | 'fast' | 'compat';
+
 export type ExportRequest = {
   state?: unknown;
   project?: unknown;
@@ -22,6 +24,7 @@ export type ExportRequest = {
   operationId?: unknown;
   format?: 'video' | 'audio';
   codec?: 'h264' | 'vp8' | 'prores' | 'mp3' | 'wav';
+  accelMode?: ExportAccelMode;
   name?: string;
   startFrame?: number;
   endFrameExclusive?: number;
@@ -58,12 +61,13 @@ export interface ExportPlan {
   scale: number;
   retimeFps: number | undefined;
   videoBitrate: number | undefined;
+  accelMode: ExportAccelMode;
 }
 
 class ExportRequestError extends Error {}
 
 export function validateVideoParams(
-  body: { resolution?: unknown; fps?: unknown; videoBitrate?: unknown } | null,
+  body: { resolution?: unknown; fps?: unknown; videoBitrate?: unknown; accelMode?: unknown } | null,
   format: 'video' | 'audio',
 ): void {
   if (body?.resolution !== undefined) {
@@ -84,6 +88,12 @@ export function validateVideoParams(
       || (body.videoBitrate as number) < MIN_VIDEO_BITRATE_BPS
       || (body.videoBitrate as number) > MAX_VIDEO_BITRATE_BPS) {
       throw new ExportRequestError('videoBitrate must be an integer between 1000000 and 80000000 bps');
+    }
+  }
+  if (body?.accelMode !== undefined) {
+    if (format !== 'video') throw new ExportRequestError('accelMode applies to video exports only');
+    if (body.accelMode !== 'balanced' && body.accelMode !== 'fast' && body.accelMode !== 'compat') {
+      throw new ExportRequestError('accelMode must be balanced, fast, or compat');
     }
   }
 }
@@ -195,5 +205,6 @@ export function planExport(body: ExportRequest | null): ExportPlan {
     scale: exportScale(state, body?.resolution),
     retimeFps,
     videoBitrate: format === 'video' && codec !== 'prores' ? body?.videoBitrate : undefined,
+    accelMode: body?.accelMode ?? 'balanced',
   };
 }

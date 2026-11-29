@@ -73,6 +73,28 @@ function VideoSettings({ video, busy, qualityMode, setQualityMode }: VideoSettin
           {t('ProRes 母带体积较大，仅本机渲染；适合调色或交给达芬奇继续剪。网发请用 H.264。')}
         </p>
       )}
+      {video.codec === 'h264' && (
+        <>
+          <Row label={t('加速模式')}>
+            <Segmented
+              options={[
+                { value: 'balanced', label: t('均衡加速') },
+                { value: 'fast', label: t('速度优先') },
+                { value: 'compat', label: t('兼容模式') },
+              ]}
+              value={video.accelMode}
+              onChange={video.setAccelMode}
+            />
+          </Row>
+          <p className="cc-export-footnote">
+            {video.accelMode === 'fast'
+              ? t('火力全开模式：拉高显卡并行路数并加速画图，适合尽快出片。')
+              : video.accelMode === 'compat'
+                ? t('兼容兜底模式：改用 CPU 稳妥画图、解码与压片，适合显卡驱动报错时使用。')
+                : t('默认推荐：显卡稳定参与画图、硬解与压片（约 50% 占用），出错片段自动单段切回 CPU 不丢进度。')}
+          </p>
+        </>
+      )}
       <Row label={t('分辨率')}>
         <Segmented options={EXPORT_RESOLUTION_OPTIONS.map((value) => ({ value, label: resolutionLabel(value) }))} value={video.resolution} onChange={video.setResolution} />
       </Row>

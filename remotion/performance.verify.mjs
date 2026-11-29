@@ -21,6 +21,8 @@ assert.equal(resolveRenderConcurrency({ cores: 2, memoryBytes: abundantMemory, f
 assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: abundantMemory, freeMemoryBytes: abundantMemory }), 24);
 assert.equal(resolveRenderConcurrency({ cores: 32, memoryBytes: 16 * 1024 ** 3, freeMemoryBytes: abundantMemory }), 6);
 assert.equal(resolveRenderConcurrency({ cores: 16, memoryBytes: 16 * 1024 ** 3, freeMemoryBytes: 4 * 1024 ** 3 }), 1);
+assert.equal(resolveRenderConcurrency({ cores: 16, memoryBytes: 16 * 1024 ** 3, freeMemoryBytes: 16 * 1024 ** 3, accelMode: 'balanced' }), 8);
+assert.equal(resolveRenderConcurrency({ cores: 16, memoryBytes: 16 * 1024 ** 3, freeMemoryBytes: 16 * 1024 ** 3, accelMode: 'fast' }), 11);
 assert.equal(resolveRenderConcurrency({ cores: 16, memoryBytes: 16 * 1024 ** 3, freeMemoryBytes: 1 * 1024 ** 3 }), 1);
 assert.equal(resolveRenderConcurrency({ cores: 16, freeMemoryBytes: NaN }), 1);
 assert.deepEqual(resolveRenderMemorySettings({ freeMemoryBytes: 4 * 1024 ** 3, cores: 16 }), {
@@ -228,7 +230,7 @@ await assert.rejects(
   // Browser configuration/cancellation behaviour is covered at its interface
   // by render-browser.verify.mjs, not by matching a function's source location.
   assert.match(render, /from '\.\/render-browser\.mjs'/, 'render uses the shared browser module');
-  assert.ok(((render + browser).match(/gl: resolveRenderGlBackend\(\)/g) ?? []).length >= 5, 'every render/still path uses the resolver');
+  assert.ok(((render + browser).match(/resolveRenderGlBackend\(/g) ?? []).length >= 5, 'every render/still path uses the resolver');
   assert.match(render, /CC_REMOTION_BINARIES_DIR/, 'the packaged app supplies the mirrored compositor directory');
   // The packaged app ships as an asar archive: the compositor inside it can be neither
   // chmod'ed nor spawned, so every selectComposition / renderMedia / renderStill call must

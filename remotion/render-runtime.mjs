@@ -4,8 +4,8 @@ import { resolveRenderConcurrency } from './performance.mjs';
 // Runtime process settings shared by full renders, stills and direct encoding.
 export const binariesDirectory = () => process.env.CC_REMOTION_BINARIES_DIR || null;
 
-export function currentRenderConcurrency() {
-  return resolveRenderConcurrency();
+export function currentRenderConcurrency(accelMode) {
+  return resolveRenderConcurrency(accelMode ? { accelMode } : undefined);
 }
 
 export function remotionFfmpegPath() {

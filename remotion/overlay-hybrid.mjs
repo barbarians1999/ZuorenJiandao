@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
@@ -31,16 +31,21 @@ import {
   defaultVideoTrackId,
   planOverlayHybridExport,
   resolveBaseTimelineState,
+  resolveZoomEaseFrames,
+  subtractFrameRanges,
   timelineTrackIds,
   trackKind,
 } from '../shared/export-route-plan.mjs';
+import { parseGifTiming } from '../shared/gif-timing.mjs';
 
 export { planOverlayHybridExport } from '../shared/export-route-plan.mjs';
 
 const PREROLL_FRAMES = 60;
 const MAX_BASE_SEGMENTS_PER_CHUNK = 8;
 const MAX_OVERLAY_VIDEOS_PER_CHUNK = 6;
+const MAX_HW_DECODE_INPUTS_PER_CHUNK = 4;
 const MAX_AUDIO_INPUTS_PER_BATCH = 48;
+const SUPPORTED_HW_DECODE_CODECS = new Set(['h264', 'hevc', 'vp9', 'av1', 'mpeg2video']);
 const INLINE_FILTER_CHAR_LIMIT = 4000;
 const CHUNK_TIMEOUT_MS = 600_000;
 const FINALIZATION_TIMEOUT_MIN_MS = 180_000;
@@ -114,25 +119,52 @@ export function resolveHybridWorkerCount({
   height = 1080,
   freeMemBytes = freemem(),
   hardware = false,
+  accelMode = 'balanced',
   envMaxWorkers = process.env.CC_HYBRID_MAX_WORKERS,
 } = {}) {
   const safeCores = Math.max(1, Math.floor(Number.isFinite(cores) ? cores : 1));
-  let desired = hardware
-    ? (safeCores >= 8 && frames >= 1200 ? Math.min(4, Math.floor(safeCores / 4)) : Math.min(2, safeCores >= 4 ? 2 : 1))
-    : Math.min(3, Math.max(1, Math.floor(safeCores / 2)));
+  const useHardwareWorkers = hardware && accelMode !== 'compat';
+  let desired;
+  if (!useHardwareWorkers) {
+    desired = Math.min(3, Math.max(1, Math.floor(safeCores / 2)));
+  } else if (accelMode === 'fast') {
+    desired = frames >= 600
+      ? Math.min(6, Math.max(3, Math.floor(safeCores / 2)))
+      : Math.min(4, Math.max(2, Math.floor(safeCores / 3)));
+  } else {
+    desired = frames >= 600
+      ? (safeCores >= 12 ? 4 : safeCores >= 6 ? 3 : 2)
+      : Math.min(3, safeCores >= 4 ? 2 : 1);
+  }
 
-  if (hardware && (width >= 3840 || height >= 2160)) {
-    desired = Math.min(desired, 2);
+  if (useHardwareWorkers && (width >= 3840 || height >= 2160)) {
+    desired = Math.min(desired, accelMode === 'fast' ? 3 : 2);
   }
   if (Number.isFinite(freeMemBytes) && freeMemBytes > 0) {
-    if (freeMemBytes < 4 * GIB_BYTES) desired = Math.min(desired, 1);
-    else if (freeMemBytes < 8 * GIB_BYTES) desired = Math.min(desired, 2);
+    if (accelMode === 'fast' && useHardwareWorkers) {
+      if (freeMemBytes < 2 * GIB_BYTES) desired = Math.min(desired, 1);
+      else if (freeMemBytes < 3.5 * GIB_BYTES) desired = Math.min(desired, 2);
+    } else {
+      if (freeMemBytes < 4 * GIB_BYTES) desired = Math.min(desired, 1);
+      else if (freeMemBytes < 8 * GIB_BYTES) desired = Math.min(desired, 2);
+    }
   }
   const parsedEnv = Number.parseInt(String(envMaxWorkers ?? '').trim(), 10);
   if (Number.isFinite(parsedEnv) && parsedEnv > 0) {
     desired = Math.min(desired, Math.max(1, Math.min(8, parsedEnv)));
   }
   return Math.max(1, desired);
+}
+
+export function hwDecodeArgsForProfile(profile, codec) {
+  if (!profile?.hardware) return [];
+  if (!SUPPORTED_HW_DECODE_CODECS.has(String(codec ?? '').toLowerCase())) return [];
+  if (profile.id === 'h264_amf') return ['-hwaccel', 'd3d11va'];
+  if (profile.id === 'h264_nvenc') return ['-hwaccel', 'cuda'];
+  if (profile.id === 'h264_qsv') return ['-hwaccel', 'qsv'];
+  if (profile.id === 'h264_videotoolbox') return ['-hwaccel', 'videotoolbox'];
+  if (profile.id === 'h264_vaapi') return ['-hwaccel', 'vaapi'];
+  return [];
 }
 
 async function totalFileBytes(files) {
@@ -178,9 +210,11 @@ export function buildOverlayOnlyState(state, excludedItemIds = null) {
       [hiddenTrackId]: { kind: 'video', hidden: true, muted: true },
     },
     items: (state.items ?? []).map((item) => (
-      item.kind === 'video' || item.kind === 'audio' || item.kind === 'mosaic' || excluded?.has(item.id)
-        ? { ...item, track: hiddenTrackId }
-        : item
+      item.kind === 'sequence'
+        ? { id: item.id, name: item.name, kind: 'solid', track: hiddenTrackId, startFrame: item.startFrame, durationInFrames: item.durationInFrames }
+        : item.kind === 'video' || item.kind === 'audio' || item.kind === 'mosaic' || excluded?.has(item.id)
+          ? { ...item, track: hiddenTrackId }
+          : item
     )),
   };
 }
@@ -209,7 +243,11 @@ export function buildUnderlayOnlyState(state, underlayItemIds = []) {
     trackOrder,
     tracks,
     items: (state.items ?? []).map((item) => (
-      keepSet.has(item.id) ? item : { ...item, track: hiddenTrackId }
+      item.kind === 'sequence'
+        ? { id: item.id, name: item.name, kind: 'solid', track: hiddenTrackId, startFrame: item.startFrame, durationInFrames: item.durationInFrames }
+        : keepSet.has(item.id)
+          ? item
+          : { ...item, track: hiddenTrackId }
     )),
   };
 }
@@ -232,7 +270,137 @@ function mergeRanges(ranges, minVal, maxVal) {
   return out;
 }
 
-function pointInMergedRanges(merged, frame) {
+export function subtractRanges(ranges, exclusions) {
+  if (!ranges.length) return [];
+  if (!exclusions.length) return ranges;
+  let current = ranges.map(([a, b]) => [a, b]);
+  for (const [exA, exB] of exclusions) {
+    if (exB <= exA) continue;
+    const next = [];
+    for (const [a, b] of current) {
+      if (exB <= a || exA >= b) {
+        next.push([a, b]);
+      } else {
+        if (exA > a) next.push([a, exA]);
+        if (exB < b) next.push([exB, b]);
+      }
+    }
+    current = next;
+    if (!current.length) break;
+  }
+  return current;
+}
+
+function isOpaqueCssColor(color) {
+  if (typeof color !== 'string') return true;
+  const c = color.trim().toLowerCase();
+  if (!c) return true;
+  if (c === 'transparent') return false;
+  const hex8 = /^#[\da-f]{8}$/.exec(c);
+  if (hex8) return c.slice(7) === 'ff';
+  const hex4 = /^#[\da-f]{4}$/.exec(c);
+  if (hex4) return c[4] === 'f';
+  const rgba = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/.exec(c);
+  if (rgba) return Number(rgba[1]) >= 0.999;
+  return true;
+}
+
+/**
+ * Identify merged timeline intervals `[from, to)` where a full-canvas opaque `solid` covers
+ * the entire frame and zero underlying video, mosaic, or compat regions exist.
+ * Plates inside these intervals can render as fast `jpeg` instead of `rgba` PNGs.
+ */
+export function computeOpaqueOverlayRanges(overlayState, plan) {
+  if (!overlayState || !plan || plan.allowOpaquePlates === false) return [];
+  const { rangeStart = 0, rangeEnd = 0 } = plan;
+  if (rangeEnd <= rangeStart) return [];
+
+  const solidSpans = [];
+  for (const item of overlayState.items ?? []) {
+    if (!item || item.kind !== 'solid') continue;
+    if (overlayState.tracks?.[item.track]?.hidden || item.pictureDisabled === true) continue;
+    if (item.props?.shapeKind && item.props.shapeKind !== 'none') continue;
+    if (item.props?.paperPreset === 'none' || !item.props?.paperPreset) {
+      if (!isOpaqueCssColor(item.props?.color ?? '#1a1a1a')) continue;
+    }
+    const t = item.transform;
+    if (
+      (t?.x ?? 0) !== 0
+      || (t?.y ?? 0) !== 0
+      || (t?.rotation ?? 0) !== 0
+      || (t?.borderRadius ?? 0) !== 0
+      || (t?.scale ?? 1) < 1
+      || (t?.scaleX ?? 1) < 1
+      || (t?.scaleY ?? 1) < 1
+      || (t?.opacity ?? 1) < 0.999
+      || t?.crop
+      || item.mask
+      || item.zoom
+      || (item.effects?.length ?? 0) > 0
+    ) {
+      continue;
+    }
+    const itemStart = item.startFrame;
+    const itemEnd = itemStart + item.durationInFrames;
+    const s = Math.max(rangeStart, itemStart);
+    const e = Math.min(rangeEnd, itemEnd);
+    if (e <= s) continue;
+
+    const fadeExcl = [];
+    const fi = Math.max(0, Number(item.fadeInFrames ?? 0));
+    const fo = Math.max(0, Number(item.fadeOutFrames ?? 0));
+    if (fi > 0) fadeExcl.push([itemStart, itemStart + fi]);
+    if (fo > 0) fadeExcl.push([itemEnd - fo, itemEnd]);
+
+    let hasUnsupportedKf = false;
+    if (item.keyframes) {
+      for (const [prop, list] of Object.entries(item.keyframes)) {
+        if (!Array.isArray(list) || list.length === 0) continue;
+        if (prop !== 'opacity') {
+          hasUnsupportedKf = true;
+          break;
+        }
+        const sorted = [...list].filter((k) => k && Number.isFinite(k.frame) && Number.isFinite(k.value)).sort((a, b) => a.frame - b.frame);
+        if (!sorted.length) continue;
+        if (sorted[0].value < 0.999) fadeExcl.push([itemStart, itemStart + Math.max(1, Math.ceil(sorted[0].frame))]);
+        for (let k = 0; k + 1 < sorted.length; k++) {
+          if (sorted[k].value < 0.999 || sorted[k + 1].value < 0.999) {
+            fadeExcl.push([itemStart + Math.floor(sorted[k].frame), itemStart + Math.ceil(sorted[k + 1].frame) + 1]);
+          }
+        }
+        const tail = sorted[sorted.length - 1];
+        if (tail.value < 0.999) fadeExcl.push([itemStart + Math.floor(tail.frame), itemEnd]);
+      }
+    }
+    if (hasUnsupportedKf) continue;
+    for (const seg of subtractRanges([[s, e]], mergeRanges(fadeExcl, s, e))) {
+      solidSpans.push(seg);
+    }
+  }
+
+  const mergedSolids = mergeRanges(solidSpans, rangeStart, rangeEnd);
+  if (!mergedSolids.length) return [];
+
+  const blockers = [];
+  for (const seg of plan.baseSegments ?? []) {
+    if (seg && seg.kind !== 'black') blockers.push([seg.timelineFrame, seg.timelineFrame + seg.frames]);
+  }
+  for (const ov of plan.overlayVideos ?? []) {
+    blockers.push([ov.startFrame, ov.endFrame]);
+  }
+  for (const sp of plan.overlaySprites ?? []) {
+    blockers.push([sp.startFrame, sp.endFrame]);
+  }
+  for (const m of plan.mosaics ?? []) {
+    blockers.push([m.startFrame, m.endFrame]);
+  }
+  for (const cs of plan.compatSpans ?? []) {
+    blockers.push([cs.from, cs.to]);
+  }
+  return subtractRanges(mergedSolids, mergeRanges(blockers, rangeStart, rangeEnd));
+}
+
+export function pointInMergedRanges(merged, frame) {
   let lo = 0;
   let hi = merged.length - 1;
   while (lo <= hi) {
@@ -266,7 +434,7 @@ function resolveTextAnimationTiming(props = {}, durationInFrames = 1) {
  * - `{ from, to, sampleFrame: from }` for static spans (only 1 PNG rendered for the whole span)
  * - `{ from: f, to: f+1, sampleFrame: f }` per frame inside animated spans (fades, entrances, keyframes)
  */
-export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSummary = null, excludeRanges = []) {
+export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSummary = null, excludeRanges = [], mgSummary = null) {
   const cuts = new Set([rangeStart, rangeEnd]);
   const animated = [];
   const active = [];
@@ -292,15 +460,16 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
     active.push([s, e]);
     cuts.add(s);
     cuts.add(e);
+    const itemAnimated = [];
     const fadeIn = Math.max(0, Number(item.fadeInFrames ?? 0));
     const fadeOut = Math.max(0, Number(item.fadeOutFrames ?? 0));
-    if (fadeIn > 0) animated.push([itemStart, itemStart + fadeIn]);
-    if (fadeOut > 0) animated.push([itemEnd - fadeOut, itemEnd]);
+    if (fadeIn > 0) itemAnimated.push([itemStart, itemStart + fadeIn]);
+    if (fadeOut > 0) itemAnimated.push([itemEnd - fadeOut, itemEnd]);
 
     if (item.kind === 'text') {
       const { entrance, exit } = resolveTextAnimationTiming(item.props ?? {}, item.durationInFrames);
-      if (entrance > 0) animated.push([itemStart, Math.min(itemEnd, itemStart + entrance)]);
-      if (exit > 0) animated.push([Math.max(itemStart, itemEnd - exit), itemEnd]);
+      if (entrance > 0) itemAnimated.push([itemStart, Math.min(itemEnd, itemStart + entrance)]);
+      if (exit > 0) itemAnimated.push([Math.max(itemStart, itemEnd - exit), itemEnd]);
       if (item.props?.strikeAnimated === true || item.props?.textStylePreset === 'refute-strike') {
         const fps = Number(state.fps) > 0 ? Number(state.fps) : 30;
         const rawStart = Number(item.props?.strikeStartSec ?? 0.4);
@@ -309,16 +478,26 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
         const durSec = Number.isFinite(rawDur) ? clamp(rawDur, 0.08, 5) : 0.35;
         const sFrom = itemStart + Math.floor(startSec * fps);
         const sTo = Math.min(itemEnd, itemStart + Math.ceil((startSec + durSec) * fps) + 1);
-        if (sTo > sFrom) animated.push([sFrom, sTo]);
+        if (sTo > sFrom) itemAnimated.push([sFrom, sTo]);
       }
     } else {
       for (const [wFrom, wUntil] of pictureAnimationWindows(item)) {
-        animated.push([wFrom, wUntil]);
+        itemAnimated.push([wFrom, wUntil]);
+      }
+    }
+
+    if (item.kind === 'motion-graphic') {
+      const mgItemTiming = mgSummary?.byItemId?.[item.id];
+      if (mgItemTiming) {
+        for (const c of mgItemTiming.cutFrames ?? []) if (c >= s && c <= e) cuts.add(c);
+        for (const range of mgItemTiming.animatedRanges ?? []) itemAnimated.push(range);
+      } else {
+        itemAnimated.push([s, e]);
       }
     }
 
     if (item.kind === 'gif' || item.zoom || (item.effects?.length ?? 0) > 0) {
-      animated.push([s, e]);
+      itemAnimated.push([s, e]);
     } else if (item.keyframes) {
       for (const kfList of Object.values(item.keyframes)) {
         if (!Array.isArray(kfList) || kfList.length < 2) continue;
@@ -334,13 +513,31 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
           cuts.add(segStart);
           cuts.add(segEnd);
           if (a.value !== b.value) {
-            animated.push([
+            itemAnimated.push([
               itemStart + Math.max(0, Math.floor(a.frame)),
               itemStart + Math.min(item.durationInFrames, Math.ceil(b.frame) + 1),
             ]);
           }
         }
       }
+    }
+
+    const occluded = item._occludedRanges?.length ? item._occludedRanges : null;
+    if (occluded) {
+      active.pop();
+      const visibleItemSpans = subtractFrameRanges([[s, e]], occluded);
+      for (const [vs, ve] of visibleItemSpans) {
+        active.push([vs, ve]);
+        cuts.add(vs);
+        cuts.add(ve);
+      }
+      for (const animRange of itemAnimated) {
+        for (const [va, vb] of subtractFrameRanges([animRange], occluded)) {
+          animated.push([va, vb]);
+        }
+      }
+    } else {
+      for (const animRange of itemAnimated) animated.push(animRange);
     }
   }
 
@@ -531,6 +728,20 @@ function convertSimple8BitPngToRgba(buf, ihdr) {
  * force FFmpeg filtergraph reconfiguration mid-stream, dropping frames and desyncing clips.
  */
 export async function normalizePngToRgba({ pngPath, width, height, ffmpegExecutable, signal, run = directCutCommand }) {
+  if (!/\.png$/i.test(pngPath)) return false;
+  const fh = await open(pngPath, 'r');
+  let header;
+  try {
+    const hdrBuf = Buffer.allocUnsafe(33);
+    const { bytesRead } = await fh.read(hdrBuf, 0, 33, 0);
+    header = bytesRead >= 33 ? hdrBuf : null;
+  } finally {
+    await fh.close();
+  }
+  const fastIhdr = header ? inspectPngIhdr(header) : null;
+  if (fastIhdr && fastIhdr.width === width && fastIhdr.height === height && fastIhdr.bitDepth === 8 && fastIhdr.colorType === 6 && fastIhdr.interlace === 0) {
+    return false;
+  }
   const buf = await readFile(pngPath);
   const ihdr = inspectPngIhdr(buf);
   if (!ihdr) return false;
@@ -1439,6 +1650,8 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   const ch = crop ? crop.height : height;
   if (!bg && (cw <= 0 || ch <= 0)) return { usesInput: false };
 
+  const dyn = ov.dynamicTransform ?? null;
+  const hasDynamic = Boolean(dyn);
   const sx = ov.transform?.scaleX ?? 1;
   const sy = ov.transform?.scaleY ?? 1;
   const x = ov.transform?.x ?? 0;
@@ -1456,22 +1669,85 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   const visY1 = Math.min(height, dy + scaledH);
   const visW = visX1 - visX0;
   const visH = visY1 - visY0;
-  if (!bg && !hasRotation && (visW <= 0 || visH <= 0)) return { usesInput: false };
+  if (!bg && !hasRotation && !hasDynamic && (visW <= 0 || visH <= 0)) return { usesInput: false };
 
   const localStart = ovStart - chunkFrom;
   const localEnd = ovEnd - 1 - chunkFrom;
   const rate = ov.playbackRate ?? ov.rate ?? 1;
   const clipLocalStart = ovStart - ov.startFrame;
-  const sourceFrame = ov.srcInFrame + clipLocalStart * rate;
-  const { fadePre, seekSec, steps } = buildVideoTrimSteps({
-    sourceFrame,
-    frames: ovFrames,
-    playbackRate: rate,
-    sourceFps: ov.sourceFps,
-    visualFade: ov.visualFade,
-    clipLocalStart,
-  }, fps);
-  const decoderArgs = videoDecoderArgs(ov);
+  const vf = ov.visualFade;
+  const loc0 = clipLocalStart;
+  const loc1 = loc0 + ovFrames;
+  const rawFadePre = vf ? Math.max(
+    0,
+    vf.fadeIn && vf.fadeIn.until > loc0 && vf.fadeIn.from < loc0 ? Math.round(loc0 - vf.fadeIn.from) : 0,
+    vf.fadeOut && vf.fadeOut.until > loc0 && vf.fadeOut.from < loc0 ? Math.round(loc0 - vf.fadeOut.from) : 0,
+  ) : 0;
+
+  let fadePre = 0;
+  let seekSec = 0;
+  let steps;
+  let decoderArgs;
+  if (ov.isGif) {
+    decoderArgs = [];
+    fadePre = Math.min(loc0, rawFadePre);
+    const gifTiming = ov.gifTiming ?? { frameCount: 1, totalDurationMs: 100, loopCount: 0 };
+    if (gifTiming.frameCount <= 1) {
+      steps = [
+        'format=yuva444p',
+        'loop=loop=-1:size=1:start=0',
+        `trim=end_frame=${fadePre + ovFrames}`,
+        'setpts=PTS-STARTPTS',
+        'setsar=1',
+      ];
+    } else if ((gifTiming.loopCount ?? 0) === 0) {
+      const cycleSec = Math.max(0.01, gifTiming.totalDurationMs / 1000);
+      const decodeSrcSec = Math.max(0, ((ov.srcInFrame ?? 0) + (loc0 - fadePre) * rate) / fps);
+      const phaseSec = decodeSrcSec % cycleSec;
+      const needSec = (fadePre + ovFrames) / fps;
+      const srcSpanSec = phaseSec + needSec * rate + 0.5;
+      const shiftExpr = phaseSec > 1e-6 ? `(PTS-${phaseSec.toFixed(6)}/TB)` : '(PTS-STARTPTS)';
+      steps = [
+        'format=yuva444p',
+        `trim=end=${srcSpanSec.toFixed(6)}`,
+        `setpts=${shiftExpr}/${rate.toFixed(6)}`,
+        `fps=${fps}:start_time=0`,
+        'tpad=stop_mode=clone:stop_duration=0.15',
+        `trim=start_frame=0:end_frame=${fadePre + ovFrames}`,
+        'setpts=PTS-STARTPTS',
+        'setsar=1',
+      ];
+    } else {
+      const finiteSec = Math.max(0.01, (gifTiming.totalDurationMs * Math.max(1, gifTiming.loopCount)) / 1000);
+      const decodeSrcSec = Math.max(0, ((ov.srcInFrame ?? 0) + (loc0 - fadePre) * rate) / fps);
+      const padSec = Math.max(0.5, (decodeSrcSec + ((fadePre + ovFrames) * rate) / fps) / rate + 0.5);
+      const shiftExpr = decodeSrcSec > 1e-6 ? `(PTS-${decodeSrcSec.toFixed(6)}/TB)` : '(PTS-STARTPTS)';
+      steps = [
+        'format=yuva444p',
+        `trim=end=${finiteSec.toFixed(6)}`,
+        `tpad=stop_mode=clone:stop_duration=${padSec.toFixed(3)}`,
+        `setpts=${shiftExpr}/${rate.toFixed(6)}`,
+        `fps=${fps}:start_time=0`,
+        `trim=start_frame=0:end_frame=${fadePre + ovFrames}`,
+        'setpts=PTS-STARTPTS',
+        'setsar=1',
+      ];
+    }
+  } else {
+    const sourceFrame = ov.srcInFrame + clipLocalStart * rate;
+    const trimmed = buildVideoTrimSteps({
+      sourceFrame,
+      frames: ovFrames,
+      playbackRate: rate,
+      sourceFps: ov.sourceFps,
+      visualFade: ov.visualFade,
+      clipLocalStart,
+    }, fps);
+    fadePre = trimmed.fadePre;
+    seekSec = trimmed.seekSec;
+    steps = trimmed.steps;
+    decoderArgs = videoDecoderArgs(ov);
+  }
   const sourceWidth = Number(ov.sourceWidth ?? width);
   const sourceHeight = Number(ov.sourceHeight ?? height);
   const sizeDiffers = sourceWidth !== width || sourceHeight !== height;
@@ -1483,13 +1759,12 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   const resolvedRadius = Math.min(borderRadius, Math.max(0, Math.floor(Math.min(estFrameW, estFrameH) / 2)));
 
   const opacity = ov.transform?.opacity ?? 1;
-  const vf = ov.visualFade;
-  const loc0 = clipLocalStart;
-  const loc1 = loc0 + ovFrames;
   const hasIn = Boolean(vf?.fadeIn && vf.fadeIn.until > loc0 && vf.fadeIn.from < loc1);
   const hasOut = Boolean(vf?.fadeOut && vf.fadeOut.until > loc0 && vf.fadeOut.from < loc1);
   const preserveAlpha = Boolean(
     ov.sourceHasAlpha
+    || ov.isGif
+    || hasDynamic
     || bg
     || opacity < 1
     || ov.clipMask
@@ -1757,7 +2032,7 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   if (crop) {
     if (cw <= 0 || ch <= 0) {
       activeSteps.push('format=yuva444p', `lut=a='0'`);
-    } else if (hasRotation) {
+    } else if (hasRotation || hasDynamic) {
       activeSteps.push('format=yuva444p', `crop=${cw}:${ch}:${cx}:${cy}`, `pad=${width}:${height}:${cx}:${cy}:color=0x00000000`);
     } else {
       activeSteps.push(`crop=${cw}:${ch}:${cx}:${cy}`);
@@ -1775,7 +2050,28 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   let overlayY = visY0;
   let overlayXExpr = null;
   let overlayYExpr = null;
-  if (hasRotation) {
+  if (hasDynamic) {
+    appendPerspectiveWarpSteps(activeSteps, {
+      kf: dyn.keyframes ?? {},
+      tr: ov.transform ?? {},
+      zoom: dyn.zoom ?? null,
+      durationInFrames: dyn.durationInFrames ?? (ov.endFrame - ov.startFrame),
+      refScale: 1,
+      originXRatio: 0.5,
+      originYRatio: 0.5,
+      width,
+      height,
+      clipLocalStart: clipLocalStart - fadePre,
+      ovFrames: fadePre + ovFrames,
+    });
+    if (bgOutLabel) {
+      const fgDynLabel = `ovfgdyn_${labelKey}`;
+      chainParts.push(`${activeSteps.join(',')}[${fgDynLabel}]`);
+      activeSteps = [`[${bgOutLabel}][${fgDynLabel}]overlay=0:0:shortest=1:format=yuv444`, 'format=yuva444p'];
+    }
+    overlayX = 0;
+    overlayY = 0;
+  } else if (hasRotation) {
     const scaledCanvasW = Math.max(2, Math.round(width * sx));
     const scaledCanvasH = Math.max(2, Math.round(height * sy));
     if (scaledCanvasW !== width || scaledCanvasH !== height) {
@@ -1853,6 +2149,344 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
     overlayYExpr,
     localStart,
     localEnd,
+    visX0,
+    visY0,
+    visW,
+    visH,
+    ovFrames,
+  };
+}
+
+const SPRITE_NAMED_BEZIER = {
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+  cubicOut: [0.22, 1, 0.36, 1],
+  springOut: [0.34, 1.36, 0.64, 1],
+};
+
+function solveSpriteBezierT(x, x1, x2) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bez = (c1, c2, t) => {
+    const u = 1 - t;
+    return 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t;
+  };
+  const slope = (c1, c2, t) => {
+    const u = 1 - t;
+    return 3 * u * u * c1 + 6 * u * t * (c2 - c1) + 3 * t * t * (1 - c2);
+  };
+  let t = x;
+  for (let i = 0; i < 8; i++) {
+    const err = bez(x1, x2, t) - x;
+    if (Math.abs(err) < 1e-9) return t;
+    const d = slope(x1, x2, t);
+    if (Math.abs(d) < 1e-6) break;
+    t = Math.min(1, Math.max(0, t - err / d));
+  }
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 40; i++) {
+    t = (lo + hi) / 2;
+    if (bez(x1, x2, t) < x) lo = t;
+    else hi = t;
+  }
+  return t;
+}
+
+function spriteEaseProgress(p, easing) {
+  const c = Math.max(0, Math.min(1, p));
+  const cp = !easing || easing === 'linear'
+    ? null
+    : Array.isArray(easing)
+      ? easing
+      : SPRITE_NAMED_BEZIER[easing] ?? null;
+  if (!cp) return c;
+  const t = solveSpriteBezierT(c, cp[0], cp[2]);
+  const u = 1 - t;
+  return 3 * u * u * t * cp[1] + 3 * u * t * t * cp[3] + t * t * t;
+}
+
+const fmtExprNum = (n) => {
+  const rounded = Number(Number(n).toFixed(7));
+  return Object.is(rounded, -0) ? '0' : String(rounded);
+};
+
+function compileSpriteKfExpr(kfs, fallbackVal, clipLocalStart, ovFrames, tempReg) {
+  if (!Array.isArray(kfs) || kfs.length === 0) return fmtExprNum(fallbackVal);
+  const pts = kfs;
+  if (pts.length === 1) return fmtExprNum(pts[0].value);
+  const locEnd = clipLocalStart + ovFrames - 1;
+  if (locEnd <= pts[0].frame) return fmtExprNum(pts[0].value);
+  if (clipLocalStart >= pts[pts.length - 1].frame) return fmtExprNum(pts[pts.length - 1].value);
+
+  const frameExpr = clipLocalStart === 0 ? 'in' : `(${clipLocalStart}+in)`;
+  const segExpr = (a, b) => {
+    const span = b.frame - a.frame;
+    if (span <= 0) return fmtExprNum(b.value);
+    const dv = b.value - a.value;
+    if (Math.abs(dv) <= 1e-9) return fmtExprNum(a.value);
+    const uExpr = `clip((${frameExpr}-${fmtExprNum(a.frame)})/${fmtExprNum(span)},0,1)`;
+    if (!a.easing || a.easing === 'linear') {
+      return `(${fmtExprNum(a.value)}+${fmtExprNum(dv)}*${uExpr})`;
+    }
+    const y1 = spriteEaseProgress(1 / 3, a.easing);
+    const y2 = spriteEaseProgress(2 / 3, a.easing);
+    const c1 = 9 * y1 - 4.5 * y2 + 1;
+    const c2 = -22.5 * y1 + 18 * y2 - 4.5;
+    const c3 = 1 - c1 - c2;
+    return `(st(${tempReg},${uExpr})*0+${fmtExprNum(a.value)}+${fmtExprNum(dv)}*ld(${tempReg})*(${fmtExprNum(c1)}+ld(${tempReg})*(${fmtExprNum(c2)}+ld(${tempReg})*${fmtExprNum(c3)})))`;
+  };
+
+  const active = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (b.frame <= clipLocalStart && i + 1 < pts.length - 1) continue;
+    if (a.frame > locEnd && active.length > 0) break;
+    active.push({ a, b });
+  }
+  if (!active.length) return fmtExprNum(pts[pts.length - 1].value);
+  let expr = segExpr(active[active.length - 1].a, active[active.length - 1].b);
+  for (let i = active.length - 2; i >= 0; i--) {
+    expr = `if(lte(${frameExpr},${fmtExprNum(active[i].b.frame)}),${segExpr(active[i].a, active[i].b)},${expr})`;
+  }
+  return expr;
+}
+
+function compileZoomExpr(zoom, durationInFrames, clipLocalStart, ovFrames, width, height, tempReg = 8) {
+  if (!zoom) return { magExpr: null, fxExpr: fmtExprNum(width * 0.5), fyExpr: fmtExprNum(height * 0.5) };
+  const dur = Math.max(1, durationInFrames);
+  const fExpr = clipLocalStart === 0 ? 'in' : `(${clipLocalStart}+in)`;
+  if (zoom.reframeCurve?.keyframes?.length) {
+    const pts = zoom.reframeCurve.keyframes;
+    const magExpr = compileSpriteKfExpr(
+      pts.map((p) => ({ frame: p.frame, value: p.magnification })),
+      zoom.magnification ?? 1.5,
+      clipLocalStart,
+      ovFrames,
+      tempReg,
+    );
+    const fxNorm = compileSpriteKfExpr(
+      pts.map((p) => ({ frame: p.frame, value: p.focalPointX })),
+      0.5,
+      clipLocalStart,
+      ovFrames,
+      tempReg,
+    );
+    const fyNorm = compileSpriteKfExpr(
+      pts.map((p) => ({ frame: p.frame, value: p.focalPointY })),
+      0.5,
+      clipLocalStart,
+      ovFrames,
+      tempReg,
+    );
+    return {
+      magExpr,
+      fxExpr: `(${width}*${fxNorm})`,
+      fyExpr: `(${height}*${fyNorm})`,
+    };
+  }
+  const fxExpr = fmtExprNum((zoom.focalPointX ?? 0.5) * width);
+  const fyExpr = fmtExprNum((zoom.focalPointY ?? 0.5) * height);
+  const mag = zoom.magnification ?? 1.5;
+  if (zoom.envelope && zoom.envelope.length >= 2) {
+    const envPts = zoom.envelope.map((v, idx) => ({
+      frame: dur > 1 ? (idx * (dur - 1)) / (zoom.envelope.length - 1) : idx,
+      value: Math.max(0.05, 1 + (mag - 1) * v),
+    }));
+    const magExpr = compileSpriteKfExpr(envPts, mag, clipLocalStart, ovFrames, tempReg);
+    return { magExpr, fxExpr, fyExpr };
+  }
+  const shape = zoom.shape ?? 'hold';
+  const { easeIn, easeOut } = resolveZoomEaseFrames(zoom, dur);
+  const loc0 = clipLocalStart;
+  const loc1 = clipLocalStart + ovFrames - 1;
+  if ((easeIn <= 0 && easeOut <= 0) || (loc0 >= easeIn && (easeOut <= 0 || loc1 <= dur - easeOut))) {
+    return { magExpr: fmtExprNum(shape === 'zoom-out' ? 1 : mag), fxExpr, fyExpr };
+  }
+  const shapeAtT = (tExpr) => {
+    const cExpr = `clip(${tExpr},0,1)`;
+    if (shape === 'punch' || shape === 'snap') return `(1-pow(1-${cExpr},3))`;
+    if (shape === 'ease-in') return `pow(${cExpr},3)`;
+    if (shape === 'whip-in') return `(1-pow(1-${cExpr},5))`;
+    if (shape === 'hold') {
+      return `(st(${tempReg},${cExpr})*0+if(lt(ld(${tempReg}),0.5),4*pow(ld(${tempReg}),3),1-pow(-2*ld(${tempReg})+2,3)/2))`;
+    }
+    if (shape === 'pulse') {
+      return `(st(${tempReg},${cExpr})*0+clip(sin(ld(${tempReg})*PI)*(1.15-0.15*ld(${tempReg})),0,1))`;
+    }
+    if (shape === 'bounce') {
+      return `(st(${tempReg},${cExpr}-1)*0+clip(1+ld(${tempReg})*ld(${tempReg})*(3.041896*ld(${tempReg})+2.041896),0,1))`;
+    }
+    return cExpr;
+  };
+  const inExpr = easeIn > 0 ? shapeAtT(`(${fExpr})/${fmtExprNum(easeIn)}`) : '1';
+  const outExpr = easeOut > 0 ? shapeAtT(`(${fmtExprNum(dur)}-(${fExpr}))/${fmtExprNum(easeOut)}`) : '1';
+  let envExpr;
+  if (easeIn > 0 && loc1 < dur - easeOut && easeOut > 0) {
+    envExpr = loc1 < easeIn ? inExpr : `if(lt(${fExpr},${fmtExprNum(easeIn)}),${inExpr},1)`;
+  } else if (easeOut > 0 && loc0 >= easeIn) {
+    envExpr = loc0 > dur - easeOut ? outExpr : `if(gt(${fExpr},${fmtExprNum(dur - easeOut)}),${outExpr},1)`;
+  } else if (easeIn > 0 && easeOut > 0) {
+    envExpr = `if(lt(${fExpr},${fmtExprNum(easeIn)}),${inExpr},if(gt(${fExpr},${fmtExprNum(dur - easeOut)}),${outExpr},1))`;
+  } else if (easeIn > 0) {
+    envExpr = inExpr;
+  } else {
+    envExpr = outExpr;
+  }
+  const magExpr = shape === 'zoom-out'
+    ? `(${fmtExprNum(mag)}+(${fmtExprNum(1 - mag)})*(${envExpr}))`
+    : `(1+(${fmtExprNum(mag - 1)})*(${envExpr}))`;
+  return { magExpr, fxExpr, fyExpr };
+}
+
+function appendPerspectiveWarpSteps(steps, {
+  kf = {},
+  tr = {},
+  zoom = null,
+  durationInFrames = 1,
+  refScale = 1,
+  originXRatio = 0.5,
+  originYRatio = 0.5,
+  width,
+  height,
+  clipLocalStart,
+  ovFrames,
+}) {
+  const xExpr = compileSpriteKfExpr(kf.x, tr.x ?? 0, clipLocalStart, ovFrames, 0);
+  const yExpr = compileSpriteKfExpr(kf.y, tr.y ?? 0, clipLocalStart, ovFrames, 1);
+  const hasScaleKf = Array.isArray(kf.scale) && kf.scale.length > 0;
+  const sxFallback = tr.scaleX ?? tr.scale ?? 1;
+  const syFallback = tr.scaleY ?? tr.scale ?? 1;
+  const rawSxExpr = Array.isArray(kf.scaleX) && kf.scaleX.length > 0
+    ? compileSpriteKfExpr(kf.scaleX, sxFallback, clipLocalStart, ovFrames, 2)
+    : tr.scaleX !== undefined
+      ? fmtExprNum(tr.scaleX)
+      : hasScaleKf
+        ? compileSpriteKfExpr(kf.scale, sxFallback, clipLocalStart, ovFrames, 2)
+        : fmtExprNum(sxFallback);
+  const rawSyExpr = Array.isArray(kf.scaleY) && kf.scaleY.length > 0
+    ? compileSpriteKfExpr(kf.scaleY, syFallback, clipLocalStart, ovFrames, 3)
+    : tr.scaleY !== undefined
+      ? fmtExprNum(tr.scaleY)
+      : hasScaleKf
+        ? compileSpriteKfExpr(kf.scale, syFallback, clipLocalStart, ovFrames, 3)
+        : fmtExprNum(syFallback);
+  const rotDegExpr = compileSpriteKfExpr(kf.rotation, tr.rotation ?? 0, clipLocalStart, ovFrames, 4);
+  const radExpr = `((${rotDegExpr})*${fmtExprNum(Math.PI / 180)})`;
+  const invRef = 1 / refScale;
+  const ox = originXRatio * width;
+  const oy = originYRatio * height;
+  const leftW = ox;
+  const rightW = width - ox;
+  const topH = oy;
+  const bottomH = height - oy;
+
+  const { magExpr, fxExpr, fyExpr } = compileZoomExpr(zoom, durationInFrames, clipLocalStart, ovFrames, width, height, 8);
+  let preludeX;
+  let preludeY;
+  if (magExpr) {
+    // Store clamped scaleX->reg2, clamped scaleY->reg3, zoom->reg8, rad->reg9; then center/axes in regs 5..7.
+    const basePre = `st(2,max(0.001,${rawSxExpr}))*0+st(3,max(0.001,${rawSyExpr}))*0+st(8,${magExpr})*0+st(9,${radExpr})*0`;
+    const effCx = `(${fmtExprNum(ox)}+${width}*(${xExpr})/100+(1-ld(8))*(ld(2)*cos(ld(9))*(${fxExpr}-${fmtExprNum(ox)})-ld(3)*sin(ld(9))*(${fyExpr}-${fmtExprNum(oy)})))`;
+    const effCy = `(${fmtExprNum(oy)}+${height}*(${yExpr})/100+(1-ld(8))*(ld(2)*sin(ld(9))*(${fxExpr}-${fmtExprNum(ox)})+ld(3)*cos(ld(9))*(${fyExpr}-${fmtExprNum(oy)})))`;
+    const uxExpr = `(ld(2)*ld(8)*${fmtExprNum(invRef)}*cos(ld(9)))`;
+    const uyExpr = `(ld(2)*ld(8)*${fmtExprNum(invRef)}*sin(ld(9)))`;
+    const vxExpr = `(-ld(3)*ld(8)*${fmtExprNum(invRef)}*sin(ld(9)))`;
+    const vyExpr = `(ld(3)*ld(8)*${fmtExprNum(invRef)}*cos(ld(9)))`;
+    preludeX = `${basePre}+st(5,${effCx})*0+st(6,${uxExpr})*0+st(7,${vxExpr})*0`;
+    preludeY = `${basePre}+st(5,${effCy})*0+st(6,${uyExpr})*0+st(7,${vyExpr})*0`;
+  } else {
+    const cxExpr = `(${fmtExprNum(ox)}+${width}*(${xExpr})/100)`;
+    const cyExpr = `(${fmtExprNum(oy)}+${height}*(${yExpr})/100)`;
+    const uxExpr = `(max(0.001,${rawSxExpr})*${fmtExprNum(invRef)}*cos(${radExpr}))`;
+    const uyExpr = `(max(0.001,${rawSxExpr})*${fmtExprNum(invRef)}*sin(${radExpr}))`;
+    const vxExpr = `(-max(0.001,${rawSyExpr})*${fmtExprNum(invRef)}*sin(${radExpr}))`;
+    const vyExpr = `(max(0.001,${rawSyExpr})*${fmtExprNum(invRef)}*cos(${radExpr}))`;
+    preludeX = `st(5,${cxExpr})*0+st(6,${uxExpr})*0+st(7,${vxExpr})*0`;
+    preludeY = `st(5,${cyExpr})*0+st(6,${uyExpr})*0+st(7,${vyExpr})*0`;
+  }
+
+  const x0 = `${preludeX}+ld(5)-${fmtExprNum(leftW)}*ld(6)-${fmtExprNum(topH)}*ld(7)`;
+  const y0 = `${preludeY}+ld(5)-${fmtExprNum(leftW)}*ld(6)-${fmtExprNum(topH)}*ld(7)`;
+  const x1 = `${preludeX}+ld(5)+${fmtExprNum(rightW)}*ld(6)-${fmtExprNum(topH)}*ld(7)`;
+  const y1 = `${preludeY}+ld(5)+${fmtExprNum(rightW)}*ld(6)-${fmtExprNum(topH)}*ld(7)`;
+  const x2 = `${preludeX}+ld(5)-${fmtExprNum(leftW)}*ld(6)+${fmtExprNum(bottomH)}*ld(7)`;
+  const y2 = `${preludeY}+ld(5)-${fmtExprNum(leftW)}*ld(6)+${fmtExprNum(bottomH)}*ld(7)`;
+  const x3 = `${preludeX}+ld(5)+${fmtExprNum(rightW)}*ld(6)+${fmtExprNum(bottomH)}*ld(7)`;
+  const y3 = `${preludeY}+ld(5)+${fmtExprNum(rightW)}*ld(6)+${fmtExprNum(bottomH)}*ld(7)`;
+
+  steps.push(
+    'format=yuva444p',
+    `crop=${width - 4}:${height - 4}:2:2`,
+    `pad=${width}:${height}:2:2:color=0x00000000`,
+    `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y1}':x2='${x2}':y2='${y2}':x3='${x3}':y3='${y3}':sense=destination:eval=frame:interpolation=linear`,
+  );
+}
+
+export function buildOverlaySpriteFilterChain(sp, labelKey, fps, width, height, chunkFrom, chunkTo) {
+  const ovStart = Math.max(chunkFrom, sp.startFrame);
+  const ovEnd = Math.min(chunkTo, sp.endFrame);
+  const ovFrames = ovEnd - ovStart;
+  if (ovFrames <= 0) return { usesInput: false };
+
+  const localStart = ovStart - chunkFrom;
+  const localEnd = ovEnd - 1 - chunkFrom;
+  const clipLocalStart = (ovStart - sp.startFrame) + (sp.clipFrameOffset ?? 0);
+
+  const steps = [
+    'scale=out_color_matrix=bt709:out_range=tv',
+    'format=yuva420p',
+  ];
+  const baseOp = clamp(Number(sp.baseOpacity ?? 1), 0, 1);
+  if (baseOp < 0.999) {
+    steps.push(`lut=a='clip(val*${fmtExprNum(baseOp)},0,255)'`);
+  }
+  steps.push(
+    'loop=loop=-1:size=1:start=0',
+    `trim=end_frame=${ovFrames}`,
+    `settb=1/${fps}`,
+    'setpts=N',
+  );
+  if (!sp.isPureAlphaSprite) {
+    appendPerspectiveWarpSteps(steps, {
+      kf: sp.keyframes ?? {},
+      tr: sp.transform ?? {},
+      zoom: sp.zoom ?? null,
+      durationInFrames: sp.sourceDurationInFrames ?? sp.durationInFrames,
+      refScale: sp.refScale ?? 1,
+      originXRatio: sp.originXRatio ?? 0.5,
+      originYRatio: sp.originYRatio ?? 0.5,
+      width,
+      height,
+      clipLocalStart,
+      ovFrames,
+    });
+  }
+
+  const vf = sp.visualFade;
+  const loc0 = clipLocalStart;
+  const loc1 = loc0 + ovFrames;
+  if (vf?.fadeIn && vf.fadeIn.until > loc0 && vf.fadeIn.from < loc1) {
+    const s = Math.max(0, Math.round(vf.fadeIn.from - loc0));
+    const n = Math.max(1, Math.round(vf.fadeIn.until - vf.fadeIn.from));
+    steps.push('format=yuva444p', `fade=t=in:s=${s}:n=${n}:alpha=1`);
+  }
+  if (vf?.fadeOut && vf.fadeOut.until > loc0 && vf.fadeOut.from < loc1) {
+    const s = Math.max(0, Math.round(vf.fadeOut.from - loc0));
+    const n = Math.max(1, Math.round(vf.fadeOut.until - vf.fadeOut.from));
+    steps.push('format=yuva444p', `fade=t=out:s=${s}:n=${n}:alpha=1`);
+  }
+  const outLabel = `[spv_${labelKey}]`;
+  steps.push('setsar=1', `setpts=N+${localStart}`);
+  return {
+    usesInput: true,
+    filter: `${steps.join(',')}${outLabel}`,
+    outLabel,
+    localStart,
+    localEnd,
+    ovFrames,
   };
 }
 
@@ -1895,9 +2529,9 @@ function sliceOverlaySpans(spans, chunkFrom, chunkTo) {
 }
 
 export async function encodeChunk({
-  chunk, chunkIdx, plan, sources, plateFiles, underlayPlateFiles, blankPngPath, temporary, blurMaskCache, ffmpegExecutable,
+  chunk, chunkIdx, plan, sources, plateFiles, underlayPlateFiles, spriteFiles = new Map(), blankPngPath, temporary, blurMaskCache, ffmpegExecutable,
   h264Profile, videoBitrate, vaapiDevice, renderArgsOverride, onChunkFrame, checkResources, signal, run = directCutCommand,
-  verifyChunkFrames,
+  verifyChunkFrames, accelMode = 'balanced', onHwDecodeUsed, onDecodeFallback,
 }) {
   const { fps, width, height, outputWidth, outputHeight } = plan;
   const chunkFrames = chunk.to - chunk.from;
@@ -1906,11 +2540,6 @@ export async function encodeChunk({
   const chunkUnderlaySpans = sliceOverlaySpans(chunk.underlaySpans ?? [], chunk.from, chunk.to);
   const hasAnyOverlay = chunkSpans.some((s) => s.sampleFrame !== null);
   const hasAnyUnderlay = chunkUnderlaySpans.some((s) => s.sampleFrame !== null);
-
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
-  const filters = [];
-  let inputIdx = 0;
-  const concatInputs = [];
   const maskDir = path.join(temporary, 'blur-masks');
   const ensureBlurMaskFile = (spec) => {
     const cache = blurMaskCache ?? (encodeChunk._fallbackMaskCache ??= new Map());
@@ -1933,20 +2562,299 @@ export async function encodeChunk({
     return task;
   };
 
-  const attachVideoSegment = async (videoSeg, labelKey) => {
-    const pendingMasks = [];
-    const chain = buildClipFilterChain(videoSeg, labelKey, fps, width, height, {
-      registerBlurMask: (spec) => {
-        const token = `__CC_BLUR_MASK_${labelKey}_${pendingMasks.length}__`;
-        pendingMasks.push({ token, spec });
-        return token;
-      },
-      resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
-    });
-    if (chain.usesInput) {
-      const file = sources.get(videoSeg.src).file;
-      const videoInputIdx = inputIdx++;
-      args.push('-ss', chain.seekSec.toFixed(6), ...(chain.decoderArgs ?? []), '-i', file);
+  const outFile = path.join(temporary, `chunk-${chunkIdx}.mp4`);
+  const chunkMosaics = (plan.mosaics ?? []).filter((m) => m.endFrame > chunk.from && m.startFrame < chunk.to);
+  const chunkOverlayVideos = (plan.overlayVideos ?? []).filter((ov) => ov.endFrame > chunk.from && ov.startFrame < chunk.to);
+  const chunkOverlaySprites = (plan.overlaySprites ?? []).filter((sp) => sp.endFrame > chunk.from && sp.startFrame < chunk.to);
+  const isPureOpaquePlateChunk = (
+    chunkSegs.every((s) => s.kind === 'black')
+    && !hasAnyUnderlay
+    && chunkMosaics.length === 0
+    && chunkOverlayVideos.length === 0
+    && chunkOverlaySprites.length === 0
+    && hasAnyOverlay
+    && chunkSpans.every((s) => s.sampleFrame !== null && /\.(?:jpe?g)$/i.test(plateFiles.get(s.sampleFrame) ?? ''))
+  );
+
+  const runChunkWithDecode = async (allowHwDecode) => {
+    const effectiveBitrate = videoBitrate ?? resolveH264VideoBitrate({ width: outputWidth, height: outputHeight, fps });
+
+    if (isPureOpaquePlateChunk) {
+      const ffconcatLines = ['ffconcat version 1.0'];
+      const frameToMicroseconds = (frame) => Math.round((frame - chunk.from) * 1e6 / fps);
+      let lastPath = '';
+      for (const span of chunkSpans) {
+        const platePath = plateFiles.get(span.sampleFrame);
+        if (!platePath || !existsSync(platePath)) {
+          throw new Error(`Missing overlay plate for frame ${span.sampleFrame}`);
+        }
+        const escaped = platePath.replace(/\\/g, '/').replace(/'/g, "'\\''");
+        const duration = (frameToMicroseconds(span.to) - frameToMicroseconds(span.from)) / 1e6;
+        ffconcatLines.push(`file '${escaped}'`, `option framerate ${fps}`, `duration ${duration.toFixed(6)}`);
+        lastPath = escaped;
+      }
+      ffconcatLines.push(`file '${lastPath}'`, `option framerate ${fps}`);
+      const concatPath = path.join(temporary, `overlay-${chunkIdx}.ffconcat`);
+      await writeFile(concatPath, ffconcatLines.join('\n') + '\n', 'utf8');
+      const vfParts = [
+        ...(outputWidth !== width || outputHeight !== height ? [`scale=${outputWidth}:${outputHeight}:flags=lanczos`] : []),
+        'scale=out_color_matrix=bt709:out_range=tv',
+        'format=yuv420p',
+        `fps=${fps}`,
+        `trim=end_frame=${chunkFrames}`,
+        'setpts=PTS-STARTPTS',
+        'setsar=1',
+      ];
+      const rawArgs = [
+        '-hide_banner', '-loglevel', 'error', '-nostdin',
+        '-f', 'concat', '-safe', '0', '-i', concatPath,
+        '-an',
+        '-vf', vfParts.join(','),
+        '-r', String(fps),
+        '-frames:v', String(chunkFrames),
+        '-c:v', 'libx264',
+        '-pix_fmt', 'yuv420p',
+        '-color_primaries', 'bt709',
+        '-color_trc', 'bt709',
+        '-colorspace', 'bt709',
+        '-color_range', 'tv',
+        ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
+        '-movflags', '+faststart',
+        '-progress', 'pipe:1',
+        '-y', outFile,
+      ];
+      const finalArgs = renderArgsOverride ? renderArgsOverride({ args: rawArgs }) : rawArgs;
+      return { finalArgs, usedHwDecode: false };
+    }
+
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+    const filters = [];
+    let inputIdx = 0;
+    const concatInputs = [];
+    let hwDecodeInputs = 0;
+    let usedHwDecode = false;
+
+    const nextHwDecodeArgs = (src) => {
+      if (!allowHwDecode || accelMode === 'compat' || hwDecodeInputs >= MAX_HW_DECODE_INPUTS_PER_CHUNK) return [];
+      const meta = sources.get(src);
+      if (!meta || meta.hasAlpha) return [];
+      const hw = hwDecodeArgsForProfile(h264Profile, meta.codec);
+      if (hw.length > 0) {
+        hwDecodeInputs += 1;
+        usedHwDecode = true;
+      }
+      return hw;
+    };
+
+    const attachVideoSegment = async (videoSeg, labelKey) => {
+      const pendingMasks = [];
+      const chain = buildClipFilterChain(videoSeg, labelKey, fps, width, height, {
+        registerBlurMask: (spec) => {
+          const token = `__CC_BLUR_MASK_${labelKey}_${pendingMasks.length}__`;
+          pendingMasks.push({ token, spec });
+          return token;
+        },
+        resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
+      });
+      if (chain.usesInput) {
+        const file = sources.get(videoSeg.src).file;
+        const videoInputIdx = inputIdx++;
+        const hwArgs = nextHwDecodeArgs(videoSeg.src);
+        args.push('-ss', chain.seekSec.toFixed(6), ...hwArgs, ...(chain.decoderArgs ?? []), '-i', file);
+        let resolvedFilter = chain.filter;
+        for (const maskEntry of pendingMasks) {
+          const maskPath = await ensureBlurMaskFile(maskEntry.spec);
+          const maskIdx = inputIdx++;
+          args.push('-i', maskPath);
+          resolvedFilter = resolvedFilter.replace(maskEntry.token, `[${maskIdx}:v]`);
+        }
+        filters.push(`[${videoInputIdx}:v]${resolvedFilter}`);
+      } else {
+        filters.push(chain.filter);
+      }
+      return chain.outLabel;
+    };
+
+    for (let i = 0; i < chunkSegs.length; i++) {
+      const seg = chunkSegs[i];
+      if (seg.kind === 'transition') {
+        const outLabelA = await attachVideoSegment(seg.outgoingSeg, `${i}a`);
+        const outLabelB = await attachVideoSegment(seg.incomingSeg, `${i}b`);
+        const denom = Math.max(1, seg.frames - 1);
+        const expr = seg.transitionType === 'dip-to-black'
+          ? `st(0,clip(((N-1)/${denom})/0.4,0,1));st(1,clip((((N-1)/${denom})-0.6)/0.4,0,1));A*(1-ld(0)*ld(0)*(3-2*ld(0)))+B*(ld(1)*ld(1)*(3-2*ld(1)))`
+          : `st(0,clip((N-1)/${denom},0,1));st(1,ld(0)*ld(0)*(3-2*ld(0)));A*(1-ld(1))+B*ld(1)`;
+        filters.push(
+          `${outLabelA}scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24[ta${i}]`,
+          `${outLabelB}scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24[tb${i}]`,
+          `[ta${i}][tb${i}]blend=all_expr='${expr}',scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1[bv${i}]`,
+        );
+        concatInputs.push(`[bv${i}]`);
+      } else {
+        concatInputs.push(await attachVideoSegment(seg, i));
+      }
+    }
+
+    let baseOutLabel = concatInputs[0];
+    if (concatInputs.length > 1) {
+      filters.push(`${concatInputs.join('')}concat=n=${concatInputs.length}:v=1:a=0[basev]`);
+      baseOutLabel = '[basev]';
+    }
+
+    if (hasAnyUnderlay && underlayPlateFiles) {
+      const ffconcatLines = ['ffconcat version 1.0'];
+      const frameToMicroseconds = (frame) => Math.round((frame - chunk.from) * 1e6 / fps);
+      let lastPath = blankPngPath;
+      for (const span of chunkUnderlaySpans) {
+        const pngPath = span.sampleFrame === null ? blankPngPath : underlayPlateFiles.get(span.sampleFrame);
+        if (!pngPath || !existsSync(pngPath)) {
+          throw new Error(`Missing underlay plate for frame ${span.sampleFrame}`);
+        }
+        const escaped = pngPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
+        const duration = (frameToMicroseconds(span.to) - frameToMicroseconds(span.from)) / 1e6;
+        ffconcatLines.push(`file '${escaped}'`, `option framerate ${fps}`, `duration ${duration.toFixed(6)}`);
+        lastPath = escaped;
+      }
+      ffconcatLines.push(`file '${lastPath}'`, `option framerate ${fps}`);
+      const concatPath = path.join(temporary, `underlay-${chunkIdx}.ffconcat`);
+      await writeFile(concatPath, ffconcatLines.join('\n') + '\n', 'utf8');
+      args.push('-f', 'concat', '-safe', '0', '-i', concatPath);
+      const ulIdx = inputIdx++;
+      filters.push(
+        `[${ulIdx}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,fps=${fps},trim=end_frame=${chunkFrames},setpts=PTS-STARTPTS[ul]`,
+        `${baseOutLabel}[ul]overlay=0:0:eof_action=repeat:format=yuv420[ulout]`,
+      );
+      baseOutLabel = '[ulout]';
+    }
+
+    const trackOrderOf = (trackId) => {
+      const idx = plan.visualTrackIds?.indexOf(trackId) ?? -1;
+      return idx >= 0 ? idx : -1;
+    };
+    const upperLayers = [
+      ...chunkMosaics.map((m) => ({ kind: 'mosaic', track: m.track, startFrame: m.startFrame, data: m })),
+      ...chunkOverlayVideos.map((ov) => ({ kind: 'overlay-video', track: ov.track, startFrame: ov.startFrame, data: ov })),
+      ...chunkOverlaySprites.map((sp) => ({ kind: 'overlay-sprite', track: sp.track, startFrame: sp.startFrame, data: sp })),
+    ].sort((a, b) => (
+      trackOrderOf(b.track) - trackOrderOf(a.track)
+      || (a.kind === b.kind ? 0 : a.kind === 'mosaic' ? -1 : b.kind === 'mosaic' ? 1 : a.kind === 'overlay-video' ? -1 : 1)
+      || a.startFrame - b.startFrame
+    ));
+
+    if (upperLayers.length > 0) {
+      filters.push(`${baseOutLabel}settb=1/${fps},setpts=N[base_tb]`);
+      baseOutLabel = '[base_tb]';
+    }
+
+    for (let ui = 0; ui < upperLayers.length; ui++) {
+      const layer = upperLayers[ui];
+      if (layer.kind === 'overlay-sprite') {
+        const sp = layer.data;
+        const chain = buildOverlaySpriteFilterChain(sp, `u${ui}`, fps, width, height, chunk.from, chunk.to);
+        if (!chain.usesInput) continue;
+        const spritePath = spriteFiles.get(sp.id);
+        if (!spritePath || !existsSync(spritePath)) {
+          throw new Error(`Missing overlay sprite plate for ${sp.id}`);
+        }
+        const spInputIdx = inputIdx++;
+        args.push('-i', spritePath);
+        filters.push(`[${spInputIdx}:v]${chain.filter}`);
+        const enableStart = `${chain.localStart - 0.5}/${fps}`;
+        const enableEnd = `${chain.localEnd + 0.5}/${fps}`;
+        filters.push(
+          `${baseOutLabel}${chain.outLabel}overlay=0:0:enable='between(t,${enableStart},${enableEnd})':eof_action=pass:format=yuv420[spc${ui}]`,
+        );
+        baseOutLabel = `[spc${ui}]`;
+        continue;
+      }
+      if (layer.kind === 'mosaic') {
+        const m = layer.data;
+        if ((m.opacity ?? 1) <= 0 || m.w < 2 || m.h < 2) continue;
+        const localStart = Math.max(0, m.startFrame - chunk.from);
+        const localEnd = Math.min(chunkFrames - 1, m.endFrame - 1 - chunk.from);
+        if (localEnd < localStart) continue;
+        const fiFrames = Math.max(0, Number(m.fadeInFrames ?? 0));
+        const foFrames = Math.max(0, Number(m.fadeOutFrames ?? 0));
+        const maFades = [];
+        if (fiFrames > 0) {
+          const fiStart = m.startFrame - chunk.from;
+          if (fiStart >= 0 && fiStart < chunkFrames) {
+            maFades.push(`fade=t=in:s=${fiStart}:n=${fiFrames}:alpha=1`);
+          }
+        }
+        if (foFrames > 0) {
+          const foStart = m.endFrame - foFrames - chunk.from;
+          if (foStart >= 0 && foStart < chunkFrames) {
+            maFades.push(`fade=t=out:s=${foStart}:n=${foFrames}:alpha=1`);
+          }
+        }
+        const needsMask = m.shape === 'ellipse' || (m.feather ?? 0) > 0 || (m.opacity ?? 1) < 1 || maFades.length > 0;
+        const pad = Math.ceil(m.sigma * 2);
+        const px0 = Math.max(0, m.x0 - pad);
+        const py0 = Math.max(0, m.y0 - pad);
+        const px1 = Math.min(width, m.x0 + m.w + pad);
+        const py1 = Math.min(height, m.y0 + m.h + pad);
+        const pw = px1 - px0;
+        const ph = py1 - py0;
+        const ix = m.x0 - px0;
+        const iy = m.y0 - py0;
+        const blurStep = `gblur=sigma=${m.sigma}:enable='between(n,${localStart},${localEnd})'`;
+        if (needsMask) {
+          const maskPath = await ensureBlurMaskFile({
+            shape: m.shape ?? 'rectangle',
+            rw: m.w,
+            rh: m.h,
+            localCx: m.localCx,
+            localCy: m.localCy,
+            halfW: m.halfW,
+            halfH: m.halfH,
+            feather: m.feather ?? 0,
+            opacity: m.opacity ?? 1,
+          });
+          const maskIdx = inputIdx++;
+          args.push('-i', maskPath);
+          const fadeSuffix = maFades.length > 0 ? `,${maFades.join(',')}` : '';
+          filters.push(
+            `${baseOutLabel}split=2[mb${ui}][mr${ui}]`,
+            `[mr${ui}]format=yuv444p,crop=${pw}:${ph}:${px0}:${py0},${blurStep},crop=${m.w}:${m.h}:${ix}:${iy},format=yuva444p[mblur${ui}]`,
+            `[${maskIdx}:v]format=gray[mmask${ui}]`,
+            `[mblur${ui}][mmask${ui}]alphamerge=eof_action=repeat${fadeSuffix}[ma${ui}]`,
+            `[mb${ui}][ma${ui}]overlay=${m.x0}:${m.y0}:enable='between(n,${localStart},${localEnd})':format=yuv420[mbase${ui}]`,
+          );
+        } else {
+          filters.push(
+            `${baseOutLabel}split=2[mb${ui}][mr${ui}]`,
+            `[mr${ui}]format=yuv444p,crop=${pw}:${ph}:${px0}:${py0},${blurStep},crop=${m.w}:${m.h}:${ix}:${iy}[mblur${ui}]`,
+            `[mb${ui}][mblur${ui}]overlay=${m.x0}:${m.y0}:enable='between(n,${localStart},${localEnd})':format=yuv420[mbase${ui}]`,
+          );
+        }
+        baseOutLabel = `[mbase${ui}]`;
+        continue;
+      }
+
+      const ov = layer.data;
+      const pendingMasks = [];
+      const chain = buildOverlayVideoFilterChain(ov, `u${ui}`, fps, width, height, chunk.from, chunk.to, {
+        registerBlurMask: (spec) => {
+          const token = `__CC_OV_MASK_${ui}_${pendingMasks.length}__`;
+          pendingMasks.push({ token, spec });
+          return token;
+        },
+        resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
+      });
+      if (!chain.usesInput) continue;
+      const srcMeta = sources.get(ov.src);
+      if (ov.isGif && !ov.gifTiming && srcMeta?.gifTiming) ov.gifTiming = srcMeta.gifTiming;
+      const file = srcMeta.file;
+      const ovInputIdx = inputIdx++;
+      if (ov.isGif) {
+        const fc = ov.gifTiming?.frameCount ?? 1;
+        if (fc > 1) args.push('-ignore_loop', '0');
+        args.push('-i', file);
+      } else {
+        const hwArgs = nextHwDecodeArgs(ov.src);
+        args.push('-ss', chain.seekSec.toFixed(6), ...hwArgs, ...(chain.decoderArgs ?? []), '-i', file);
+      }
       let resolvedFilter = chain.filter;
       for (const maskEntry of pendingMasks) {
         const maskPath = await ensureBlurMaskFile(maskEntry.spec);
@@ -1954,252 +2862,168 @@ export async function encodeChunk({
         args.push('-i', maskPath);
         resolvedFilter = resolvedFilter.replace(maskEntry.token, `[${maskIdx}:v]`);
       }
-      filters.push(`[${videoInputIdx}:v]${resolvedFilter}`);
-    } else {
-      filters.push(chain.filter);
-    }
-    return chain.outLabel;
-  };
-
-  for (let i = 0; i < chunkSegs.length; i++) {
-    const seg = chunkSegs[i];
-    if (seg.kind === 'transition') {
-      const outLabelA = await attachVideoSegment(seg.outgoingSeg, `${i}a`);
-      const outLabelB = await attachVideoSegment(seg.incomingSeg, `${i}b`);
-      const denom = Math.max(1, seg.frames - 1);
-      const expr = seg.transitionType === 'dip-to-black'
-        ? `st(0,clip(((N-1)/${denom})/0.4,0,1));st(1,clip((((N-1)/${denom})-0.6)/0.4,0,1));A*(1-ld(0)*ld(0)*(3-2*ld(0)))+B*(ld(1)*ld(1)*(3-2*ld(1)))`
-        : `st(0,clip((N-1)/${denom},0,1));st(1,ld(0)*ld(0)*(3-2*ld(0)));A*(1-ld(1))+B*ld(1)`;
-      filters.push(
-        `${outLabelA}scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24[ta${i}]`,
-        `${outLabelB}scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24[tb${i}]`,
-        `[ta${i}][tb${i}]blend=all_expr='${expr}',scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1[bv${i}]`,
-      );
-      concatInputs.push(`[bv${i}]`);
-    } else {
-      concatInputs.push(await attachVideoSegment(seg, i));
-    }
-  }
-
-  let baseOutLabel = concatInputs[0];
-  if (concatInputs.length > 1) {
-    filters.push(`${concatInputs.join('')}concat=n=${concatInputs.length}:v=1:a=0[basev]`);
-    baseOutLabel = '[basev]';
-  }
-
-  if (hasAnyUnderlay && underlayPlateFiles) {
-    const ffconcatLines = ['ffconcat version 1.0'];
-    const frameToMicroseconds = (frame) => Math.round((frame - chunk.from) * 1e6 / fps);
-    let lastPath = blankPngPath;
-    for (const span of chunkUnderlaySpans) {
-      const pngPath = span.sampleFrame === null ? blankPngPath : underlayPlateFiles.get(span.sampleFrame);
-      if (!pngPath || !existsSync(pngPath)) {
-        throw new Error(`Missing underlay plate for frame ${span.sampleFrame}`);
-      }
-      const escaped = pngPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
-      const duration = (frameToMicroseconds(span.to) - frameToMicroseconds(span.from)) / 1e6;
-      ffconcatLines.push(`file '${escaped}'`, `option framerate ${fps}`, `duration ${duration.toFixed(6)}`);
-      lastPath = escaped;
-    }
-    ffconcatLines.push(`file '${lastPath}'`, `option framerate ${fps}`);
-    const concatPath = path.join(temporary, `underlay-${chunkIdx}.ffconcat`);
-    await writeFile(concatPath, ffconcatLines.join('\n') + '\n', 'utf8');
-    args.push('-f', 'concat', '-safe', '0', '-i', concatPath);
-    const ulIdx = inputIdx++;
-    filters.push(
-      `[${ulIdx}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,fps=${fps},trim=end_frame=${chunkFrames},setpts=PTS-STARTPTS[ul]`,
-      `${baseOutLabel}[ul]overlay=0:0:eof_action=repeat:format=yuv420[ulout]`,
-    );
-    baseOutLabel = '[ulout]';
-  }
-
-  const chunkMosaics = (plan.mosaics ?? []).filter((m) => m.endFrame > chunk.from && m.startFrame < chunk.to);
-  const chunkOverlayVideos = (plan.overlayVideos ?? []).filter((ov) => ov.endFrame > chunk.from && ov.startFrame < chunk.to);
-  const trackOrderOf = (trackId) => {
-    const idx = plan.visualTrackIds?.indexOf(trackId) ?? -1;
-    return idx >= 0 ? idx : -1;
-  };
-  const upperLayers = [
-    ...chunkMosaics.map((m) => ({ kind: 'mosaic', track: m.track, startFrame: m.startFrame, data: m })),
-    ...chunkOverlayVideos.map((ov) => ({ kind: 'overlay-video', track: ov.track, startFrame: ov.startFrame, data: ov })),
-  ].sort((a, b) => (
-    trackOrderOf(b.track) - trackOrderOf(a.track)
-    || (a.kind === b.kind ? 0 : a.kind === 'mosaic' ? -1 : 1)
-    || a.startFrame - b.startFrame
-  ));
-
-  if (upperLayers.length > 0) {
-    filters.push(`${baseOutLabel}settb=1/${fps},setpts=N[base_tb]`);
-    baseOutLabel = '[base_tb]';
-  }
-
-  for (let ui = 0; ui < upperLayers.length; ui++) {
-    const layer = upperLayers[ui];
-    if (layer.kind === 'mosaic') {
-      const m = layer.data;
-      if ((m.opacity ?? 1) <= 0 || m.w < 2 || m.h < 2) continue;
-      const localStart = Math.max(0, m.startFrame - chunk.from);
-      const localEnd = Math.min(chunkFrames - 1, m.endFrame - 1 - chunk.from);
-      if (localEnd < localStart) continue;
-      const fiFrames = Math.max(0, Number(m.fadeInFrames ?? 0));
-      const foFrames = Math.max(0, Number(m.fadeOutFrames ?? 0));
-      const maFades = [];
-      if (fiFrames > 0) {
-        const fiStart = m.startFrame - chunk.from;
-        if (fiStart >= 0 && fiStart < chunkFrames) {
-          maFades.push(`fade=t=in:s=${fiStart}:n=${fiFrames}:alpha=1`);
-        }
-      }
-      if (foFrames > 0) {
-        const foStart = m.endFrame - foFrames - chunk.from;
-        if (foStart >= 0 && foStart < chunkFrames) {
-          maFades.push(`fade=t=out:s=${foStart}:n=${foFrames}:alpha=1`);
-        }
-      }
-      const needsMask = m.shape === 'ellipse' || (m.feather ?? 0) > 0 || (m.opacity ?? 1) < 1 || maFades.length > 0;
-      const pad = Math.ceil(m.sigma * 2);
-      const px0 = Math.max(0, m.x0 - pad);
-      const py0 = Math.max(0, m.y0 - pad);
-      const px1 = Math.min(width, m.x0 + m.w + pad);
-      const py1 = Math.min(height, m.y0 + m.h + pad);
-      const pw = px1 - px0;
-      const ph = py1 - py0;
-      const ix = m.x0 - px0;
-      const iy = m.y0 - py0;
-      const blurStep = `gblur=sigma=${m.sigma}:enable='between(n,${localStart},${localEnd})'`;
-      if (needsMask) {
-        const maskPath = await ensureBlurMaskFile({
-          shape: m.shape ?? 'rectangle',
-          rw: m.w,
-          rh: m.h,
-          localCx: m.localCx,
-          localCy: m.localCy,
-          halfW: m.halfW,
-          halfH: m.halfH,
-          feather: m.feather ?? 0,
-          opacity: m.opacity ?? 1,
+      filters.push(`[${ovInputIdx}:v]${resolvedFilter}`);
+      const ovPosX = chain.overlayXExpr ?? chain.overlayX;
+      const ovPosY = chain.overlayYExpr ?? chain.overlayY;
+      const enableStart = `${chain.localStart - 0.5}/${fps}`;
+      const enableEnd = `${chain.localEnd + 0.5}/${fps}`;
+      if (ov.dropShadow && ov.dropShadow.opacity > 0.005 && chain.visW > 2 && chain.visH > 2 && !ov.transform?.rotation) {
+        const pad = Math.max(4, Math.ceil(ov.dropShadow.blur * 2.5));
+        const shW = chain.visW + pad * 2;
+        const shH = chain.visH + pad * 2;
+        const shMaskPath = await ensureBlurMaskFile({
+          shape: 'rectangle',
+          rw: shW,
+          rh: shH,
+          localCx: shW / 2,
+          localCy: shH / 2,
+          halfW: chain.visW / 2,
+          halfH: chain.visH / 2,
+          feather: Math.max(1, ov.dropShadow.blur),
+          opacity: ov.dropShadow.opacity,
         });
-        const maskIdx = inputIdx++;
-        args.push('-i', maskPath);
-        const fadeSuffix = maFades.length > 0 ? `,${maFades.join(',')}` : '';
+        const shMaskIdx = inputIdx++;
+        args.push('-i', shMaskPath);
+        const shFrames = Math.max(1, chain.ovFrames);
+        const shDur = (shFrames / fps).toFixed(6);
+        const shSteps = [
+          `color=c=black:s=${shW}x${shH}:r=${fps}:d=${shDur}`,
+          'format=yuva444p',
+        ];
+        const ovOp = ov.transform?.opacity ?? 1;
+        const ovStartFrame = Math.max(chunk.from, ov.startFrame);
+        const clipLoc0 = ovStartFrame - ov.startFrame;
+        const clipLoc1 = clipLoc0 + shFrames;
+        const vf = ov.visualFade;
+        const hasShIn = Boolean(vf?.fadeIn && vf.fadeIn.until > clipLoc0 && vf.fadeIn.from < clipLoc1);
+        const hasShOut = Boolean(vf?.fadeOut && vf.fadeOut.until > clipLoc0 && vf.fadeOut.from < clipLoc1);
+        const shAlphaSteps = [`[${shMaskIdx}:v]format=gray`];
+        if (ovOp < 1) shAlphaSteps.push(`lut=val=clip(val*${ovOp},0,255)`);
+        const shLabelRgb = `ovshr_${ui}`;
+        const shLabelAlp = `ovsha_${ui}`;
+        const shMerged = `ovshm_${ui}`;
+        filters.push(`${shSteps.join(',')}[${shLabelRgb}]`, `${shAlphaSteps.join(',')}[${shLabelAlp}]`);
+        const postFade = ['format=yuva444p'];
+        if (hasShIn) {
+          const s = Math.max(0, Math.round(vf.fadeIn.from - clipLoc0));
+          const n = Math.max(1, Math.round(vf.fadeIn.until - vf.fadeIn.from));
+          postFade.push(`fade=t=in:s=${s}:n=${n}:alpha=1`);
+        }
+        if (hasShOut) {
+          const s = Math.max(0, Math.round(vf.fadeOut.from - clipLoc0));
+          const n = Math.max(1, Math.round(vf.fadeOut.until - vf.fadeOut.from));
+          postFade.push(`fade=t=out:s=${s}:n=${n}:alpha=1`);
+        }
+        postFade.push(`settb=1/${fps}`, `setpts=N+${chain.localStart}`);
+        const shX = chain.visX0 - pad;
+        const shY = chain.visY0 - pad + Math.round(ov.dropShadow.offsetY);
         filters.push(
-          `${baseOutLabel}split=2[mb${ui}][mr${ui}]`,
-          `[mr${ui}]format=yuv444p,crop=${pw}:${ph}:${px0}:${py0},${blurStep},crop=${m.w}:${m.h}:${ix}:${iy},format=yuva444p[mblur${ui}]`,
-          `[${maskIdx}:v]format=gray[mmask${ui}]`,
-          `[mblur${ui}][mmask${ui}]alphamerge=eof_action=repeat${fadeSuffix}[ma${ui}]`,
-          `[mb${ui}][ma${ui}]overlay=${m.x0}:${m.y0}:enable='between(n,${localStart},${localEnd})':format=yuv420[mbase${ui}]`,
+          `[${shLabelRgb}][${shLabelAlp}]alphamerge=eof_action=repeat,${postFade.join(',')}[${shMerged}]`,
+          `${baseOutLabel}[${shMerged}]overlay=x=${shX}:y=${shY}:enable='between(t,${enableStart},${enableEnd})':eof_action=pass:format=yuv420[ovshc${ui}]`,
         );
-      } else {
-        filters.push(
-          `${baseOutLabel}split=2[mb${ui}][mr${ui}]`,
-          `[mr${ui}]format=yuv444p,crop=${pw}:${ph}:${px0}:${py0},${blurStep},crop=${m.w}:${m.h}:${ix}:${iy}[mblur${ui}]`,
-          `[mb${ui}][mblur${ui}]overlay=${m.x0}:${m.y0}:enable='between(n,${localStart},${localEnd})':format=yuv420[mbase${ui}]`,
-        );
+        baseOutLabel = `[ovshc${ui}]`;
       }
-      baseOutLabel = `[mbase${ui}]`;
-      continue;
+      filters.push(
+        `${baseOutLabel}${chain.outLabel}overlay=x=${ovPosX}:y=${ovPosY}:enable='between(t,${enableStart},${enableEnd})':eof_action=pass:format=yuv420[ovc${ui}]`,
+      );
+      baseOutLabel = `[ovc${ui}]`;
     }
 
-    const ov = layer.data;
-    const pendingMasks = [];
-    const chain = buildOverlayVideoFilterChain(ov, `u${ui}`, fps, width, height, chunk.from, chunk.to, {
-      registerBlurMask: (spec) => {
-        const token = `__CC_OV_MASK_${ui}_${pendingMasks.length}__`;
-        pendingMasks.push({ token, spec });
-        return token;
-      },
-      resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
+    if (hasAnyOverlay) {
+      const ffconcatLines = ['ffconcat version 1.0'];
+      const frameToMicroseconds = (frame) => Math.round((frame - chunk.from) * 1e6 / fps);
+      let lastPath = blankPngPath;
+      const convertedPngCache = new Map();
+      for (const span of chunkSpans) {
+        let pngPath = span.sampleFrame === null ? blankPngPath : plateFiles.get(span.sampleFrame);
+        if (!pngPath || !existsSync(pngPath)) {
+          throw new Error(`Missing overlay plate for frame ${span.sampleFrame}`);
+        }
+        if (/\.(?:jpe?g)$/i.test(pngPath)) {
+          let cachedPng = convertedPngCache.get(span.sampleFrame);
+          if (!cachedPng) {
+            cachedPng = path.join(temporary, `plate-rgba-c${chunkIdx}-${span.sampleFrame}.png`);
+            if (!existsSync(cachedPng)) {
+              await run(ffmpegExecutable, [
+                '-hide_banner', '-loglevel', 'error', '-nostdin',
+                '-i', pngPath, '-frames:v', '1', '-pix_fmt', 'rgba', '-y', cachedPng,
+              ], { signal, timeoutMs: 30_000, collect: false, checkResources });
+            }
+            convertedPngCache.set(span.sampleFrame, cachedPng);
+          }
+          pngPath = cachedPng;
+        }
+        const escaped = pngPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
+        const duration = (frameToMicroseconds(span.to) - frameToMicroseconds(span.from)) / 1e6;
+        ffconcatLines.push(`file '${escaped}'`, `option framerate ${fps}`, `duration ${duration.toFixed(6)}`);
+        lastPath = escaped;
+      }
+      ffconcatLines.push(`file '${lastPath}'`, `option framerate ${fps}`);
+      const concatPath = path.join(temporary, `overlay-${chunkIdx}.ffconcat`);
+      await writeFile(concatPath, ffconcatLines.join('\n') + '\n', 'utf8');
+      args.push('-f', 'concat', '-safe', '0', '-i', concatPath);
+      const ovIdx = inputIdx++;
+      filters.push(
+        `[${ovIdx}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,fps=${fps},trim=end_frame=${chunkFrames},setpts=PTS-STARTPTS[ov]`,
+        `${baseOutLabel}[ov]overlay=0:0:eof_action=repeat:format=yuv420[vout]`,
+      );
+      baseOutLabel = '[vout]';
+    }
+
+    if (outputWidth !== width || outputHeight !== height) {
+      filters.push(`${baseOutLabel}scale=${outputWidth}:${outputHeight}:flags=lanczos,setsar=1[scaledv]`);
+      baseOutLabel = '[scaledv]';
+    }
+    const chunkFilterArgs = await filterComplexArgs(
+      filters.join(';'),
+      path.join(temporary, `filter-chunk-${chunkIdx}.txt`),
+    );
+    const rawArgs = [
+      ...args,
+      ...chunkFilterArgs,
+      '-map', baseOutLabel,
+      '-an',
+      '-r', String(fps),
+      '-frames:v', String(chunkFrames),
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-color_primaries', 'bt709',
+      '-color_trc', 'bt709',
+      '-colorspace', 'bt709',
+      '-color_range', 'tv',
+      ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
+      '-movflags', '+faststart',
+      '-progress', 'pipe:1',
+      '-y', outFile,
+    ];
+    const finalArgs = renderArgsOverride ? renderArgsOverride({ args: rawArgs }) : rawArgs;
+    if (usedHwDecode) onHwDecodeUsed?.();
+    return { finalArgs, usedHwDecode };
+  };
+
+  const firstAttempt = await runChunkWithDecode(true);
+  try {
+    await run(ffmpegExecutable, firstAttempt.finalArgs, {
+      signal,
+      timeoutMs: Math.max(CHUNK_TIMEOUT_MS, Math.ceil((chunkFrames / fps) * 20_000)),
+      collect: false,
+      onFrame: (f) => onChunkFrame(chunkIdx, Math.min(chunkFrames, Math.max(0, Number(f)))),
+      checkResources,
     });
-    if (!chain.usesInput) continue;
-    const file = sources.get(ov.src).file;
-    const ovInputIdx = inputIdx++;
-    args.push('-ss', chain.seekSec.toFixed(6), ...(chain.decoderArgs ?? []), '-i', file);
-    let resolvedFilter = chain.filter;
-    for (const maskEntry of pendingMasks) {
-      const maskPath = await ensureBlurMaskFile(maskEntry.spec);
-      const maskIdx = inputIdx++;
-      args.push('-i', maskPath);
-      resolvedFilter = resolvedFilter.replace(maskEntry.token, `[${maskIdx}:v]`);
-    }
-    filters.push(`[${ovInputIdx}:v]${resolvedFilter}`);
-    const ovPosX = chain.overlayXExpr ?? chain.overlayX;
-    const ovPosY = chain.overlayYExpr ?? chain.overlayY;
-    // `overlay` framesync only increments `n` once the secondary stream's shifted PTS
-    // (`setpts=N+localStart`) begins, so `between(n, localStart, localEnd)` drops the first
-    // `localStart` frames — or the entire clip whenever `localStart >= duration`.
-    // Evaluate against `t` on `[base_tb]`'s exact `1/fps` clock with a ±0.5-frame margin.
-    const enableStart = `${chain.localStart - 0.5}/${fps}`;
-    const enableEnd = `${chain.localEnd + 0.5}/${fps}`;
-    filters.push(
-      `${baseOutLabel}${chain.outLabel}overlay=x=${ovPosX}:y=${ovPosY}:enable='between(t,${enableStart},${enableEnd})':eof_action=pass:format=yuv420[ovc${ui}]`,
-    );
-    baseOutLabel = `[ovc${ui}]`;
+  } catch (error) {
+    if (!firstAttempt.usedHwDecode || signal?.aborted) throw error;
+    console.warn(`[render] overlay-hybrid chunk ${chunkIdx} [${chunk.from}, ${chunk.to}) hwaccel decode failed; retrying CPU decode for this chunk: ${error instanceof Error ? error.message : String(error)}`);
+    onDecodeFallback?.();
+    await rm(outFile, { force: true }).catch(() => {});
+    const cpuAttempt = await runChunkWithDecode(false);
+    await run(ffmpegExecutable, cpuAttempt.finalArgs, {
+      signal,
+      timeoutMs: Math.max(CHUNK_TIMEOUT_MS, Math.ceil((chunkFrames / fps) * 20_000)),
+      collect: false,
+      onFrame: (f) => onChunkFrame(chunkIdx, Math.min(chunkFrames, Math.max(0, Number(f)))),
+      checkResources,
+    });
   }
-
-  if (hasAnyOverlay) {
-    const ffconcatLines = ['ffconcat version 1.0'];
-    const frameToMicroseconds = (frame) => Math.round((frame - chunk.from) * 1e6 / fps);
-    let lastPath = blankPngPath;
-    for (const span of chunkSpans) {
-      const pngPath = span.sampleFrame === null ? blankPngPath : plateFiles.get(span.sampleFrame);
-      if (!pngPath || !existsSync(pngPath)) {
-        throw new Error(`Missing overlay plate for frame ${span.sampleFrame}`);
-      }
-      const escaped = pngPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
-      const duration = (frameToMicroseconds(span.to) - frameToMicroseconds(span.from)) / 1e6;
-      ffconcatLines.push(`file '${escaped}'`, `option framerate ${fps}`, `duration ${duration.toFixed(6)}`);
-      lastPath = escaped;
-    }
-    ffconcatLines.push(`file '${lastPath}'`, `option framerate ${fps}`);
-    const concatPath = path.join(temporary, `overlay-${chunkIdx}.ffconcat`);
-    await writeFile(concatPath, ffconcatLines.join('\n') + '\n', 'utf8');
-    args.push('-f', 'concat', '-safe', '0', '-i', concatPath);
-    const ovIdx = inputIdx++;
-    // Convert each sparse PNG decode once BEFORE `fps` duplicates frame references across static spans.
-    filters.push(
-      `[${ovIdx}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,fps=${fps},trim=end_frame=${chunkFrames},setpts=PTS-STARTPTS[ov]`,
-      `${baseOutLabel}[ov]overlay=0:0:eof_action=repeat:format=yuv420[vout]`,
-    );
-    baseOutLabel = '[vout]';
-  }
-
-  // Compose at the timeline's geometry to preserve overlay and mask coordinates.
-  if (outputWidth !== width || outputHeight !== height) {
-    filters.push(`${baseOutLabel}scale=${outputWidth}:${outputHeight}:flags=lanczos,setsar=1[scaledv]`);
-    baseOutLabel = '[scaledv]';
-  }
-  const outFile = path.join(temporary, `chunk-${chunkIdx}.mp4`);
-  const effectiveBitrate = videoBitrate ?? resolveH264VideoBitrate({ width: outputWidth, height: outputHeight, fps });
-  const chunkFilterArgs = await filterComplexArgs(
-    filters.join(';'),
-    path.join(temporary, `filter-chunk-${chunkIdx}.txt`),
-  );
-  const rawArgs = [
-    ...args,
-    ...chunkFilterArgs,
-    '-map', baseOutLabel,
-    '-an',
-    '-r', String(fps),
-    '-frames:v', String(chunkFrames),
-    '-c:v', 'libx264',
-    '-pix_fmt', 'yuv420p',
-    '-color_primaries', 'bt709',
-    '-color_trc', 'bt709',
-    '-colorspace', 'bt709',
-    '-color_range', 'tv',
-    ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
-    '-movflags', '+faststart',
-    '-progress', 'pipe:1',
-    '-y', outFile,
-  ];
-  const finalArgs = renderArgsOverride ? renderArgsOverride({ args: rawArgs }) : rawArgs;
-  await run(ffmpegExecutable, finalArgs, {
-    signal,
-    timeoutMs: Math.max(CHUNK_TIMEOUT_MS, Math.ceil((chunkFrames / fps) * 20_000)),
-    collect: false,
-    onFrame: (f) => onChunkFrame(chunkIdx, Math.min(chunkFrames, Math.max(0, Number(f)))),
-    checkResources,
-  });
   if (verifyChunkFrames) {
     const actualFrames = await verifyChunkFrames(outFile);
     if (Number.isInteger(actualFrames) && actualFrames !== chunkFrames) {
@@ -2443,6 +3267,31 @@ async function probeVideoFrameCount(file, { ffprobeExecutable, signal, run = dir
   }
 }
 
+function hybridGifSourceSupported(metadata, gifTiming, segments, plan) {
+  const streams = metadata?.streams ?? [];
+  const videos = streams.filter((s) => s.codec_type === 'video');
+  const video = videos[0];
+  if (videos.length !== 1 || video?.codec_name !== 'gif' || !integer(video.width, 1) || !integer(video.height, 1)) {
+    return false;
+  }
+  const avgRate = probeRate(video?.avg_frame_rate);
+  for (const segment of segments) {
+    Object.assign(segment, {
+      sourceWidth: video.width,
+      sourceHeight: video.height,
+      sourceFps: avgRate > 0 ? avgRate : plan.fps,
+      sourceIsVfr: false,
+      sourcePixFmt: video.pix_fmt ?? 'bgra',
+      sourceColorRange: 'pc',
+      sourceCodec: 'gif',
+      sourceHasAlpha: true,
+      fit: plan.fit,
+      gifTiming,
+    });
+  }
+  return true;
+}
+
 function hybridVideoSourceSupported(metadata, plan, segments, { allowAlpha = false } = {}) {
   const streams = metadata?.streams ?? [];
   const videos = streams.filter((s) => s.codec_type === 'video');
@@ -2505,7 +3354,8 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
   signal?.throwIfAborted();
   const decline = (reason) => { onDecline?.(reason); return null; };
   if (process.env.CC_DIRECT_CUT_EXPORT === '0') return decline('disabled');
-  const plan = planOverlayHybridExport({ ...options, allowCompatSpans });
+  const allowImageSprites = options.allowImageSprites ?? (typeof options.renderSpritePlates === 'function');
+  const plan = planOverlayHybridExport({ ...options, allowCompatSpans, allowImageSprites });
   if (!plan.eligible) {
     console.info(`[render] overlay hybrid declined: ${plan.reason}`);
     return decline(plan.reason);
@@ -2599,7 +3449,19 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
         && remainingAudioSegs.every((s) => Number(audioStream.duration) >= (s.sourceFrame + s.frames * (s.playbackRate ?? 1)) / plan.fps - 0.1)
       );
       const allVideoChecks = [...videoSegs, ...ovSegs];
-      const videoOk = !allVideoChecks.length || hybridVideoSourceSupported(metadata, plan, allVideoChecks, { allowAlpha: true });
+      const gifChecks = allVideoChecks.filter((s) => s.isGif);
+      const nonGifChecks = allVideoChecks.filter((s) => !s.isGif);
+      let gifTiming = null;
+      if (gifChecks.length > 0) {
+        try {
+          gifTiming = parseGifTiming(await readFile(file));
+        } catch {
+          gifTiming = null;
+        }
+      }
+      const nonGifOk = !nonGifChecks.length || hybridVideoSourceSupported(metadata, plan, nonGifChecks, { allowAlpha: true });
+      const gifOk = !gifChecks.length || (Boolean(gifTiming) && hybridGifSourceSupported(metadata, gifTiming, gifChecks, plan));
+      const videoOk = nonGifOk && gifOk;
       if (!videoOk || !audioOk) {
         if (!allowCompatSpans) return { declineReason: 'source-metadata' };
         markBadSrc('source-metadata', !audioOk);
@@ -2614,6 +3476,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
         codec: firstSeg?.sourceCodec ?? vStream?.codec_name,
         width: firstSeg?.sourceWidth ?? vStream?.width,
         height: firstSeg?.sourceHeight ?? vStream?.height,
+        ...(gifTiming ? { gifTiming } : {}),
       });
     }
     return { sources, extraCompat };
@@ -2636,6 +3499,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
     plan.compatReasons = rebuilt.compatReasons;
     plan.baseSegments = rebuilt.baseSegments;
     plan.overlayVideos = rebuilt.overlayVideos ?? [];
+    plan.overlaySprites = rebuilt.overlaySprites ?? [];
     plan.mosaics = rebuilt.mosaics ?? [];
     plan.hybridMode = plan.compatSpans.length > 0 ? 'segmented-hybrid' : 'overlay-plates';
     const secondPass = await probeSourceSet();
@@ -2749,8 +3613,10 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
   const {
     outputLocation, onProgress, onProgressStage, h264Profile, videoBitrate, vaapiDevice,
     signal: ownerSignal, ffmpegExecutable, ffprobeExecutable, assetsDirectory,
+    accelMode = 'balanced', compatSession,
   } = options;
-  const profile = normalizeH264Profile('h264', h264Profile);
+  const softwareProfile = { id: 'libx264', label: 'Software (libx264)', hardware: false, transport: 'server' };
+  const profile = accelMode === 'compat' ? softwareProfile : normalizeH264Profile('h264', h264Profile);
   const outputDirectory = path.dirname(path.resolve(outputLocation));
   await mkdir(outputDirectory, { recursive: true });
   const seconds = plan.frames / plan.fps;
@@ -2787,7 +3653,10 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
     const blurMaskCache = new Map();
 
     const platesStart = Date.now();
-    const overlayState = buildOverlayOnlyState(plan.state, plan.underlayItemIds);
+    const spriteExcludeIds = (plan.overlaySprites ?? []).map((s) => s.spriteKey ?? s.id);
+    const gifExcludeIds = (plan.overlayVideos ?? []).filter((ov) => ov.isGif).map((ov) => ov.id);
+    const overlayState = buildOverlayOnlyState(plan.state, [...(plan.underlayItemIds ?? []), ...spriteExcludeIds, ...gifExcludeIds]);
+    const opaqueRanges = computeOpaqueOverlayRanges(overlayState, plan);
     const plateResult = await renderOverlayPlates({
       overlayState,
       originalState: plan.state,
@@ -2809,6 +3678,25 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       signal,
       run,
     });
+    let spriteFiles = new Map();
+    if ((plan.overlaySprites?.length ?? 0) > 0 && typeof options.renderSpritePlates === 'function') {
+      const spritesDir = path.join(temporary, 'sprite-plates');
+      await mkdir(spritesDir, { recursive: true });
+      spriteFiles = await options.renderSpritePlates({
+        sprites: plan.overlaySprites,
+        baseState: plan.state,
+        spritesDir,
+        signal,
+      });
+      await normalizeOverlayPlatesToRgba({
+        plateFiles: spriteFiles,
+        width: plan.width,
+        height: plan.height,
+        ffmpegExecutable,
+        signal,
+        run,
+      });
+    }
     let underlaySpans = [];
     let underlayPlateFiles = new Map();
     if (plan.hasUnderlays) {
@@ -2818,7 +3706,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       const underlayResult = await renderOverlayPlates({
         overlayState: underlayState,
         originalState: plan.state,
-        plan: { ...plan, hasOverlays: true, hasCaptions: false, hasWatermark: false },
+        plan: { ...plan, hasOverlays: true, hasCaptions: false, hasWatermark: false, allowOpaquePlates: false },
         platesDir: underlayPlatesDir,
         onPhaseProgress: (renderedCount, totalPlateCount) => {
           const frac = totalPlateCount > 0 ? renderedCount / totalPlateCount : 1;
@@ -2840,7 +3728,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
     const platesMs = Date.now() - platesStart;
 
     signal.throwIfAborted();
-    const totalPlateCount = plateFiles.size + underlayPlateFiles.size;
+    const totalPlateCount = plateFiles.size + underlayPlateFiles.size + spriteFiles.size;
     const plateWeight = totalPlateCount > 0
       ? Math.min(0.45, Math.max(0.05, totalPlateCount / (totalPlateCount + plan.frames * 0.25)))
       : 0;
@@ -2853,14 +3741,23 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       frames: plan.frames,
       ...workerSize,
       hardware: Boolean(profile?.hardware),
+      accelMode,
     });
     let concurrencyFallback = false;
+    let hwDecodeAttempted = false;
+    let hwDecodeFallbackCount = 0;
+    let compatGlFallback = false;
     let encodeMs = 0;
     let audioMs = 0;
     let muxMs = 0;
+    const completedChunkCache = new Map();
 
-    const cleanupPartial = async () => {
+    const cleanupStagingOnly = async () => {
       await rm(stagingOut, { force: true }).catch(() => {});
+    };
+    const cleanupPartial = async () => {
+      completedChunkCache.clear();
+      await cleanupStagingOnly();
     };
 
     const runEncodingAttempt = async (activeProfile, workerOverride) => {
@@ -2869,6 +3766,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         frames: plan.frames,
         ...workerSize,
         hardware: Boolean(activeProfile?.hardware),
+        accelMode,
       });
       usedWorkers = workerCount;
 
@@ -2876,6 +3774,14 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         ...(plan.fastSpans ?? [{ from: plan.rangeStart, to: plan.rangeEnd }]).map((s) => ({ kind: 'fast', from: s.from, to: s.to })),
         ...(plan.compatSpans ?? []).map((s) => ({ kind: 'compat', from: s.from, to: s.to, compatAudio: s.compatAudio, reasons: s.reasons })),
       ].sort((a, b) => a.from - b.from);
+
+      const opaqueCuts = new Set();
+      for (const [opA, opB] of opaqueRanges) {
+        opaqueCuts.add(opA);
+        opaqueCuts.add(opB);
+      }
+      const transitionSegs = (plan.baseSegments ?? []).filter((s) => s.kind === 'transition');
+      const insideTransition = (f) => transitionSegs.some((s) => f > s.timelineFrame && f < s.timelineFrame + s.frames);
 
       const chunks = [];
       for (const piece of timelinePieces) {
@@ -2885,28 +3791,35 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
           const pieceSegs = sliceBaseSegments(plan.baseSegments, piece.from, piece.to);
           const pieceMosaics = (plan.mosaics ?? []).filter((m) => m.endFrame > piece.from && m.startFrame < piece.to);
           for (const sub of splitOutputChunks(piece.from, piece.to, workerCount, pieceSegs, pieceMosaics)) {
-            const subOverlays = (plan.overlayVideos ?? [])
-              .filter((ov) => ov.endFrame > sub.from && ov.startFrame < sub.to)
-              .sort((a, b) => a.startFrame - b.startFrame);
-            if (subOverlays.length <= MAX_OVERLAY_VIDEOS_PER_CHUNK) {
-              chunks.push({ kind: 'fast', from: sub.from, to: sub.to, spans, underlaySpans });
-              continue;
-            }
-            let ovSubStart = sub.from;
-            while (ovSubStart < sub.to) {
-              const activeInWindow = subOverlays.filter((ov) => ov.endFrame > ovSubStart && ov.startFrame < sub.to);
-              if (activeInWindow.length <= MAX_OVERLAY_VIDEOS_PER_CHUNK) {
-                chunks.push({ kind: 'fast', from: ovSubStart, to: sub.to, spans, underlaySpans });
-                break;
+            const subCuts = [sub.from, ...[...opaqueCuts].filter((c) => c > sub.from && c < sub.to && !insideTransition(c)).sort((a, b) => a - b), sub.to];
+            for (let sci = 0; sci + 1 < subCuts.length; sci++) {
+              const sFrom = subCuts[sci];
+              const sTo = subCuts[sci + 1];
+              if (sTo <= sFrom) continue;
+              const subUpper = [
+                ...(plan.overlayVideos ?? []).filter((ov) => ov.endFrame > sFrom && ov.startFrame < sTo),
+                ...(plan.overlaySprites ?? []).filter((sp) => sp.endFrame > sFrom && sp.startFrame < sTo),
+              ].sort((a, b) => a.startFrame - b.startFrame);
+              if (subUpper.length <= MAX_OVERLAY_VIDEOS_PER_CHUNK) {
+                chunks.push({ kind: 'fast', from: sFrom, to: sTo, spans, underlaySpans });
+                continue;
               }
-              const kth = activeInWindow[MAX_OVERLAY_VIDEOS_PER_CHUNK];
-              const splitAt = Math.max(ovSubStart + 30, Math.min(sub.to - 1, kth.startFrame));
-              if (splitAt <= ovSubStart || splitAt >= sub.to) {
-                chunks.push({ kind: 'fast', from: ovSubStart, to: sub.to, spans, underlaySpans });
-                break;
+              let ovSubStart = sFrom;
+              while (ovSubStart < sTo) {
+                const activeInWindow = subUpper.filter((ov) => ov.endFrame > ovSubStart && ov.startFrame < sTo);
+                if (activeInWindow.length <= MAX_OVERLAY_VIDEOS_PER_CHUNK) {
+                  chunks.push({ kind: 'fast', from: ovSubStart, to: sTo, spans, underlaySpans });
+                  break;
+                }
+                const kth = activeInWindow[MAX_OVERLAY_VIDEOS_PER_CHUNK];
+                const splitAt = Math.max(ovSubStart + 30, Math.min(sTo - 1, kth.startFrame));
+                if (splitAt <= ovSubStart || splitAt >= sTo) {
+                  chunks.push({ kind: 'fast', from: ovSubStart, to: sTo, spans, underlaySpans });
+                  break;
+                }
+                chunks.push({ kind: 'fast', from: ovSubStart, to: splitAt, spans, underlaySpans });
+                ovSubStart = splitAt;
               }
-              chunks.push({ kind: 'fast', from: ovSubStart, to: splitAt, spans, underlaySpans });
-              ovSubStart = splitAt;
             }
           }
         }
@@ -2949,13 +3862,22 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
             const pos = nextFastPos++;
             if (pos >= fastIndices.length) return;
             const idx = fastIndices[pos];
-            chunkFiles[idx] = await encodeChunk({
-              chunk: chunks[idx],
+            const ch = chunks[idx];
+            const cacheKey = `${activeProfile?.id ?? 'default'}:${ch.from}:${ch.to}`;
+            const cachedOut = completedChunkCache.get(cacheKey);
+            if (cachedOut && existsSync(cachedOut)) {
+              reportChunkFrame(idx, ch.to - ch.from);
+              chunkFiles[idx] = cachedOut;
+              continue;
+            }
+            const produced = await encodeChunk({
+              chunk: ch,
               chunkIdx: idx,
               plan: { ...plan, assetsDirectory },
               sources,
               plateFiles,
               underlayPlateFiles,
+              spriteFiles,
               blankPngPath,
               temporary,
               blurMaskCache,
@@ -2963,13 +3885,18 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
               h264Profile: activeProfile,
               videoBitrate,
               vaapiDevice,
+              accelMode,
               renderArgsOverride: override,
               onChunkFrame: reportChunkFrame,
+              onHwDecodeUsed: () => { hwDecodeAttempted = true; },
+              onDecodeFallback: () => { hwDecodeFallbackCount += 1; },
               checkResources,
               signal: chunkSignal,
               run,
               verifyChunkFrames,
             });
+            completedChunkCache.set(cacheKey, produced);
+            chunkFiles[idx] = produced;
           }
         })
         : [];
@@ -2989,13 +3916,19 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         const ch = chunks[idx];
         const chFrames = ch.to - ch.from;
         const rawCompatFile = path.join(temporary, `compat-raw-${idx}.mp4`);
-        await renderCompatRange({
+        const spanArgs = {
           frameRange: [ch.from, ch.to - 1],
           outputPath: rawCompatFile,
           includeAudio: Boolean(ch.compatAudio),
           h264Profile: activeProfile,
           signal: chunkSignal,
-        });
+        };
+        if (compatSession) {
+          await compatSession.renderSpan(spanArgs);
+          if (compatSession.hadGlFallback?.()) compatGlFallback = true;
+        } else {
+          await renderCompatRange(spanArgs);
+        }
         compatRawFiles.set(idx, rawCompatFile);
         const normFile = path.join(temporary, `chunk-${idx}.mp4`);
         const rawNormArgs = [
@@ -3139,6 +4072,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         frames: plan.frames,
         ...workerSize,
         hardware: Boolean(activeProfile?.hardware),
+        accelMode,
       });
       try {
         return await runEncodingAttempt(activeProfile, initialWorkers);
@@ -3147,12 +4081,11 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         const reducedWorkers = Math.max(1, Math.floor(initialWorkers / 2));
         console.warn(`[render] overlay-hybrid ${activeProfile.label} failed with ${initialWorkers} workers; retrying with ${reducedWorkers}: ${err instanceof Error ? err.message : String(err)}`);
         concurrencyFallback = true;
-        await cleanupPartial();
+        await cleanupStagingOnly();
         return await runEncodingAttempt(activeProfile, reducedWorkers);
       }
     };
 
-    const softwareProfile = { id: 'libx264', label: 'Software (libx264)', hardware: false, transport: 'server' };
     const encoded = profile
       ? await withEncoderProfileFallback({
         render: runHardwareWithConcurrencyGuard,
@@ -3169,6 +4102,19 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
 
     await rename(encoded.result, outputLocation);
     onProgress?.(1);
+    const drawGlUsed = (plateResult?.glBackend && plateResult.glBackend !== 'swangle') || (compatSession && !compatGlFallback && accelMode !== 'compat');
+    const drawFallback = Boolean(plateResult?.glFallback || compatGlFallback);
+    const drawStage = accelMode === 'compat'
+      ? 'cpu'
+      : drawFallback
+        ? (drawGlUsed ? 'partial-cpu' : 'cpu')
+        : (plateResult?.glBackend === 'swangle' ? 'cpu' : 'gpu');
+    const decodeStage = !encoded.encoder?.hardware || accelMode === 'compat'
+      ? 'cpu'
+      : hwDecodeFallbackCount > 0
+        ? (hwDecodeAttempted ? 'partial-cpu' : 'cpu')
+        : (hwDecodeAttempted ? 'gpu' : 'cpu');
+    const encodeStage = encoded.encoder?.hardware ? 'gpu' : 'cpu';
     return {
       outputLocation,
       renderRoute: 'hybrid',
@@ -3181,6 +4127,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       totalFrames: plan.frames,
       workers: usedWorkers,
       concurrencyFallback,
+      gpuStages: { draw: drawStage, decode: decodeStage, encode: encodeStage },
       timingsMs: {
         total: Date.now() - startedAt,
         plates: platesMs,
@@ -3192,6 +4139,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
   } finally {
     clearInterval(guard);
     ownerSignal?.removeEventListener('abort', onOwnerAbort);
+    await compatSession?.close?.().catch(() => {});
     await rm(temporary, { recursive: true, force: true }).catch(() => {});
   }
 }

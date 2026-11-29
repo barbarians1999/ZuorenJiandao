@@ -5,8 +5,10 @@ import type { AspectFit, TimelineItem, Watermark } from './types';
 import { VisualClipSurface } from './TimelineMediaLayer';
 import { resolveTextStyle, TEXT_ANCHOR_MARGIN_X, TEXT_ANCHOR_MARGIN_Y, textBackgroundColor, textShadowValue, titleAnimationStyle, titleGraphemes } from './textStyles';
 import { animationProgress } from './clipAnimation';
-import { resolvePaperBackground } from './paperBackgrounds';
+import { getPaperGrainDataUrl, resolvePaperBackground } from './paperBackgrounds';
 import { resolveVectorShape, type ResolvedVectorShape } from './vectorShapes';
+import { TextStrokeFilterDefs } from './TextStrokeFilterDefs';
+import { composeTextFilterCss, sanitizeSvgId, type TextStrokeSpec } from './textStroke';
 
 function vectorDashArray(shape: ResolvedVectorShape): string | undefined {
   if (shape.dashPattern === 'dashed') return `${shape.strokeWidth * 3.5} ${shape.strokeWidth * 2}`;
@@ -89,7 +91,6 @@ export function SolidLayer({ item, canvasW, canvasH, borderRadius }: {
   canvasH: number;
   borderRadius: number;
 }) {
-  const filterId = `cc-paper-grain-${useId().replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const shape = resolveVectorShape(item.props);
   if (shape) {
     return (
@@ -110,26 +111,19 @@ export function SolidLayer({ item, canvasW, canvasH, borderRadius }: {
     <VisualClipSurface item={item} fit="cover" canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
       <AbsoluteFill style={{ background: bg, overflow: 'hidden' }}>
         {grainOpacity > 0 && (
-          <svg
+          <div
             aria-hidden
-            width={canvasW}
-            height={canvasH}
             style={{
               position: 'absolute',
               inset: 0,
-              width: '100%',
-              height: '100%',
+              backgroundImage: `url(${getPaperGrainDataUrl()})`,
+              backgroundRepeat: 'repeat',
+              backgroundSize: '180px 180px',
               opacity: grainOpacity,
               mixBlendMode: 'overlay',
               pointerEvents: 'none',
             }}
-          >
-            <filter id={filterId}>
-              <feTurbulence type="fractalNoise" baseFrequency="0.72" numOctaves="3" seed="27" stitchTiles="stitch" />
-              <feColorMatrix type="saturate" values="0" />
-            </filter>
-            <rect width="100%" height="100%" filter={`url(#${filterId})`} />
-          </svg>
+          />
         )}
         {vignetteAlpha > 0 && (
           <div
@@ -192,9 +186,10 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
   const dh = item.height ?? 1080;
   const scale = fit === 'cover' ? Math.max(canvasW / dw, canvasH / dh) : Math.min(canvasW / dw, canvasH / dh);
   const style = resolveTextStyle(item.props ?? {});
-  const localFrame = useCurrentFrame() + frameOffset;
+  const localFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
   const { fps } = useVideoConfig();
-  const progress = animationProgress(localFrame, item.durationInFrames,
+  const effectiveDuration = item.sourceDurationInFrames ?? item.durationInFrames;
+  const progress = animationProgress(localFrame, effectiveDuration,
     style.entrance === 'none' ? 0 : style.entranceFrames, style.exit === 'none' ? 0 : style.exitFrames);
   const strikeStartFrame = Math.max(0, style.strikeStartSec * fps);
   const strikeSpanFrames = Math.max(1, style.strikeDurationSec * fps);
@@ -215,10 +210,15 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
     : `0 ${TEXT_ANCHOR_MARGIN_X}px`;
   const cardBg = textBackgroundColor(style);
   const shadowCss = textShadowValue(style);
+  const strokeFilterId = `cc-text-stroke-${sanitizeSvgId(useId())}`;
+  const strokeSpec: TextStrokeSpec | null = style.strokeWidth > 0
+    ? { widthPx: style.strokeWidth, color: style.strokeColor, opacity: 1 }
+    : null;
   const accentLeft = style.accentBarPosition === 'left' ? style.accentBarWidth : 0;
   const accentTop = style.accentBarPosition === 'top' ? style.accentBarWidth : 0;
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
+      <TextStrokeFilterDefs id={strokeFilterId} spec={strokeSpec} />
       <div style={{ width: dw, height: dh, flexShrink: 0, transform: `scale(${scale})`, display: 'flex', alignItems, justifyContent: justify, padding: containerPadding, boxSizing: 'border-box' }}>
         <div style={{ maxWidth: '100%', ...entranceStyle }}><div style={{ maxWidth: '100%', ...exitStyle }}><div style={{
           position: 'relative',
@@ -242,9 +242,6 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
           backgroundColor: cardBg,
           boxShadow: cardBg ? shadowCss : undefined,
           overflow: cardBg && style.accentBarPosition !== 'none' ? 'hidden' : undefined,
-          paintOrder: 'stroke fill',
-          WebkitTextStroke: style.strokeWidth > 0 ? `${style.strokeWidth * 2}px ${style.strokeColor}` : undefined,
-          textShadow: cardBg ? undefined : shadowCss,
         }}>
           {style.accentBarPosition !== 'none' && (
             <span
@@ -261,7 +258,17 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
               }}
             />
           )}
-          {typingProgress === 1 ? style.text : graphemes.map((glyph, index) => <span key={index} style={{ visibility: index < Math.floor(graphemes.length * typingProgress) ? 'visible' : 'hidden' }}>{glyph}</span>)}
+          <span
+            style={{
+              display: 'inline-block',
+              maxWidth: '100%',
+              textDecoration: style.textDecoration,
+              filter: strokeSpec ? composeTextFilterCss(strokeFilterId, cardBg ? undefined : shadowCss) : undefined,
+              textShadow: !strokeSpec && !cardBg ? shadowCss : undefined,
+            }}
+          >
+            {typingProgress === 1 ? style.text : graphemes.map((glyph, index) => <span key={index} style={{ visibility: index < Math.floor(graphemes.length * typingProgress) ? 'visible' : 'hidden' }}>{glyph}</span>)}
+          </span>
           {style.strikeAnimated && strikeP > 0 && (
             <span
               aria-hidden
@@ -302,7 +309,7 @@ export function ItemLayer({ item, canvasW, canvasH, fit, borderRadius, frameOffs
       <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <div style={{ width: dw, height: dh, position: 'relative', flexShrink: 0, transform: `scale(${scale})` }}>
-            <Template item={{ props: item.props ?? {}, width: dw, height: dh, durationInFrames: item.durationInFrames, frameOffset }} />
+            <Template item={{ props: item.props ?? {}, width: dw, height: dh, durationInFrames: item.sourceDurationInFrames ?? item.durationInFrames, frameOffset: (item.frameOffset ?? 0) + frameOffset }} />
           </div>
         </div>
       </VisualClipSurface>

@@ -4,7 +4,7 @@ import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import { ffmpegThreadCount, spawnMediaProcess } from './media-process.ts';
-import { h264EncoderFallbackReason, h264EncodingArgs, h264FilterChain, h264GlobalArgs, resolveH264Encoder, type H264Encoder } from './media-acceleration.ts';
+import { h264EncoderFallbackReason, h264EncodingArgs, h264FilterChain, h264GlobalArgs, resolveH264Encoder, resolveHwDecodeArgs, type H264Encoder } from './media-acceleration.ts';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const PROXY_TIMEOUT_MS = 30 * 60_000;
@@ -189,8 +189,14 @@ export function previewProxyReason(probe: PreviewSourceProbe, force: boolean): s
   return null;
 }
 
-export function previewProxyEncodeArgs(file: string, output: string, encoder: H264Encoder = 'libx264', frameRate = 30): string[] {
-  const threads = String(Math.min(4, ffmpegThreadCount(), Math.max(1, Math.floor(availableParallelism() / 4))));
+export function previewProxyEncodeArgs(
+  file: string,
+  output: string,
+  encoder: H264Encoder = 'libx264',
+  frameRate = 30,
+  decodeArgs: readonly string[] = [],
+): string[] {
+  const threads = String(Math.min(4, ffmpegThreadCount(), Math.max(2, Math.floor(availableParallelism() / 2))));
   const software = encoder === 'libx264';
   const encoding = software
     ? ['-c:v', encoder, '-preset', 'ultrafast', '-tune', 'fastdecode', '-crf', '25', '-pix_fmt', 'yuv420p',
@@ -200,7 +206,7 @@ export function previewProxyEncodeArgs(file: string, output: string, encoder: H2
   const profile = encoder === 'h264_amf' || encoder === 'h264_vaapi' ? 'constrained_baseline' : 'baseline';
   return [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-    ...h264GlobalArgs(encoder), '-filter_threads', '1', '-threads', threads, '-i', file,
+    ...h264GlobalArgs(encoder), '-filter_threads', '1', '-threads', threads, ...decodeArgs, '-i', file,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
     '-vf', h264FilterChain(encoder, [PROXY_SCALE]), ...encoding,
     '-threads', threads, '-profile:v', profile, '-bf', '0',
@@ -249,9 +255,10 @@ export async function buildPreviewProxy(file: string, output: string, signal: Ab
   }
   const resolvedCandidate = preferred ?? await resolveH264Encoder(ffmpeg);
   const encoder = !preferred && disqualifiedAutoHardwareEncoders.has(resolvedCandidate) ? 'libx264' : resolvedCandidate;
+  const decodeArgs = encoder === 'libx264' ? [] : await resolveHwDecodeArgs(ffmpeg, encoder);
   const deadline = Date.now() + PROXY_TIMEOUT_MS;
   try {
-    await runPreviewProcess(ffmpeg, previewProxyEncodeArgs(file, output, encoder, frameRate), signal, PROXY_TIMEOUT_MS);
+    await runPreviewProcess(ffmpeg, previewProxyEncodeArgs(file, output, encoder, frameRate, decodeArgs), signal, PROXY_TIMEOUT_MS);
     if (encoder !== 'libx264') {
       const probe = await probePreviewSource(output, signal);
       const maxGap = 0.5 + 1 / frameRate + 0.001;

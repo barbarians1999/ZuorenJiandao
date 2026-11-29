@@ -88,12 +88,13 @@ export function browserProgress(context: VideoExportContext): NonNullable<Browse
 }
 
 function browserOptions(context: VideoExportContext, signal: AbortSignal): BrowserExportOptions {
-  const { state, project, timelineId, codec, resolution, fps, requestedVideoBitrate, startFrame, endFrameExclusive } = context.options;
+  const { state, project, timelineId, codec, accelMode, resolution, fps, requestedVideoBitrate, startFrame, endFrameExclusive } = context.options;
   return {
     state,
     project,
     timelineId,
     codec,
+    ...(accelMode ? { accelMode } : {}),
     resolution,
     fps,
     ...(startFrame !== undefined ? { startFrame } : {}),

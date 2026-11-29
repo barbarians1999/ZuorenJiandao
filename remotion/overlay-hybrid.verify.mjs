@@ -7,10 +7,13 @@ import { planDirectCutExport } from './direct-cut.mjs';
 import {
   buildAtempoChain,
   buildOverlayOnlyState,
+  buildOverlaySpriteFilterChain,
   buildClipFilterChain,
   buildSparseOverlayPlan,
+  computeOpaqueOverlayRanges,
   encodeChunk,
   exportFinalizationTimeoutMs,
+  hwDecodeArgsForProfile,
   inspectOverlayHybridExport,
   inspectPngIhdr,
   normalizeOverlayPlatesToRgba,
@@ -1624,6 +1627,645 @@ const complexState = () => ({
       await rm(batchDir, { recursive: true, force: true });
     }
   }
+}
+
+// 13. Universal sequence flattening + motion-graphic overlay + 0 video clips + 1s parent transition
+{
+  const child1 = {
+    id: 'act1',
+    name: 'Act 1',
+    order: 0,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    trackOrder: ['C1', 'V3', 'V2', 'V1', 'A1'],
+    tracks: {
+      C1: { kind: 'caption', captions: { enabled: true, template: 'plain', pacing: 'phrase', words: [], sourceEntries: [{ id: 'm1', itemId: '', words: [{ id: 'w1', text: '第一幕字幕', start: 0, end: 1500 }] }] } },
+      V3: { kind: 'video' },
+      V2: { kind: 'video' },
+      V1: { kind: 'video' },
+      A1: { kind: 'audio' },
+    },
+    items: [
+      { id: 'bg1', name: 'bg1', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 180, props: { paperPreset: 'crimson-archive' } },
+      { id: 'img1', name: 'img1', kind: 'image', track: 'V2', startFrame: 10, durationInFrames: 160, src: '/media/uploads/pic.png' },
+      { id: 'mg1', name: 'mg1', kind: 'motion-graphic', track: 'V3', startFrame: 20, durationInFrames: 120, code: 'const C = () => <AbsoluteFill />;', props: {} },
+      { id: 'vo1', name: 'vo1', kind: 'audio', track: 'A1', startFrame: 0, durationInFrames: 180, src: '/media/uploads/vo1.wav', volume: 1 },
+    ],
+  };
+  const child2 = {
+    id: 'act2',
+    name: 'Act 2',
+    order: 1,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    trackOrder: ['V1', 'A1'],
+    tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } },
+    items: [
+      { id: 'bg2', name: 'bg2', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 180, props: { paperPreset: 'warm-xuan' } },
+      { id: 'vo2', name: 'vo2', kind: 'audio', track: 'A1', startFrame: 0, durationInFrames: 180, src: '/media/uploads/vo2.wav', volume: 0.8 },
+    ],
+  };
+  const root = {
+    id: 'main',
+    name: 'Main',
+    order: 2,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    trackOrder: ['V1'],
+    tracks: { V1: { kind: 'video' } },
+    items: [
+      { id: 'seq1', name: '第一幕', kind: 'sequence', timelineId: 'act1', track: 'V1', startFrame: 0, durationInFrames: 180 },
+      { id: 'seq2', name: '第二幕', kind: 'sequence', timelineId: 'act2', track: 'V1', startFrame: 180, durationInFrames: 180 },
+    ],
+    transitions: [
+      { id: 'tr-curtain', type: 'thin-curtain', durationInFrames: 30, outgoingItemId: 'seq1', incomingItemId: 'seq2', trackId: 'V1' },
+    ],
+  };
+  const project = { version: 2, activeTimelineId: 'main', assets: [], timelines: [child1, child2, root] };
+  const nestedPlan = planOverlayHybridExport({ state: root, project, timelineId: 'main', allowCompatSpans: true });
+  assert.equal(nestedPlan.eligible, true, 'pure archival collage with nested sequences + 1s transition stays on hybrid fast path even with zero MP4 video clips');
+  assert.equal(nestedPlan.hybridMode, 'segmented-hybrid');
+  assert.equal(nestedPlan.compatFrames, 30, 'only the 30-frame transition window is marked compat');
+  assert.deepEqual(nestedPlan.compatSpans.map((s) => [s.from, s.to]), [[165, 195]]);
+  assert.equal(nestedPlan.audioSegments.length, 2, 'audio inside both compound clips is preserved on fast audio timeline');
+  assert.equal(nestedPlan.hasCaptions, true, 'captions inside compound clip are preserved');
+  assert.ok(nestedPlan.originalState?.items.some((it) => it.kind === 'sequence'), 'originalState remains unflattened for compat transition rendering');
+
+  // buildSparseOverlayPlan uses mgSummary static-hold data when supplied
+  const sparseMg = buildSparseOverlayPlan(
+    {
+      tracks: { V3: { kind: 'video' } },
+      items: [{ id: 'mg1', name: 'mg1', kind: 'motion-graphic', track: 'V3', startFrame: 20, durationInFrames: 120 }],
+    },
+    0,
+    180,
+    null,
+    [],
+    { byItemId: { mg1: { cutFrames: [20, 30, 140], animatedRanges: [[20, 25]] } } },
+  );
+  assert.ok(sparseMg.framesToRender.length < 15, `mgSummary collapses hold frames to single plate (plates=${sparseMg.framesToRender.length})`);
+}
+
+// 14. Per-chunk hwaccel decode fallback inside encodeChunk + accelMode worker sizing + hwDecodeArgsForProfile
+{
+  assert.deepEqual(hwDecodeArgsForProfile({ id: 'h264_amf', hardware: true }, 'h264'), ['-hwaccel', 'd3d11va']);
+  assert.deepEqual(hwDecodeArgsForProfile({ id: 'h264_nvenc', hardware: true }, 'hevc'), ['-hwaccel', 'cuda']);
+  assert.deepEqual(hwDecodeArgsForProfile({ id: 'libx264', hardware: false }, 'h264'), []);
+  assert.ok(resolveHybridWorkerCount({ cores: 16, frames: 3000, freeMemBytes: 16 * 1024 ** 3, hardware: true, accelMode: 'fast' })
+    >= resolveHybridWorkerCount({ cores: 16, frames: 3000, freeMemBytes: 16 * 1024 ** 3, hardware: true, accelMode: 'balanced' }));
+
+  const tmpFallbackDir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-hwdec-fallback-'));
+  try {
+    const calls = [];
+    let fallbackCount = 0;
+    const blankPng = join(tmpFallbackDir, 'blank.png');
+    await writeFile(blankPng, 'png');
+    const outChunk = await encodeChunk({
+      chunk: { from: 0, to: 60, spans: [{ from: 0, to: 60, sampleFrame: null }], underlaySpans: [] },
+      chunkIdx: 0,
+      plan: {
+        fps: 30,
+        width: 1920,
+        height: 1080,
+        outputWidth: 1920,
+        outputHeight: 1080,
+        baseSegments: [{ kind: 'video', timelineFrame: 0, frames: 60, sourceFrame: 0, playbackRate: 1, clipLocalStart: 0, src: '/media/uploads/a.mp4' }],
+        overlayVideos: [],
+        mosaics: [],
+        visualTrackIds: ['V1'],
+      },
+      sources: new Map([['/media/uploads/a.mp4', { file: 'C:/fake/a.mp4', hasAudio: false, hasAlpha: false, codec: 'h264' }]]),
+      plateFiles: new Map(),
+      underlayPlateFiles: new Map(),
+      blankPngPath: blankPng,
+      temporary: tmpFallbackDir,
+      ffmpegExecutable: 'ffmpeg',
+      h264Profile: { id: 'h264_amf', label: 'AMD AMF', hardware: true, transport: 'server' },
+      accelMode: 'balanced',
+      onChunkFrame: () => {},
+      onDecodeFallback: () => { fallbackCount += 1; },
+      run: async (_exe, args) => {
+        calls.push(args);
+        if (calls.length === 1) throw new Error('d3d11va decoder error');
+        return '';
+      },
+    });
+    assert.ok(outChunk.endsWith('chunk-0.mp4'));
+    assert.equal(calls.length, 2, 'encodeChunk retries failed hwaccel chunk once with CPU decode');
+    assert.equal(fallbackCount, 1);
+    assert.ok(calls[0].includes('-hwaccel') && calls[0].includes('d3d11va'), 'first attempt uses hardware decode');
+    assert.ok(!calls[1].includes('-hwaccel'), 'fallback attempt drops -hwaccel for CPU decode while keeping chunk');
+  } finally {
+    await rm(tmpFallbackDir, { recursive: true, force: true });
+  }
+}
+
+// 15. Native video opacity keyframe fades, tiny dropShadow <= 0.5%, visible dropShadow, opaque JPEG ranges, and 1-input ffconcat fast chunk
+{
+  const fadeAndZeroShadowPlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V2', 'V1'],
+      tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        {
+          id: 'bg-paper-a',
+          kind: 'solid',
+          track: 'V1',
+          startFrame: 0,
+          durationInFrames: 20,
+          name: 'paper-a',
+          props: { paperPreset: 'warm-xuan' },
+        },
+        {
+          id: 'bg-paper-b',
+          kind: 'solid',
+          track: 'V1',
+          startFrame: 20,
+          durationInFrames: 90,
+          name: 'paper-b',
+          props: { paperPreset: 'warm-xuan' },
+        },
+        {
+          id: 'bg-paper-c',
+          kind: 'solid',
+          track: 'V1',
+          startFrame: 110,
+          durationInFrames: 70,
+          name: 'paper-c',
+          props: { paperPreset: 'warm-xuan' },
+        },
+        {
+          id: 'vid-op',
+          kind: 'video',
+          track: 'V2',
+          startFrame: 20,
+          durationInFrames: 90,
+          src: '/media/uploads/a.mp4',
+          name: 'vid-op',
+          transform: { scale: 0.5, x: -20, y: 0, opacity: 1 },
+          props: { dropShadow: true, dropShadowBlur: 26, dropShadowOpacity: 0.28, dropShadowOffsetY: 12 },
+          keyframes: {
+            opacity: [
+              { frame: 0, value: 0, easing: 'cubicOut' },
+              { frame: 10, value: 0.9 },
+              { frame: 80, value: 0.9 },
+              { frame: 89, value: 0.0001 },
+            ],
+          },
+        },
+      ],
+    },
+    frameRange: [0, 179],
+    allowCompatSpans: true,
+  });
+  assert.equal(fadeAndZeroShadowPlan.eligible, true);
+  assert.equal(fadeAndZeroShadowPlan.compatFrames, 0, 'opacity fade + negligible dropShadow stay completely off compat');
+  assert.equal(fadeAndZeroShadowPlan.overlayVideos.length, 1);
+  assert.deepEqual(fadeAndZeroShadowPlan.overlayVideos[0].visualFade, {
+    fadeIn: { from: 0, until: 10 },
+    fadeOut: { from: 80, until: 90 },
+  });
+  assert.equal(fadeAndZeroShadowPlan.overlayVideos[0].transform.opacity, 0.9);
+  assert.equal(fadeAndZeroShadowPlan.overlayVideos[0].dropShadow, undefined);
+
+  const visibleShadowPlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V1'],
+      tracks: { V1: { kind: 'video' } },
+      items: [
+        {
+          id: 'vid-sh',
+          kind: 'video',
+          track: 'V1',
+          startFrame: 0,
+          durationInFrames: 60,
+          src: '/media/uploads/a.mp4',
+          name: 'vid-sh',
+          transform: { scale: 0.6, x: 0, y: 0 },
+          props: { dropShadow: true, dropShadowBlur: 24, dropShadowOpacity: 40, dropShadowOffsetY: 10 },
+        },
+      ],
+    },
+    frameRange: [0, 59],
+    allowCompatSpans: true,
+  });
+  assert.equal(visibleShadowPlan.compatFrames, 0, 'visible video dropShadow uses native shadow filter instead of compat');
+  assert.equal(visibleShadowPlan.overlayVideos.length, 1);
+  assert.deepEqual(visibleShadowPlan.overlayVideos[0].dropShadow, { blur: 24, offsetY: 10, opacity: 0.4 });
+
+  const opaqueState = buildOverlayOnlyState(fadeAndZeroShadowPlan.state, fadeAndZeroShadowPlan.underlayItemIds);
+  const opaqueRanges = computeOpaqueOverlayRanges(opaqueState, fadeAndZeroShadowPlan);
+  assert.deepEqual(opaqueRanges, [[0, 20], [110, 180]], 'opaque JPEG ranges cover solid spans outside video/compat intervals');
+
+  const tmpPureJpegDir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-pure-jpeg-'));
+  try {
+    const calls = [];
+    const jpgPlate = join(tmpPureJpegDir, 'plate-0.jpg');
+    const blankPng = join(tmpPureJpegDir, 'blank.png');
+    await writeFile(jpgPlate, 'jpg');
+    await writeFile(blankPng, 'png');
+    await encodeChunk({
+      chunk: { from: 0, to: 60, spans: [{ from: 0, to: 60, sampleFrame: 0 }], underlaySpans: [] },
+      chunkIdx: 0,
+      plan: {
+        fps: 30,
+        width: 1920,
+        height: 1080,
+        outputWidth: 1920,
+        outputHeight: 1080,
+        baseSegments: [{ kind: 'black', timelineFrame: 0, frames: 60 }],
+        overlayVideos: [],
+        mosaics: [],
+        visualTrackIds: ['V1'],
+      },
+      sources: new Map(),
+      plateFiles: new Map([[0, jpgPlate]]),
+      underlayPlateFiles: new Map(),
+      blankPngPath: blankPng,
+      temporary: tmpPureJpegDir,
+      ffmpegExecutable: 'ffmpeg',
+      h264Profile: { id: 'h264_amf', label: 'AMD AMF', hardware: true, transport: 'server' },
+      accelMode: 'balanced',
+      onChunkFrame: () => {},
+      run: async (_exe, args) => {
+        calls.push(args);
+        return '';
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.ok(!calls[0].includes('-filter_complex'), 'pure opaque JPEG chunk uses single-input -vf without filter_complex overlay');
+    assert.ok(calls[0].includes('concat') && calls[0].includes('-vf'));
+  } finally {
+    await rm(tmpPureJpegDir, { recursive: true, force: true });
+  }
+}
+
+// 16. Native Ken-Burns animated image sprite planning, solid splitting, FFmpeg filterchain, and mixed-plate guard
+{
+  const spritePlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V2', 'V1'],
+      tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        { id: 'bg-full', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 180, name: 'paper', props: { paperPreset: 'crimson-archive' } },
+        {
+          id: 'img-kb',
+          kind: 'image',
+          track: 'V2',
+          startFrame: 20,
+          durationInFrames: 90,
+          src: '/media/uploads/photo.jpg',
+          name: 'street-1972.jpg',
+          transform: { scale: 0.3, x: -30, y: -20, rotation: -2, opacity: 0.5 },
+          props: { archivalCard: true, archivalBw: 100, archivalBorder: 'thin-paper', dropShadow: true, dropShadowBlur: 24, dropShadowOpacity: 42 },
+          keyframes: {
+            opacity: [{ frame: 0, value: 0, easing: 'cubicOut' }, { frame: 10, value: 0.5 }],
+            scale: [{ frame: 0, value: 0.3, easing: [0.42, 0, 0.58, 1] }, { frame: 89, value: 0.33 }],
+          },
+        },
+      ],
+    },
+    frameRange: [0, 179],
+    allowCompatSpans: true,
+    allowImageSprites: true,
+  });
+  assert.equal(spritePlan.eligible, true);
+  assert.equal(spritePlan.compatFrames, 0);
+  assert.equal(spritePlan.overlaySprites.length, 1, 'Ken-Burns archival image promotes to overlaySprites');
+  assert.equal(spritePlan.overlaySprites[0].baseOpacity, 0.5);
+  assert.deepEqual(spritePlan.overlaySprites[0].visualFade, { fadeIn: { from: 0, until: 10 } });
+  assert.equal(spritePlan.overlaySprites[0].spriteItem.transform.rotation, 0);
+  assert.equal(spritePlan.overlaySprites[0].spriteItem.transform.x, 0);
+  assert.ok(spritePlan.overlaySprites[0].refScale <= 0.88 && spritePlan.overlaySprites[0].refScale >= 0.25);
+
+  // Full-duration solid auto-splits around [20, 110) so non-sprite spans remain opaque JPEGs
+  const solids = spritePlan.state.items.filter((it) => it.kind === 'solid');
+  assert.deepEqual(solids.map((s) => [s.startFrame, s.durationInFrames]), [[0, 20], [20, 90], [110, 70]]);
+  const ovOnly = buildOverlayOnlyState(spritePlan.state, [
+    ...(spritePlan.underlayItemIds ?? []),
+    ...spritePlan.overlaySprites.map((s) => s.id),
+  ]);
+  const sparse = buildSparseOverlayPlan(ovOnly, spritePlan.rangeStart, spritePlan.rangeEnd);
+  assert.equal(sparse.framesToRender.length, 2, 'only [0,20) and [110,180) remain as 2 static top-overlay plates');
+  assert.deepEqual(computeOpaqueOverlayRanges(ovOnly, spritePlan), [[0, 20], [110, 180]]);
+
+  // Sandwich guard: unpromoted non-sprite overlay on V2 between V3 sprite and V1 video keeps V3 sprite unpromoted so V2 isn't forced into compat
+  const sandwichedSpritePlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V3', 'V2', 'V1'],
+      tracks: { V3: { kind: 'video' }, V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        { id: 'v1', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 120, src: '/media/uploads/a.mp4', name: 'v1' },
+        { id: 'txt2', kind: 'text', track: 'V2', startFrame: 0, durationInFrames: 120, name: 'txt2', props: { text: 'hi' } },
+        {
+          id: 'img3',
+          kind: 'image',
+          track: 'V3',
+          startFrame: 10,
+          durationInFrames: 90,
+          src: '/media/uploads/p.jpg',
+          name: 'img3',
+          keyframes: { scale: [{ frame: 0, value: 0.4 }, { frame: 89, value: 0.5 }] },
+        },
+      ],
+    },
+    frameRange: [0, 119],
+    allowCompatSpans: true,
+    allowImageSprites: true,
+  });
+  assert.equal(sandwichedSpritePlan.overlaySprites.length, 0, 'sandwich guard declines sprite promotion when middle overlay would become sandwiched');
+  assert.equal(sandwichedSpritePlan.compatFrames, 0);
+
+  const spriteChain = buildOverlaySpriteFilterChain(spritePlan.overlaySprites[0], 'sp0', 30, 1920, 1080, 0, 180);
+  assert.equal(spriteChain.usesInput, true);
+  assert.ok(!/[^\w]n[^\w]/.test(spriteChain.filter.split('perspective=')[1]?.split(',fade=')[0] ?? ''), 'perspective expression must not reference invalid variable n');
+  assert.ok(spriteChain.filter.includes('perspective=x0='), 'uses perspective sub-pixel transform');
+
+  // Real FFmpeg E2E check on encodeChunk with overlay-sprite + perspective + fade + mixed JPEG->PNG fallback
+  const { createRequire } = await import('node:module');
+  const ffmpegExe = createRequire(import.meta.url)('ffmpeg-static');
+  const { execFileSync } = await import('node:child_process');
+  const tmpSpriteDir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-sprite-e2e-'));
+  try {
+    const spritePng = join(tmpSpriteDir, 'sprite-0.png');
+    const platePng = join(tmpSpriteDir, 'plate-0.png');
+    const plateJpg = join(tmpSpriteDir, 'plate-1.jpg');
+    const blankPng = join(tmpSpriteDir, 'blank.png');
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x00ff00:s=1920x1080:d=0.04,format=rgba', '-frames:v', '1', '-y', spritePng]);
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x00000000:s=1920x1080:d=0.04,format=rgba', '-frames:v', '1', '-y', platePng]);
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x102030:s=1920x1080:d=0.04', '-frames:v', '1', '-y', plateJpg]);
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x00000000:s=1920x1080:d=0.04,format=rgba', '-frames:v', '1', '-y', blankPng]);
+
+    const chunkOut = await encodeChunk({
+      chunk: {
+        from: 0,
+        to: 30,
+        spans: [
+          { from: 0, to: 15, sampleFrame: 0 },
+          { from: 15, to: 30, sampleFrame: 1 },
+        ],
+        underlaySpans: [],
+      },
+      chunkIdx: 0,
+      plan: {
+        fps: 30,
+        width: 1920,
+        height: 1080,
+        outputWidth: 1920,
+        outputHeight: 1080,
+        baseSegments: [{ kind: 'black', timelineFrame: 0, frames: 30 }],
+        overlayVideos: [],
+        overlaySprites: [
+          {
+            ...spritePlan.overlaySprites[0],
+            startFrame: 0,
+            endFrame: 30,
+            durationInFrames: 30,
+            visualFade: { fadeIn: { from: 0, until: 5 }, fadeOut: { from: 25, until: 30 } },
+            keyframes: {
+              scale: [{ frame: 0, value: 0.4, easing: 'linear' }, { frame: 29, value: 0.5 }],
+            },
+          },
+        ],
+        mosaics: [],
+        visualTrackIds: ['V2', 'V1'],
+      },
+      sources: new Map(),
+      plateFiles: new Map([[0, platePng], [1, plateJpg]]),
+      underlayPlateFiles: new Map(),
+      spriteFiles: new Map([[spritePlan.overlaySprites[0].id, spritePng]]),
+      blankPngPath: blankPng,
+      temporary: tmpSpriteDir,
+      ffmpegExecutable: ffmpegExe,
+      h264Profile: { id: 'libx264', label: 'Software', hardware: false, transport: 'server' },
+      accelMode: 'balanced',
+      onChunkFrame: () => {},
+    });
+    assert.ok(existsSync(chunkOut), 'encoded sprite chunk exists');
+    const st = await stat(chunkOut);
+    assert.ok(st.size > 1000, 'encoded sprite chunk is non-empty');
+  } finally {
+    await rm(tmpSpriteDir, { recursive: true, force: true });
+  }
+}
+
+// 17. Holistic occlusion culling, unified sprites (text/solid/crop/zoom/plateau split), video keyframes+zoom, native GIF E2E, and heavy-overlay preflight
+{
+  const { summarizeExportPreflight } = await import('../shared/export-route-plan.mjs');
+
+  // 17a: Opaque occlusion culling removes hidden lower image/underlay while keeping occluded video's audio
+  const occPlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V2', 'V1'],
+      tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        { id: 'v_occluded', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 120, src: '/media/uploads/a.mp4', volume: 0.9, name: 'v_occ' },
+        { id: 'img_occluded', kind: 'image', track: 'V1', startFrame: 120, durationInFrames: 60, src: '/media/uploads/p.jpg', name: 'img_occ' },
+        { id: 'bg_top', kind: 'solid', track: 'V2', startFrame: 0, durationInFrames: 180, props: { color: '#7a1c1c' }, name: 'bg' },
+      ],
+    },
+    frameRange: [0, 179],
+    allowCompatSpans: true,
+    allowImageSprites: true,
+  });
+  assert.equal(occPlan.eligible, true);
+  assert.equal(occPlan.compatFrames, 0);
+  assert.equal(occPlan.hasUnderlays, false, 'occluded image & video behind opaque full-canvas solid produce zero underlays');
+  assert.equal(occPlan.overlayVideos.length, 0, 'occluded video skips visual decode');
+  assert.equal(occPlan.audioSegments.length, 1, 'audio from visually occluded video is preserved');
+
+  // 17b: Unified sprites: pure-alpha text, cropped animated image, zoom image, and static plateau split + spriteKey sharing
+  const unifiedPlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V3', 'V2', 'V1'],
+      tracks: { V3: { kind: 'video' }, V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        { id: 'base_v', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 300, src: '/media/uploads/a.mp4', name: 'base' },
+        {
+          id: 'txt_fade_split',
+          kind: 'text',
+          track: 'V3',
+          startFrame: 0,
+          durationInFrames: 200,
+          fadeInFrames: 20,
+          fadeOutFrames: 20,
+          props: { text: '分段渐显文字', anchor: 'top-left' },
+        },
+        {
+          id: 'img_crop_zoom',
+          kind: 'image',
+          track: 'V2',
+          startFrame: 210,
+          durationInFrames: 60,
+          src: '/media/uploads/p.jpg',
+          transform: { crop: { left: 0.1, top: 0.1, right: 0.1, bottom: 0.1 } },
+          keyframes: { x: [{ frame: 0, value: -5 }, { frame: 59, value: 5 }] },
+        },
+        {
+          id: 'solid_shape',
+          kind: 'solid',
+          track: 'V3',
+          startFrame: 210,
+          durationInFrames: 60,
+          props: { shapeKind: 'rect', color: '#ff0000', x: 0.2, y: 0.2, width: 0.2, height: 0.2 },
+          keyframes: { scale: [{ frame: 0, value: 0.8 }, { frame: 59, value: 1.1 }] },
+        },
+      ],
+    },
+    frameRange: [0, 299],
+    allowCompatSpans: true,
+    allowImageSprites: true,
+  });
+  const txtSprites = unifiedPlan.overlaySprites.filter((s) => s.spriteKey === 'txt_fade_split');
+  assert.equal(txtSprites.length, 2, 'fade-in + 160f plateau + fade-out splits into 2 edge sprites sharing spriteKey');
+  assert.equal(txtSprites[0].isPureAlphaSprite, true);
+  const txtFadeChain = buildOverlaySpriteFilterChain(txtSprites[0], 'tf0', 30, 1920, 1080, 0, 20);
+  assert.ok(!txtFadeChain.filter.includes('perspective='), 'pure-alpha sprite skips perspective warp');
+  assert.ok(unifiedPlan.state.items.some((it) => it.id === 'txt_fade_split::hold0'), 'static middle plateau returns to static overlay plate pass');
+  assert.ok(unifiedPlan.overlaySprites.some((s) => s.id === 'img_crop_zoom'), 'cropped keyframed image admitted as sprite');
+  assert.ok(unifiedPlan.overlaySprites.some((s) => s.id === 'solid_shape'), 'animated vector solid admitted as sprite');
+
+  // 17c: Video spatial keyframes + ZoomEffect admitted natively into overlayVideos
+  const vidMotionPlan = planOverlayHybridExport({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['V1'],
+      tracks: { V1: { kind: 'video' } },
+      items: [
+        {
+          id: 'vid_zm',
+          kind: 'video',
+          track: 'V1',
+          startFrame: 0,
+          durationInFrames: 90,
+          src: '/media/uploads/a.mp4',
+          name: 'vid_zm',
+          keyframes: { x: [{ frame: 0, value: -4 }, { frame: 89, value: 4 }] },
+          zoom: { magnification: 1.35, focalPointX: 0.4, focalPointY: 0.5, shape: 'hold', easeInFrames: 15, easeOutFrames: 15 },
+        },
+      ],
+    },
+    frameRange: [0, 89],
+    allowCompatSpans: true,
+  });
+  assert.equal(vidMotionPlan.compatFrames, 0);
+  assert.equal(vidMotionPlan.overlayVideos.length, 1);
+  assert.ok(vidMotionPlan.overlayVideos[0].dynamicTransform?.zoom);
+
+  // 17d: Real animated GIF overlay inspectOverlayHybridExport + encodeChunk E2E
+  const { createRequire } = await import('node:module');
+  const ffmpegExe = createRequire(import.meta.url)('ffmpeg-static');
+  const ffprobeExe = createRequire(import.meta.url)('@ffprobe-installer/ffprobe').path;
+  const { execFileSync } = await import('node:child_process');
+  const tmpGifDir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-gif-e2e-'));
+  try {
+    const gifPath = join(tmpGifDir, 'sticker.gif');
+    const mp4Path = join(tmpGifDir, 'base.mp4');
+    const blankPng = join(tmpGifDir, 'blank.png');
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=s=160x120:r=10:d=0.6', '-loop', '0', '-y', gifPath]);
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x112233:s=640x360:r=30:d=2.0', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', mp4Path]);
+    execFileSync(ffmpegExe, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x00000000:s=640x360:d=0.04,format=rgba', '-frames:v', '1', '-y', blankPng]);
+
+    const { plan: gifInspectedPlan, sources: gifSources } = await inspectOverlayHybridExport({
+      state: {
+        fps: 30,
+        width: 640,
+        height: 360,
+        trackOrder: ['V2', 'V1'],
+        tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+        items: [
+          { id: 'base', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 45, src: '/media/uploads/base.mp4' },
+          {
+            id: 'gif1',
+            kind: 'gif',
+            track: 'V2',
+            startFrame: 5,
+            durationInFrames: 35,
+            src: '/media/uploads/sticker.gif',
+            transform: { x: 15, y: -10, scale: 0.5 },
+            keyframes: { rotation: [{ frame: 0, value: 0 }, { frame: 34, value: 30 }] },
+          },
+        ],
+      },
+      frameRange: [0, 44],
+      allowCompatSpans: true,
+      uploadsDirectory: tmpGifDir,
+      assetsDirectory: tmpGifDir,
+      ffmpegExecutable: ffmpegExe,
+      ffprobeExecutable: ffprobeExe,
+      resolveMediaSource: (src) => (src.endsWith('.gif') ? gifPath : mp4Path),
+    });
+    assert.equal(gifInspectedPlan.overlayVideos.length, 1);
+    assert.equal(gifInspectedPlan.overlayVideos[0].isGif, true);
+    assert.ok((gifInspectedPlan.overlayVideos[0].gifTiming?.frameCount ?? 0) > 1);
+    const gifOut = await encodeChunk({
+      chunk: { from: 0, to: 45, spans: [{ from: 0, to: 45, sampleFrame: null }], underlaySpans: [] },
+      chunkIdx: 0,
+      plan: gifInspectedPlan,
+      sources: gifSources,
+      plateFiles: new Map(),
+      underlayPlateFiles: new Map(),
+      spriteFiles: new Map(),
+      blankPngPath: blankPng,
+      temporary: tmpGifDir,
+      ffmpegExecutable: ffmpegExe,
+      h264Profile: { id: 'libx264', label: 'Software', hardware: false, transport: 'server' },
+      accelMode: 'balanced',
+      onChunkFrame: () => {},
+    });
+    assert.ok(existsSync(gifOut) && (await stat(gifOut)).size > 1000, 'native animated GIF encodeChunk produces valid MP4');
+  } finally {
+    await rm(tmpGifDir, { recursive: true, force: true });
+  }
+
+  // 17e: Heavy-overlay & animated caption preflight warnings
+  const heavySummary = summarizeExportPreflight({
+    state: {
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      trackOrder: ['C1', 'V2', 'V1'],
+      tracks: { C1: { kind: 'caption', captions: { enabled: true, motionPreset: 'fade-up' } }, V2: { kind: 'video' }, V1: { kind: 'video' } },
+      items: [
+        { id: 'v', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 2400, src: '/media/uploads/a.mp4' },
+        { id: 't_long', kind: 'text', name: '打字长标题', track: 'V2', startFrame: 0, durationInFrames: 600, props: { text: '你好世界', entrance: 'typewriter', entranceFrames: 360 } },
+        { id: 'mg1', kind: 'motion-graphic', name: '持续呼吸图标', track: 'V2', startFrame: 600, durationInFrames: 500 },
+      ],
+    },
+    codec: 'h264',
+    fps: 30,
+    mgTimingSummary: {
+      byItemId: {
+        mg1: { cutFrames: [600, 1100], animatedRanges: [[600, 1100]] },
+      },
+    },
+  });
+  assert.equal(heavySummary.animatedCaptionWarning, true);
+  assert.equal(heavySummary.heavyOverlayWarnings?.length, 2);
+  assert.equal(heavySummary.heavyOverlayWarnings[0].id, 'mg1');
 }
 
 console.log('[verify] overlay-hybrid unit checks passed');

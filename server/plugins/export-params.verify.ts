@@ -31,9 +31,11 @@ assert.deepEqual(
   [2160, 3888],
 );
 
-validateVideoParams({ resolution: '4k', fps: 60, videoBitrate: 40_000_000 }, 'video');
+validateVideoParams({ resolution: '4k', fps: 60, videoBitrate: 40_000_000, accelMode: 'fast' }, 'video');
 validateVideoParams(null, 'audio');
 assert.throws(() => validateVideoParams({ resolution: '720p' }, 'audio'), /video exports only/);
+assert.throws(() => validateVideoParams({ accelMode: 'fast' }, 'audio'), /video exports only/);
+assert.throws(() => validateVideoParams({ accelMode: 'turbo' as never }, 'video'), /balanced, fast, or compat/);
 assert.throws(() => validateVideoParams({ fps: 60 }, 'audio'), /video exports only/);
 assert.throws(() => validateVideoParams({ resolution: '8k' }, 'video'), /480p, 720p, 1080p, or 4k/);
 assert.throws(() => validateVideoParams({ resolution: 'constructor' }, 'video'), /480p, 720p, 1080p, or 4k/);
@@ -53,11 +55,13 @@ assert.equal(requestedVideoBitrateBps({ ...bitrateInput, mode: 'auto' }), undefi
 for (const fps of [24, 30, 60]) {
   const plan = planExport({
     fps,
+    accelMode: 'compat',
     state: {
       fps: 30, width: 1920, height: 1080, selectedId: null,
       items: [{ id: 'clip', name: 'clip', kind: 'video', track: 'V1', src: '/media/uploads/clip.mp4', startFrame: 0, durationInFrames: 120 }],
     },
   });
+  assert.equal(plan.accelMode, 'compat');
   assert.equal(plan.durationSeconds, 4, `30 to ${fps} fps must retain the 4s duration`);
 }
 

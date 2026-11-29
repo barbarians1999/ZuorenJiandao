@@ -122,7 +122,7 @@ const baseState = (): TimelineState => ({
   assert.equal(pre.animatedCaptionWarning, true);
 }
 
-// 6. Video clip with linear volume-only keyframes stays fast; non-volume keyframes trigger compat
+// 6. Video clip with linear volume-only OR spatial keyframes stays fast; unsupported keyframe props (borderRadius) trigger compat
 {
   const st = baseState();
   st.items[0].keyframes = {
@@ -138,13 +138,20 @@ const baseState = (): TimelineState => ({
     { frame: 0, value: 1, easing: 'linear' },
     { frame: 30, value: 1.2, easing: 'linear' },
   ];
+  const preSpatialFast = analyzeExportRoutePreflight(st, 'h264', 30);
+  assert.equal(preSpatialFast.mode, 'fast');
+
+  st.items[0].keyframes.borderRadius = [
+    { frame: 0, value: 0, easing: 'linear' },
+    { frame: 30, value: 24, easing: 'linear' },
+  ];
   const preCompat = analyzeExportRoutePreflight(st, 'h264', 30);
   assert.equal(preCompat.mode, 'segmented');
   assert.ok(preCompat.reasons.includes('video-clip-effects'));
 }
 
-// 7. Plan A additions: gif, rotation, borderRadius, backgroundFill, mosaic fade, clean bottom underlay stay fast;
-// sandwiched overlay, zoom, backgroundFill + effects emit accurate spanDetails
+// 7. Plan A additions + unified holistic upgrades: gif, rotation, borderRadius, backgroundFill, mosaic fade, clean bottom underlay, and valid ZoomEffect stay fast;
+// invalid zoom shapes/combos emit accurate spanDetails
 {
   const stFast = baseState();
   stFast.trackOrder = ['C1', 'T1', 'M1', 'V1', 'BG', 'A1'];
@@ -165,8 +172,13 @@ const baseState = (): TimelineState => ({
   assert.equal(preFast.compatFrames, 0);
   assert.deepEqual(preFast.spanDetails, []);
 
+  const stZoomFast = baseState();
+  stZoomFast.items[1].zoom = { magnification: 1.4 };
+  const preZoomFast = analyzeExportRoutePreflight(stZoomFast, 'h264', 30);
+  assert.equal(preZoomFast.mode, 'fast');
+
   const stSeg = baseState();
-  stSeg.items[1].zoom = { magnification: 1.4 };
+  stSeg.items[1].zoom = { magnification: 1.4, shape: 'unknown-shape' as any };
   const preSeg = analyzeExportRoutePreflight(stSeg, 'h264', 30);
   assert.equal(preSeg.mode, 'segmented');
   assert.equal(preSeg.compatFrames, 150);
@@ -175,6 +187,41 @@ const baseState = (): TimelineState => ({
   assert.equal(preSeg.spanDetails[0]?.toSeconds, 10);
   assert.deepEqual(preSeg.spanDetails[0]?.itemNames, ['v2']);
   assert.deepEqual(preSeg.spanDetails[0]?.reasons, ['video-clip-effects']);
+}
+
+// 8. Nested sequences flatten cleanly in preflight when project + timelineId are supplied, and >30% compat ratio can be computed
+{
+  const child = {
+    id: 'sub1',
+    name: 'Sub 1',
+    order: 0,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    trackOrder: ['V2', 'V1'],
+    tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+    items: [
+      { id: 's1', name: '底纸', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 300, props: { paperPreset: 'crimson-archive' } },
+      { id: 'i1', name: '插图', kind: 'image', track: 'V2', startFrame: 0, durationInFrames: 300, src: '/media/uploads/pic.png' },
+    ],
+  };
+  const root = {
+    id: 'root',
+    name: 'Root',
+    order: 1,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    trackOrder: ['V1'],
+    tracks: { V1: { kind: 'video' } },
+    items: [
+      { id: 'seq1', name: '第一幕', kind: 'sequence', timelineId: 'sub1', track: 'V1', startFrame: 0, durationInFrames: 300 },
+    ],
+  };
+  const project = { version: 2, activeTimelineId: 'root', assets: [], timelines: [child, root] };
+  const preNested = analyzeExportRoutePreflight(root as any, 'h264', 30, undefined, 1, project as any, 'root');
+  assert.equal(preNested.mode, 'fast');
+  assert.equal(preNested.compatFrames, 0);
 }
 
 console.log('[verify] exportPreflight passed');

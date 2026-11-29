@@ -5,12 +5,13 @@ import { captionTemplatePatch } from './captionTemplatePatch';
 import { captionPreviewOutsideClickAction } from './captionPreviewToolbar';
 import {
   captionBoxStyle,
+  captionGlyphStyle,
   captionPreviewTextColor,
   captionPreviewTextColorPatch,
+  captionStrokeSpec,
   containerStyle,
   effectivePreset,
   shadowBlurSize,
-  wordStyle,
 } from './renderStyles';
 import {
   captionPreviewLayoutPatch,
@@ -57,10 +58,25 @@ assert.equal(
   'whole-line captions expose their normal text color',
 );
 assert.equal(shadowBlurSize('0 2px 5px #000, 0 3px 12px #0008'), 12, 'shadow controls read the dominant blur layer');
+const strokeSpec = captionStrokeSpec({ ...karaokePreset, strokeColor: '#ff0000', strokeWidth: 2, strokeOpacity: 0.5 });
+assert.deepEqual(
+  strokeSpec,
+  { widthPx: 1, color: '#ff0000', opacity: 0.5 },
+  'caption renderer derives stroke spec with opacity without fading the fill',
+);
 assert.equal(
-  wordStyle({ ...karaokePreset, strokeColor: '#ff0000', strokeWidth: 2, strokeOpacity: 0.5 }, true).WebkitTextStroke,
-  '2px rgba(255, 0, 0, 0.5)',
-  'caption renderer applies stroke opacity without fading the fill',
+  captionGlyphStyle({ ...karaokePreset, strokeColor: '#ff0000', strokeWidth: 2, strokeOpacity: 0.5 }, true, 'stroke-test').filter,
+  'url(#stroke-test)',
+  'caption renderer omits drop-shadow when textShadow is none',
+);
+assert.equal(
+  captionGlyphStyle(
+    { ...karaokePreset, strokeColor: '#ff0000', strokeWidth: 2, strokeOpacity: 0.5, textShadow: '0 3px 8px #000000aa' },
+    true,
+    'stroke-test',
+  ).filter,
+  'url(#stroke-test) drop-shadow(0 3px 8px #000000aa)',
+  'caption renderer applies stroke filter alongside drop-shadow',
 );
 assert.deepEqual(
   captionBoxStyle({ ...karaokePreset, highlightBackground: '#000000', boxBorderColor: '#ffffff', boxBorderWidth: 2, boxBorderRadius: 10 }, true),

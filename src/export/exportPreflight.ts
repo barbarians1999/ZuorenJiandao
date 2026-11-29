@@ -1,4 +1,4 @@
-import type { TimelineState } from '../editor/types';
+import type { ProjectDoc, TimelineState } from '../editor/types';
 import {
   summarizeExportPreflight,
   type ExportCompatSpanDetail,
@@ -20,12 +20,17 @@ export function analyzeExportRoutePreflight(
   fps: number,
   frameRange?: [number, number],
   scale = 1,
+  project?: ProjectDoc,
+  timelineId?: string,
+  mgTimingSummary?: unknown,
 ): ExportRoutePreflight {
   return summarizeExportPreflight({
     state,
+    ...(project && timelineId ? { project, timelineId } : {}),
     codec,
     fps,
     ...(frameRange ? { frameRange } : {}),
     scale,
+    ...(mgTimingSummary ? { mgTimingSummary } : {}),
   });
 }

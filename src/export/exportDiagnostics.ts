@@ -101,6 +101,16 @@ export function formatExportDiagnostics(
   if (diagnostics.plateCount !== undefined && diagnostics.totalFrames !== undefined) {
     details.push(t('叠加帧数：{plates} / {total}', { plates: diagnostics.plateCount, total: diagnostics.totalFrames }));
   }
+  if (diagnostics.gpuStages) {
+    const stageLabel = (v: 'gpu' | 'partial-cpu' | 'cpu') => (
+      v === 'gpu' ? t('显卡') : v === 'partial-cpu' ? t('显卡+局部CPU回退') : t('CPU')
+    );
+    details.push(t('硬件分工：画图({draw}) · 硬解({decode}) · 压片({encode})', {
+      draw: stageLabel(diagnostics.gpuStages.draw),
+      decode: stageLabel(diagnostics.gpuStages.decode),
+      encode: stageLabel(diagnostics.gpuStages.encode),
+    }));
+  }
 
   return {
     summary: parts.join(' · '),

@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { CaptionLayout, CaptionsData, CaptionTemplate } from './types';
 import { captionStyleFor, type CaptionStyle, type CaptionStyleOverride } from './styles';
 import { runtimeFontFamily } from '../../shared/desktop-fonts';
+import { composeTextFilterCss, splitCssShadowLayers, type TextStrokeSpec } from '../editor/textStroke';
 
 /** Template preset merged with the caption's explicit style override. */
 export function effectivePreset(captions: CaptionsData): CaptionStyle {
@@ -58,26 +59,9 @@ function colorWithOpacity(color: string, opacity: number | undefined): string {
 
 const SHADOW_BLUR_RE = /^(\s*(?:inset\s+)?-?(?:\d+(?:\.\d+)?|\.\d+)(?:px)?\s+-?(?:\d+(?:\.\d+)?|\.\d+)(?:px)?\s+)(-?(?:\d+(?:\.\d+)?|\.\d+)(?:px)?)/i;
 
-function splitShadowLayers(shadow: string): string[] {
-  const layers: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let index = 0; index < shadow.length; index += 1) {
-    const character = shadow[index];
-    if (character === '(') depth += 1;
-    if (character === ')') depth = Math.max(0, depth - 1);
-    if (character === ',' && depth === 0) {
-      layers.push(shadow.slice(start, index).trim());
-      start = index + 1;
-    }
-  }
-  layers.push(shadow.slice(start).trim());
-  return layers.filter(Boolean);
-}
-
 export function shadowBlurSize(shadow: string | undefined): number {
   if (!shadow || shadow.trim().toLowerCase() === 'none') return 0;
-  return splitShadowLayers(shadow).reduce((largest, layer) => {
+  return splitCssShadowLayers(shadow).reduce((largest, layer) => {
     const match = SHADOW_BLUR_RE.exec(layer);
     return match ? Math.max(largest, Math.max(0, Number.parseFloat(match[2]!))) : largest;
   }, 0);
@@ -88,7 +72,7 @@ function shadowWithBlurSize(shadow: string | undefined, size: number | undefined
   if (size === undefined || !Number.isFinite(size)) return source;
   const blur = nonNegativeNumber(size);
   if (blur === 0) return 'none';
-  const layers = splitShadowLayers(source.toLowerCase() === 'none' ? fallback : source);
+  const layers = splitCssShadowLayers(source.toLowerCase() === 'none' ? fallback : source);
   let targetIndex = -1;
   let largest = -1;
   layers.forEach((layer, index) => {
@@ -105,17 +89,48 @@ function shadowWithBlurSize(shadow: string | undefined, size: number | undefined
   return layers.join(', ');
 }
 
+/** Resolve outer stroke spec for SVG filter rendering (half of previous centered WebkitTextStroke). */
+export function captionStrokeSpec(preset: CaptionStyle, scale = 1): TextStrokeSpec | null {
+  const strokeWidth = nonNegativeNumber(preset.strokeWidth);
+  const opacity = clampedOpacity(preset.strokeOpacity);
+  const positiveScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const widthPx = (strokeWidth / 2) * positiveScale;
+  if (widthPx <= 0 || opacity <= 0) return null;
+  return {
+    widthPx,
+    color: preset.strokeColor,
+    opacity,
+  };
+}
+
+export function captionResolvedTextShadow(preset: CaptionStyle): string {
+  return shadowWithBlurSize(preset.textShadow, preset.textShadowSize, '0 3px 8px #000000aa');
+}
+
+/** Glyph fill, shadow, and optional SVG stroke filter (kept separate from box background/border). */
+export function captionGlyphStyle(
+  preset: CaptionStyle,
+  active: boolean,
+  strokeFilterId?: string | null,
+): CSSProperties {
+  const color = active ? preset.highlightColor : preset.color;
+  const shadow = captionResolvedTextShadow(preset);
+  if (strokeFilterId) {
+    return {
+      color,
+      filter: composeTextFilterCss(strokeFilterId, shadow),
+      textShadow: 'none',
+    };
+  }
+  return {
+    color,
+    textShadow: shadow,
+  };
+}
+
 /** Per-word look; active marks the word currently being spoken. */
 export function wordStyle(preset: CaptionStyle, active: boolean): CSSProperties {
-  const strokeWidth = nonNegativeNumber(preset.strokeWidth);
-  return {
-    color: active ? preset.highlightColor : preset.color,
-    textShadow: shadowWithBlurSize(preset.textShadow, preset.textShadowSize, '0 3px 8px #000000aa'),
-    paintOrder: 'stroke fill',
-    WebkitTextStroke: strokeWidth > 0
-      ? `${strokeWidth}px ${colorWithOpacity(preset.strokeColor, preset.strokeOpacity)}`
-      : '0px transparent',
-  };
+  return captionGlyphStyle(preset, active);
 }
 
 export function captionBoxStyle(preset: CaptionStyle, active: boolean, wholeLine = false): CSSProperties {

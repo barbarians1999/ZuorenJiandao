@@ -17,10 +17,12 @@ try {
   process.env.CC_RENDER_GL = 'swangle'; assert.equal(resolveRenderGlBackend(), 'swangle');
   process.env.CC_RENDER_GL = 'null'; assert.equal(resolveRenderGlBackend(), null, 'browser default requires actual null, not a string');
   process.env.CC_RENDER_GL = 'invalid';
-  assert.equal(resolveRenderGlBackend('win32'), 'swangle');
+  assert.equal(resolveRenderGlBackend('win32'), 'angle');
+  assert.equal(resolveRenderGlBackend('win32', { accelMode: 'compat' }), 'swangle');
   assert.equal(resolveRenderGlBackend('linux'), 'angle-egl');
+  assert.equal(resolveRenderGlBackend('linux', { accelMode: 'compat' }), 'swangle');
   assert.equal(resolveRenderGlBackend('darwin'), 'angle');
-  process.env.CC_RENDER_GL = 'angle'; assert.equal(resolveRenderGlBackend('win32'), 'angle', 'explicit measured-host override is preserved');
+  process.env.CC_RENDER_GL = 'swangle'; assert.equal(resolveRenderGlBackend('win32'), 'swangle', 'explicit override is preserved');
   process.env.CC_BROWSER_EXECUTABLE = 'test-browser'; assert.equal(browserExecutable(), 'test-browser');
 } finally {
   if (oldGl === undefined) delete process.env.CC_RENDER_GL; else process.env.CC_RENDER_GL = oldGl;

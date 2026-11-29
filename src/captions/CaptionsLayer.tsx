@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useId, useMemo } from 'react';
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 import type { CaptionLayout, CaptionMotionPreset, CaptionPage, CaptionsData, CaptionTemplate } from './types';
 import type { CaptionStyle } from './styles';
@@ -6,10 +6,20 @@ import { currentWordIndex, activeTranslation, joinCaptionWords } from './types';
 import type { TimelineItem } from '../editor/types';
 import { laneGroupsFromPages, type LanePage } from './lanes';
 import { activeCaptionPages, buildCaptionPages } from './captionPages';
-import { captionFlowStyle, captionTextStyle, containerStyle, effectivePreset } from './renderStyles';
+import {
+  captionBoxStyle,
+  captionFlowStyle,
+  captionGlyphStyle,
+  captionStrokeSpec,
+  captionTypographyStyle,
+  containerStyle,
+  effectivePreset,
+} from './renderStyles';
 import { buildCaptionWordRuns } from './captionWordRuns';
 import { captionPageMotionStyle, captionWordMotionStyle } from './captionMotion';
 import { isManualCaptionEntry } from './manualCaptions';
+import { TextStrokeFilterDefs } from '../editor/TextStrokeFilterDefs';
+import { sanitizeSvgId } from '../editor/textStroke';
 
 const CAPTION_OVERLAY_STYLE = { pointerEvents: 'none', zIndex: 1 } as const;
 const CAPTION_WORD_RUN_STYLE = {
@@ -51,7 +61,7 @@ function SingleStreamCaptions({ captions, items, ms, width, height, fps, hiddenK
               preset={preset}
               height={height}
               motionPreset={captions.motionPreset}
-              ms={ms}
+              ms={!captions.motionPreset || captions.motionPreset === 'none' ? 0 : ms}
             />
           ) : (
             <CaptionWordFlow
@@ -70,7 +80,7 @@ function SingleStreamCaptions({ captions, items, ms, width, height, fps, hiddenK
   );
 }
 
-function WholeLineCaption({
+const WholeLineCaption = memo(function WholeLineCaption({
   page,
   preset,
   height,
@@ -83,20 +93,26 @@ function WholeLineCaption({
   motionPreset: CaptionMotionPreset | undefined;
   ms: number;
 }) {
+  const strokeFilterId = `cc-cap-stroke-${sanitizeSvgId(useId())}`;
+  const strokeSpec = captionStrokeSpec(preset);
+  const typography = captionTypographyStyle(preset, height);
   return (
-    <div style={{ ...captionTextStyle(preset, height, false, true), whiteSpace: 'pre-wrap' }}>
-      {page.words.map((word, index) => {
-        const previous = page.words[index - 1];
-        const text = previous ? joinCaptionWords([previous, word]).slice(previous.text.length) : word.text;
-        return (
-          <span key={word.id ?? index} style={captionWordMotionStyle(motionPreset, word, ms)}>
-            {text}
-          </span>
-        );
-      })}
+    <div style={{ ...typography, ...captionBoxStyle(preset, false, true), whiteSpace: 'pre-wrap' }}>
+      <TextStrokeFilterDefs id={strokeFilterId} spec={strokeSpec} />
+      <div style={captionGlyphStyle(preset, false, strokeSpec ? strokeFilterId : null)}>
+        {page.words.map((word, index) => {
+          const previous = page.words[index - 1];
+          const text = previous ? joinCaptionWords([previous, word]).slice(previous.text.length) : word.text;
+          return (
+            <span key={word.id ?? index} style={captionWordMotionStyle(motionPreset, word, ms)}>
+              {text}
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
-}
+});
 
 function CaptionWordFlow({
   page,
@@ -113,23 +129,37 @@ function CaptionWordFlow({
   motionPreset: CaptionMotionPreset | undefined;
   ms: number;
 }) {
+  const strokeFilterId = `cc-cap-stroke-${sanitizeSvgId(useId())}`;
+  const strokeSpec = captionStrokeSpec(preset);
+  const typography = captionTypographyStyle(preset, height);
   const runs = buildCaptionWordRuns(page.words, preset.displayMode === 'stacked');
   return (
     <div style={captionFlowStyle(preset)}>
+      <TextStrokeFilterDefs id={strokeFilterId} spec={strokeSpec} />
       {runs.map((run) => (
         <span key={run.words[0]?.id ?? run.startIndex} style={CAPTION_WORD_RUN_STYLE}>
           {run.words.map((word, runIndex) => {
             const index = run.startIndex + runIndex;
+            const isActive = index === currentIndex;
             return (
               <span
                 key={word.id ?? index}
                 style={{
                   position: 'relative',
-                  ...captionTextStyle(preset, height, index === currentIndex),
+                  ...typography,
+                  ...captionBoxStyle(preset, isActive),
                   ...captionWordMotionStyle(motionPreset, word, ms),
                 }}
               >
-                {word.text}
+                <span
+                  style={{
+                    display: 'inline-block',
+                    textDecorationLine: typography.textDecorationLine,
+                    ...captionGlyphStyle(preset, isActive, strokeSpec ? strokeFilterId : null),
+                  }}
+                >
+                  {word.text}
+                </span>
               </span>
             );
           })}
@@ -222,7 +252,7 @@ function LaneCaption({
       preset={preset}
       height={height}
       motionPreset={motionPreset}
-      ms={ms}
+      ms={!motionPreset || motionPreset === 'none' ? 0 : ms}
     />
   ) : (
     <CaptionWordFlow

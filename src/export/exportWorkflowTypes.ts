@@ -6,6 +6,7 @@ import type { ExportResolution } from './mediaSettings';
 import type { ExportFailure } from './exportFailure';
 
 export type ExportTab = 'video' | 'audio' | 'mg' | 'subtitles' | 'xml' | 'jianying';
+export type ExportAccelMode = 'balanced' | 'fast' | 'compat';
 export type ExportPhase = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 'verifying' | 'downloading' | 'completed' | 'failed' | 'cancelled';
 export type RenderEngine = 'idle' | 'checking' | 'browser' | 'server';
 export type Translate = (zh: string, params?: Record<string, string | number>) => string;
@@ -73,6 +74,11 @@ export interface ExportRenderDiagnostics {
   timingsMs: ExportRenderTimingsMs;
   workers?: number;
   concurrencyFallback?: boolean;
+  gpuStages?: {
+    draw: 'gpu' | 'partial-cpu' | 'cpu';
+    decode: 'gpu' | 'partial-cpu' | 'cpu';
+    encode: 'gpu' | 'cpu';
+  };
   plateCount?: number;
   totalFrames?: number;
 }
@@ -101,6 +107,7 @@ export interface UseExportWorkflowOptions {
   base: string;
   tab: ExportTab;
   codec: 'h264' | 'vp8' | 'prores';
+  accelMode?: ExportAccelMode;
   resolution: ExportResolution;
   fps: number;
   /** Optional half-open timeline export range. Remotion conversion happens at the renderer boundary. */

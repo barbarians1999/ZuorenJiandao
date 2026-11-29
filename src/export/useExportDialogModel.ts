@@ -35,7 +35,7 @@ import {
 } from '../media/qualityPolicy';
 import type { ExportDestination } from './exportDestination';
 import { exportMediaExtension } from './exportMediaExtension';
-import type { ExportEngineInfo, ExportEngineReason, ExportRenderDiagnostics } from './exportWorkflowTypes';
+import type { ExportAccelMode, ExportEngineInfo, ExportEngineReason, ExportRenderDiagnostics } from './exportWorkflowTypes';
 import {
   effectiveIncludeMg,
   useExportWorkflow,
@@ -69,9 +69,23 @@ export const DEFAULT_INCLUDE_MG = true;
 
 export type ExportVideoCodec = 'h264' | 'vp8' | 'prores';
 
+const ACCEL_MODE_STORAGE_KEY = 'cc:export-accel-mode';
+
+function loadExportAccelMode(): ExportAccelMode {
+  try {
+    const raw = globalThis.localStorage?.getItem(ACCEL_MODE_STORAGE_KEY);
+    if (raw === 'balanced' || raw === 'fast' || raw === 'compat') return raw;
+  } catch {
+    // Ignore storage unavailability
+  }
+  return 'balanced';
+}
+
 export interface ExportVideoSettings {
   codec: ExportVideoCodec;
   setCodec: Dispatch<SetStateAction<ExportVideoCodec>>;
+  accelMode: ExportAccelMode;
+  setAccelMode: (mode: ExportAccelMode) => void;
   resolution: ExportResolution;
   setResolution: Dispatch<SetStateAction<ExportResolution>>;
   fps: number;
@@ -145,6 +159,15 @@ export interface ExportDialogModel {
 
 function useVideoSettings(state: TimelineState, qualityMode: QualityMode): ExportVideoSettings {
   const [codec, setCodec] = useState<ExportVideoCodec>('h264');
+  const [accelMode, setAccelModeState] = useState<ExportAccelMode>(() => loadExportAccelMode());
+  const setAccelMode = (next: ExportAccelMode) => {
+    setAccelModeState(next);
+    try {
+      globalThis.localStorage?.setItem(ACCEL_MODE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage unavailability
+    }
+  };
   const [resolution, setResolution] = useState<ExportResolution>(() => exportResolutionForCanvas(state, qualityMode));
   const initialFps = EXPORT_FPS.some((candidate) => candidate === state.fps) ? state.fps : 30;
   const [fps, setFps] = useState(initialFps);
@@ -163,7 +186,7 @@ function useVideoSettings(state: TimelineState, qualityMode: QualityMode): Expor
   // ProRes is mezzanine: remotion ignores bitrate; do not send a false target.
   const requestedBitrate = codec === 'prores' ? undefined : requestedVideoBitrateBps(bitrateInput);
   return {
-    codec, setCodec, resolution, setResolution, fps, setFps, bitrateMode, setBitrateMode,
+    codec, setCodec, accelMode, setAccelMode, resolution, setResolution, fps, setFps, bitrateMode, setBitrateMode,
     customBitrateMbps, setCustomBitrateMbps, dimensions,
     resolvedBitrate,
     requestedBitrate,
@@ -227,7 +250,7 @@ export function useExportDialogModel({ state, project, projectId, projectName, e
     return endFrameExclusive > startFrame ? { startFrame, endFrameExclusive } : {};
   }, [state, zoneIn, zoneOut]);
   const workflow = useExportWorkflow({
-    state, project, timelineId: project.activeTimelineId, projectId, projectName, base, tab, codec: video.codec, resolution: video.resolution,
+    state, project, timelineId: project.activeTimelineId, projectId, projectName, base, tab, codec: video.codec, accelMode: video.accelMode, resolution: video.resolution,
     fps: video.fps, requestedVideoBitrate: video.requestedBitrate,
     ...exportRange,
     subtitleFormat: subtitles.format, subtitleCaptions: subtitles.captions,

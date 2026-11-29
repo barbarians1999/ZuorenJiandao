@@ -120,7 +120,7 @@ export function submissionBody(
   codec: ExportCodec,
   operationId: string,
 ) {
-  const { state, project, timelineId, base, resolution, fps, requestedVideoBitrate, startFrame, endFrameExclusive } = context.options;
+  const { state, project, timelineId, base, resolution, fps, requestedVideoBitrate, startFrame, endFrameExclusive, accelMode } = context.options;
   const body: Record<string, unknown> = {
     state, format, codec, name: base, operationId,
     ...(project && timelineId ? { project, timelineId } : {}),
@@ -128,6 +128,7 @@ export function submissionBody(
   };
   if (format !== 'video') return body;
   body.resolution = resolution;
+  if (accelMode) body.accelMode = accelMode;
   if (fps !== state.fps) body.fps = fps;
   if (requestedVideoBitrate !== undefined) body.videoBitrate = requestedVideoBitrate;
   return body;

@@ -24,6 +24,19 @@ export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, c
     );
   }
   const { clipPath, ...rest } = appearance.foregroundStyle;
+  const hasDynamicWrapper = Boolean(
+    item.zoom
+    || item.keyframes
+    || Number(item.fadeInFrames ?? 0) > 0
+    || Number(item.fadeOutFrames ?? 0) > 0
+    || (item.props && (
+      (item.props.entrance && item.props.entrance !== 'none')
+      || (item.props.exit && item.props.exit !== 'none')
+      || (item.props.visualEntrance && item.props.visualEntrance !== 'none')
+      || (item.props.visualExit && item.props.visualExit !== 'none')
+      || item.props.pictureAnimation
+    )),
+  );
   const clippedContent = appearance.maskClipPath
     ? <AbsoluteFill style={{ clipPath: appearance.maskClipPath }}>{foreground}</AbsoluteFill>
     : foreground;
@@ -34,6 +47,7 @@ export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, c
         opacity: appearance.opacity,
         ...rest,
         clipPath,
+        ...(hasDynamicWrapper ? { willChange: 'transform, opacity' } : {}),
       }}
     >
       {maskedContent}

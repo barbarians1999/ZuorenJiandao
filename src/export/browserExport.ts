@@ -23,6 +23,7 @@ export interface BrowserExportOptions {
   project?: ProjectDoc;
   timelineId?: string;
   codec: PlannedVideoCodec;
+  accelMode?: 'balanced' | 'fast' | 'compat';
   resolution: ExportResolution;
   fps: number;
   startFrame?: number;

@@ -45,11 +45,11 @@ function unknownServerEngine(): ExportEngineInfo {
 
 async function loadServerCapabilities(options: BrowserExportOptions): Promise<ServerCapabilities> {
   try {
-    const { state, project, timelineId, codec, resolution, fps, startFrame, endFrameExclusive, videoBitrate, signal } = options;
+    const { state, project, timelineId, codec, accelMode, resolution, fps, startFrame, endFrameExclusive, videoBitrate, signal } = options;
     const response = await fetch('/export/capabilities', { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state, ...(project && timelineId ? { project, timelineId } : {}),
-        format: 'video', codec, resolution, fps, startFrame, endFrameExclusive, videoBitrate }),
+        format: 'video', codec, ...(accelMode ? { accelMode } : {}), resolution, fps, startFrame, endFrameExclusive, videoBitrate }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(16000)]) : AbortSignal.timeout(16000) });
     if (!response.ok) return {};
     return await response.json() as ServerCapabilities;
@@ -123,6 +123,24 @@ export async function planVideoExportRoute(options: BrowserExportOptions): Promi
   ]);
   const server = options.codec === 'h264' ? capabilities.h264 ?? unknownServerEngine() : unknownServerEngine();
   const browserEngineInfo = browserEngine(browser.status === 'supported' ? browser.powerEfficient : undefined);
+  if (options.accelMode === 'compat' && options.codec === 'h264') {
+    const compatDirect = capabilities.directCut;
+    const engine: ExportEngineInfo = compatDirect?.renderRoute
+      ? {
+        ...compatDirect,
+        hardware: false,
+        label: `${compatDirect.renderRoute === 'hybrid' ? '局部合成快导' : '快速剪切'} · 兼容模式 (CPU)`,
+      }
+      : { id: 'libx264', label: '兼容模式 (CPU)', hardware: false, transport: 'server' };
+    return {
+      browser,
+      browserEngine: browserEngineInfo,
+      serverEngine: server,
+      route: 'server',
+      engine,
+      reason: '用户选择兼容模式，采用 CPU 稳妥渲染',
+    };
+  }
   // ProRes mezzanine is Remotion/server-only (not WebCodecs).
   if (options.codec === 'prores') {
     const mezzanine = {

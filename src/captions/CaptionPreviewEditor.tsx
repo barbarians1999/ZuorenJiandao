@@ -1,11 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { RefObject } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import type { TimelineState, TrackId } from '../editor/types';
 import type { CaptionsData } from './types';
 import { captionSelectionKey, captionSelectionRef, type CaptionSelectionRef } from './captionSelection';
 import { CAPTION_STYLES } from './styles';
-import { captionPreviewTextColor, captionPreviewTextColorPatch, captionTextStyle, containerStyle } from './renderStyles';
+import {
+  captionBoxStyle,
+  captionGlyphStyle,
+  captionPreviewTextColor,
+  captionPreviewTextColorPatch,
+  captionStrokeSpec,
+  captionTextStyle,
+  captionTypographyStyle,
+  containerStyle,
+} from './renderStyles';
+import { TextStrokeFilterDefs } from '../editor/TextStrokeFilterDefs';
+import { sanitizeSvgId } from '../editor/textStroke';
 import { buildCues, cueTextPatch } from './captionCues';
 import { updateManualCue } from './manualCaptions';
 import { planCaptionCueEdit } from './captionCueEditing';
@@ -80,6 +91,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const hitRef = useRef<HTMLDivElement>(null);
+  const strokeFilterId = `cc-capedit-stroke-${sanitizeSvgId(useId())}`;
   const [tightInsets, setTightInsets] = useState<TightCaptionFrameInsets | null>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const [frame, setFrame] = useState(0);
@@ -254,10 +266,18 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     ? { ...target.layout, anchor: target.layout?.anchor ?? 'bottom-center', widthRatio: widthDrag }
     : target.layout;
   const block = containerStyle(preset, captions.template, box.w, box.h, effectiveLayout);
+  const typographyCss = captionTypographyStyle(preset, box.h);
+  const boxCss = captionBoxStyle(preset, !preset.wholeLine, Boolean(preset.wholeLine));
   const textCss = {
     ...captionTextStyle(preset, box.h, !preset.wholeLine, Boolean(preset.wholeLine)),
     whiteSpace: 'pre-wrap' as const,
   };
+  const strokeScale = box.h / Math.max(1, state.height);
+  const strokeSpec = captionStrokeSpec(preset, strokeScale);
+  const isPainted = drag !== null || selected || widthDrag !== null;
+  const editingTextShadow = strokeSpec && !preset.background && !preset.highlightBackground && (!textCss.textShadow || textCss.textShadow === 'none')
+    ? `0 1px 4px ${strokeSpec.color}`
+    : textCss.textShadow;
 
   const maxColumnWidthPx = box.w * clampWidthRatio(effectiveLayout?.widthRatio ?? 0.8);
   const textareaFont = `${textCss.fontStyle ?? 'normal'} ${textCss.fontWeight ?? 400} ${textCss.fontSize ?? 24}px ${textCss.fontFamily ?? 'system-ui, sans-serif'}`;
@@ -424,6 +444,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
 
   return (
     <div ref={rootRef} style={{ position: 'absolute', inset: 0, zIndex: selected || editing || drag !== null || widthDrag !== null ? 6 : 4, pointerEvents: 'none', overflow: 'visible' }}>
+      <TextStrokeFilterDefs id={strokeFilterId} spec={isPainted ? strokeSpec : null} />
       <div style={{ ...block, pointerEvents: 'none' }}>
         <div style={{ position: 'relative', pointerEvents: 'auto', width: 'fit-content', maxWidth: '100%', transform: drag ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined }}>
           {editing ? (
@@ -445,7 +466,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
                 }}
                 onKeyDown={onEditorKeyDown}
                 style={{
-                  ...textCss, background: 'transparent', color: currentTextColor,
+                  ...textCss, background: 'transparent', color: currentTextColor, textShadow: editingTextShadow,
                   width: textareaMetrics ? `${textareaMetrics.widthPx}px` : '100%', maxWidth: '100%', padding: 0, margin: 0, textAlign: textCss.textAlign ?? 'center',
                   border: '1.5px dashed var(--cc-accent)', borderRadius: 4, boxSizing: 'border-box',
                   outline: 'none', resize: 'none', overflow: 'hidden',
@@ -466,13 +487,22 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
               onPointerUp={onHitPointerUp}
               onKeyDown={onHitKeyDown}
               onDoubleClick={() => { setSelected(true); setPop(null); setEditing(true); setDraft(cue.text); playerRef.current?.pause(); }}
-              style={drag || selected || widthDrag !== null
+              style={isPainted
                 // Selected / dragging: paint full styles so color, stroke and scale stay visible
                 // on the canvas (the Remotion layer underneath may sit slightly offset).
-                ? { ...textCss, width: 'fit-content', maxWidth: '100%', opacity: drag ? 0.92 : 1, cursor: drag ? 'grabbing' : 'grab', touchAction: 'none', userSelect: 'none' }
-                : { ...textCss, width: 'fit-content', maxWidth: '100%', color: 'transparent', WebkitTextStroke: '0px transparent', textShadow: 'none', background: 'transparent', cursor: 'grab', touchAction: 'none', userSelect: 'none' }}
+                ? { ...typographyCss, ...boxCss, whiteSpace: 'pre-wrap', width: 'fit-content', maxWidth: '100%', opacity: drag ? 0.92 : 1, cursor: drag ? 'grabbing' : 'grab', touchAction: 'none', userSelect: 'none' }
+                : { ...typographyCss, ...boxCss, whiteSpace: 'pre-wrap', width: 'fit-content', maxWidth: '100%', color: 'transparent', textShadow: 'none', background: 'transparent', borderColor: 'transparent', boxShadow: 'none', cursor: 'grab', touchAction: 'none', userSelect: 'none' }}
             >
-              {cue.text}
+              <span
+                style={isPainted
+                  ? {
+                      textDecorationLine: typographyCss.textDecorationLine,
+                      ...captionGlyphStyle(preset, !preset.wholeLine, strokeSpec ? strokeFilterId : null),
+                    }
+                  : { color: 'transparent', textShadow: 'none' }}
+              >
+                {cue.text}
+              </span>
             </div>
           )}
           {selected && !editing && !drag && (

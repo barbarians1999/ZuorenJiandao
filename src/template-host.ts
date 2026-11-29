@@ -129,6 +129,48 @@ export function validateTemplate(code: string): void {
 
 const cache = new Map<string, MgComponent>();
 const pending = new Map<string, Promise<MgComponent>>();
+const transpiledCache = new Map<string, { output: string; name: string }>();
+const probeCompiledCache = new Map<string, MgComponent>();
+
+let probeCurrentFrame = 0;
+let probeVideoConfig = { fps: 30, width: 1920, height: 1080, durationInFrames: 1, id: 'probe', defaultProps: {} };
+const noopProbe = () => undefined;
+
+const ProbeReact = new Proxy(React, {
+  get: (target, prop, recv) => {
+    if (prop === 'createElement') return createElementSafe;
+    if (prop === 'useId') return () => 'cc-mg-probe';
+    if (prop === 'useMemo') return <T>(fn: () => T) => fn();
+    if (prop === 'useCallback') return <T>(fn: T) => fn;
+    if (prop === 'useRef') return <T>(initial: T) => ({ current: initial });
+    if (prop === 'useState') return <T>(initial: T | (() => T)) => [typeof initial === 'function' ? (initial as () => T)() : initial, noopProbe];
+    if (prop === 'useEffect' || prop === 'useLayoutEffect') return noopProbe;
+    return Reflect.get(target, prop, recv);
+  },
+});
+
+const ProbeAbsoluteFill: React.FC<Record<string, unknown>> = ({ children, ...props }) =>
+  React.createElement('cc:AbsoluteFill', props, children as React.ReactNode);
+
+const ProbeSequence: React.FC<Record<string, unknown>> = ({ children, ...props }) =>
+  React.createElement('cc:Sequence', props, children as React.ReactNode);
+
+const PROBE_WHITELIST: Record<string, unknown> = {
+  React: ProbeReact,
+  useCurrentFrame: () => probeCurrentFrame,
+  useVideoConfig: () => probeVideoConfig,
+  interpolate,
+  interpolateColors,
+  spring,
+  Easing,
+  random,
+  Img,
+  Video,
+  Audio,
+  Sequence: ProbeSequence,
+  AbsoluteFill: ProbeAbsoluteFill,
+  staticFile,
+};
 
 function templateName(code: string): string {
   const itemSignature = code.match(
@@ -140,9 +182,9 @@ function templateName(code: string): string {
   return name;
 }
 
-function evaluateTemplate(transpiled: string, name: string): MgComponent {
-  const names = [...Object.keys(WHITELIST), ...SHADOW];
-  const values = [...Object.values(WHITELIST), ...SHADOW.map(() => undefined)];
+function evaluateTemplate(transpiled: string, name: string, whitelist: Record<string, unknown> = WHITELIST): MgComponent {
+  const names = [...Object.keys(whitelist), ...SHADOW];
+  const values = [...Object.values(whitelist), ...SHADOW.map(() => undefined)];
   const factory = new Function(...names, `"use strict";\n${transpiled}\n;return ${name};`);
   return factory(...values) as MgComponent;
 }
@@ -158,7 +200,123 @@ async function compileUncached(code: string): Promise<MgComponent> {
   });
   const output = result?.code;
   if (!output) throw new Error('template: babel 无输出');
+  transpiledCache.set(code, { output, name });
   return evaluateTemplate(output, name);
+}
+
+function serializeProbeValue(val: unknown, budget: { left: number }, depth: number): string | null {
+  if (depth > 32 || budget.left <= 0) return null;
+  budget.left -= 1;
+  if (val === null || val === undefined || typeof val === 'boolean') return '';
+  if (typeof val === 'string') return JSON.stringify(val);
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return 'null';
+    return String(Math.round(val * 10000) / 10000);
+  }
+  if (typeof val === 'function') return '[fn]';
+  if (Array.isArray(val)) {
+    const parts: string[] = [];
+    for (const item of val) {
+      const s = serializeProbeValue(item, budget, depth + 1);
+      if (s === null) return null;
+      parts.push(s);
+    }
+    return `[${parts.join(',')}]`;
+  }
+  if (React.isValidElement(val)) {
+    const type = val.type;
+    const props = (val.props ?? {}) as Record<string, unknown>;
+    if (type === ProbeSequence) {
+      const from = typeof props.from === 'number' ? props.from : 0;
+      const dur = typeof props.durationInFrames === 'number' ? props.durationInFrames : Infinity;
+      const local = probeCurrentFrame - from;
+      if (local < 0 || local >= dur) return '';
+      const prevFrame = probeCurrentFrame;
+      probeCurrentFrame = local;
+      try {
+        return serializeProbeValue(props.children, budget, depth + 1);
+      } finally {
+        probeCurrentFrame = prevFrame;
+      }
+    }
+    if (typeof type === 'function') {
+      if ((type as { prototype?: { isReactComponent?: boolean } }).prototype?.isReactComponent) return null;
+      try {
+        const rendered = (type as (p: Record<string, unknown>) => unknown)(props);
+        return serializeProbeValue(rendered, budget, depth + 1);
+      } catch {
+        return null;
+      }
+    }
+    const tag = typeof type === 'string' ? type : String(type);
+    if (tag === 'video' || tag === 'cc:Video') return null;
+    const keys = Object.keys(props).filter((k) => k !== 'children' && k !== 'key' && k !== 'ref').sort();
+    const attrParts: string[] = [];
+    for (const k of keys) {
+      const pv = props[k];
+      if (pv === undefined || typeof pv === 'function') continue;
+      const s = serializeProbeValue(pv, budget, depth + 1);
+      if (s === null) return null;
+      attrParts.push(`${k}:${s}`);
+    }
+    const childrenStr = props.children !== undefined ? serializeProbeValue(props.children, budget, depth + 1) : '';
+    if (childrenStr === null) return null;
+    return `<${tag}{${attrParts.join(',')}}>${childrenStr}</${tag}>`;
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    const parts: string[] = [];
+    for (const k of keys) {
+      const v = obj[k];
+      if (v === undefined || typeof v === 'function') continue;
+      const s = serializeProbeValue(v, budget, depth + 1);
+      if (s === null) return null;
+      parts.push(`${k}:${s}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return String(val);
+}
+
+/**
+ * Evaluate a prepared template at `localFrame` outside React Fiber and return a deterministic
+ * structural signature string, or `null` if the template cannot be safely static-probed.
+ */
+export function probeTemplateSignatureAtFrame(
+  code: string,
+  item: MgItem,
+  localFrame: number,
+  fps = 30,
+): string | null {
+  if (!code || /\b(?:Video|OffthreadVideo|Gif)\b/.test(stripComments(code))) return null;
+  let probeFn = probeCompiledCache.get(code);
+  if (!probeFn) {
+    const transpiled = transpiledCache.get(code);
+    if (!transpiled) return null;
+    probeFn = evaluateTemplate(transpiled.output, transpiled.name, PROBE_WHITELIST);
+    probeCompiledCache.set(code, probeFn);
+  }
+  const prevFrame = probeCurrentFrame;
+  const prevConfig = probeVideoConfig;
+  probeCurrentFrame = localFrame;
+  probeVideoConfig = {
+    fps,
+    width: item.width || 1920,
+    height: item.height || 1080,
+    durationInFrames: Math.max(1, item.durationInFrames ?? 1),
+    id: 'probe',
+    defaultProps: {},
+  };
+  try {
+    const tree = probeFn({ item });
+    return serializeProbeValue(tree, { left: 2500 }, 0);
+  } catch {
+    return null;
+  } finally {
+    probeCurrentFrame = prevFrame;
+    probeVideoConfig = prevConfig;
+  }
 }
 
 /** Validate, compile, and cache one code-backed template before it can render. */

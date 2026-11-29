@@ -258,7 +258,10 @@ try {
   );
   assert.equal(servedPath, builtAlphaWebm, 'format=webm serves the alpha-preserving WebM proxy');
 
-  console.log('preview-proxy.verify: explicit retry, alpha preservation, 720p alpha proxy, and master isolation passed');
+  const hwProxyArgs = previewProxyEncodeArgs('in.mp4', 'out.mp4', 'h264_amf', 30, ['-hwaccel', 'd3d11va']);
+assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 2], '-hwaccel');
+assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 1], 'd3d11va', 'hardware proxy encode accepts -hwaccel decode args before -i');
+console.log('preview-proxy.verify: explicit retry, alpha preservation, 720p alpha proxy, and master isolation passed');
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

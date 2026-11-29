@@ -820,6 +820,8 @@
       "src/library/chapterTemplates.verify.ts",
       "src/library/explainerTemplates.verify.ts",
       "src/editor/archivalSuite.verify.ts",
+      "src/editor/overlayMotionProbe.verify.ts",
+      "src/editor/textStroke.verify.ts",
       "src/editor/textStyles.verify.ts",
       "src/editor/compositionPlan.verify.ts",
       "src/editor/detachAudio.verify.ts",
@@ -4795,9 +4797,23 @@
       "timeoutMs": 120000
     },
     {
+      "id": "src/editor/overlayMotionProbe.verify.ts",
+      "file": "src/editor/overlayMotionProbe.verify.ts",
+      "command": "tsx src/editor/overlayMotionProbe.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
       "id": "src/editor/subdraftOperations.verify.ts",
       "file": "src/editor/subdraftOperations.verify.ts",
       "command": "tsx --tsconfig tsconfig.app.json src/editor/subdraftOperations.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/editor/textStroke.verify.ts",
+      "file": "src/editor/textStroke.verify.ts",
+      "command": "tsx --tsconfig tsconfig.app.json src/editor/textStroke.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

@@ -195,6 +195,9 @@ export interface TimelineItem extends TranscriptCarrier {
   sourceContentHash?: string;
   /** Nested sequence reference. Required when kind='sequence'; absent on legacy items. */
   timelineId?: string;
+  /** Optional internal animation frame offset & unclipped source duration (e.g. flattened nested clips). */
+  frameOffset?: number;
+  sourceDurationInFrames?: number;
   /** Disable this clip's picture (transparent) and audio (silent) while preserving timeline position and duration. */
   pictureDisabled?: boolean;
   /** Persistent multicam membership; copied by split so angle identity survives edits. */

@@ -15,6 +15,14 @@ export interface ExportCompatSpanDetail {
   itemNames: string[];
 }
 
+export interface HeavyOverlayWarning {
+  id: string;
+  name: string;
+  kind: string;
+  animatedFrames: number;
+  animatedSeconds: number;
+}
+
 export interface ExportRoutePreflight {
   mode: 'fast' | 'segmented' | 'compat';
   totalFrames: number;
@@ -23,6 +31,7 @@ export interface ExportRoutePreflight {
   reasons: string[];
   spanDetails: ExportCompatSpanDetail[];
   animatedCaptionWarning: boolean;
+  heavyOverlayWarnings?: HeavyOverlayWarning[];
   probeStatus?: 'checking' | 'pending-media' | 'probed' | 'local-fallback';
 }
 
@@ -85,4 +94,5 @@ export function summarizeExportPreflight(options?: {
   hybridPlan?: OverlayHybridPlanResult | null;
   fallbackReason?: string;
   probeStatus?: ExportRoutePreflight['probeStatus'];
+  mgTimingSummary?: unknown;
 }): ExportRoutePreflight;

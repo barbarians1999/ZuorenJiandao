@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { TimelineState } from '../editor/types';
+import { collectOverlayMotionGraphicTiming, type OverlayMotionGraphicTimingSummary } from '../editor/overlayMotionProbe';
 import { useT } from '../i18n/locale';
 import { formatDeclineReason, formatExportDiagnostics } from './exportDiagnostics';
 import { analyzeExportRoutePreflight, type ExportRoutePreflight } from './exportPreflight';
@@ -8,8 +9,7 @@ import { ExportFooter, formatProgressPercent } from './ExportDialogFooter';
 import { ExportTabContent } from './ExportDialogTabs';
 import { EXPORT_TABS, type ExportDialogModel } from './useExportDialogModel';
 import type { ExportTab, RenderEngine } from './useExportWorkflow';
-import type { ExportEngineInfo } from './exportWorkflowTypes';
-import type { ExportPhase } from './exportWorkflowTypes';
+import type { ExportAccelMode, ExportEngineInfo, ExportPhase } from './exportWorkflowTypes';
 
 const BACKGROUND_PHASE_LABELS: Record<ExportPhase, string> = {
   queued: '等待中',
@@ -23,28 +23,60 @@ const BACKGROUND_PHASE_LABELS: Record<ExportPhase, string> = {
   cancelled: '已取消',
 };
 
-function RenderBadge({ tab, renderEngine, engine, reason }: {
+function RenderBadge({ tab, renderEngine, engine, reason, accelMode, isSlowWarning, slowPct }: {
   tab: ExportTab;
   renderEngine: RenderEngine;
   engine: ExportEngineInfo | null;
   reason: string | null;
+  accelMode: ExportAccelMode;
+  isSlowWarning: boolean;
+  slowPct: number;
 }) {
   const t = useT();
-  const label = tab !== 'video' ? t('本机渲染')
-    : engine ? t(engine.label)
-      : renderEngine === 'checking' ? t('正在检测本机') : t('本机自适应');
-  const accelerated = tab !== 'video' || engine?.hardware;
-  return <span className={`cc-export-local-badge${accelerated ? ' accelerated' : ''}`} title={reason ? t(reason) : undefined}><i />{label}</span>;
+  if (tab !== 'video') {
+    return <span className="cc-export-local-badge accelerated"><i />{t('本机渲染')}</span>;
+  }
+  if (accelMode === 'compat') {
+    return (
+      <span className="cc-export-local-badge" title={t('已开启兼容模式：使用 CPU 稳妥画图、解码与压片')}>
+        <i />{t('兼容模式 (CPU)')}
+      </span>
+    );
+  }
+  if (isSlowWarning) {
+    const label = engine ? t('精细慢渲 · {label}', { label: t(engine.label) }) : t('慢渲占比较高');
+    const title = t('当前约 {pct}% 画面需逐帧精细渲染，无法全程走极速通道', { pct: slowPct });
+    return <span className="cc-export-local-badge warning" title={title}><i />{label}</span>;
+  }
+  const label = engine
+    ? (engine.hardware ? t('极速通道 · {label}', { label: t(engine.label) }) : t(engine.label))
+    : renderEngine === 'checking' ? t('正在检测本机') : t('本机自适应');
+  const accelerated = Boolean(engine?.hardware);
+  const title = engine?.hardware
+    ? t('显卡全链路参与：画图 + 硬解 + 压片')
+    : (reason ? t(reason) : undefined);
+  return <span className={`cc-export-local-badge${accelerated ? ' accelerated' : ''}`} title={title}><i />{label}</span>;
 }
 
-function ExportMainHeader({ model }: { model: ExportDialogModel }) {
+function ExportMainHeader({ model, isSlowWarning, slowPct }: {
+  model: ExportDialogModel;
+  isSlowWarning: boolean;
+  slowPct: number;
+}) {
   const t = useT();
   const activeTab = EXPORT_TABS.find((entry) => entry.key === model.tab) ?? EXPORT_TABS[0];
   return (
     <div className="cc-export-main-header">
       <div><h3>{t(activeTab.label)}</h3><p>{activeTab.summary}</p></div>
-      <RenderBadge tab={model.tab} renderEngine={model.workflow.renderEngine}
-        engine={model.workflow.engineInfo} reason={model.workflow.engineReason} />
+      <RenderBadge
+        tab={model.tab}
+        renderEngine={model.workflow.renderEngine}
+        engine={model.workflow.engineInfo}
+        reason={model.workflow.engineReason}
+        accelMode={model.video.accelMode}
+        isSlowWarning={isSlowWarning}
+        slowPct={slowPct}
+      />
     </div>
   );
 }
@@ -130,18 +162,52 @@ function formatCompatClock(seconds: number): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
-function ExportRoutePreflightNotice({ state, model }: { state: TimelineState; model: ExportDialogModel }) {
-  const t = useT();
+interface PreflightNoticeState {
+  preflight: ExportRoutePreflight | null;
+  checkingServer: boolean;
+  slowPct: number;
+  fastPct: number;
+  isSlowWarning: boolean;
+}
+
+function useExportPreflightNotice(state: TimelineState, model: ExportDialogModel): PreflightNoticeState {
   const frameRange = model.startFrame !== undefined && model.endFrameExclusive !== undefined
     ? [model.startFrame, Math.max(model.startFrame, model.endFrameExclusive - 1)] as [number, number]
     : undefined;
+  const [mgTiming, setMgTiming] = useState<OverlayMotionGraphicTimingSummary | null>(null);
+  useEffect(() => {
+    if (model.tab !== 'video' || !state.items.some((it) => it?.kind === 'motion-graphic')) {
+      setMgTiming(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const rangeStart = frameRange?.[0] ?? 0;
+    const rawEnd = Math.max(
+      Math.max(1, state.fps || 30),
+      state.items.reduce((max, it) => Math.max(max, (it?.startFrame ?? 0) + (it?.durationInFrames ?? 0)), 0),
+    );
+    const rangeEnd = frameRange ? (frameRange[1] + 1) : rawEnd;
+    void collectOverlayMotionGraphicTiming(state, rangeStart, rangeEnd)
+      .then((res) => {
+        if (!cancelled) setMgTiming(res);
+      })
+      .catch(() => {
+        if (!cancelled) setMgTiming(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [state, model.tab, frameRange?.[0], frameRange?.[1]]);
+
   const localPreflight = useMemo(
-    () => (model.tab === 'video' ? analyzeExportRoutePreflight(state, model.video.codec, model.video.fps, frameRange) : null),
-    [state, model.tab, model.video.codec, model.video.fps, frameRange?.[0], frameRange?.[1]],
+    () => (model.tab === 'video'
+      ? analyzeExportRoutePreflight(state, model.video.codec, model.video.fps, frameRange, 1, model.project, model.timelineId, mgTiming ?? undefined)
+      : null),
+    [state, model.tab, model.video.codec, model.video.fps, frameRange?.[0], frameRange?.[1], model.project, model.timelineId, mgTiming],
   );
   const [probedState, setProbedState] = useState<{ key: string; preflight: ExportRoutePreflight } | null>(null);
   const queryKey = model.tab === 'video'
-    ? `${model.video.codec}:${model.video.resolution}:${model.video.fps}:${model.startFrame ?? ''}:${model.endFrameExclusive ?? ''}`
+    ? `${model.video.codec}:${model.video.accelMode}:${model.video.resolution}:${model.video.fps}:${model.startFrame ?? ''}:${model.endFrameExclusive ?? ''}`
     : '';
 
   useEffect(() => {
@@ -157,6 +223,7 @@ function ExportRoutePreflightNotice({ state, model }: { state: TimelineState; mo
             ...(model.project && model.timelineId ? { project: model.project, timelineId: model.timelineId } : {}),
             format: 'video',
             codec: model.video.codec,
+            accelMode: model.video.accelMode,
             resolution: model.video.resolution,
             fps: model.video.fps,
             ...(model.startFrame !== undefined ? { startFrame: model.startFrame } : {}),
@@ -184,6 +251,7 @@ function ExportRoutePreflightNotice({ state, model }: { state: TimelineState; mo
     model.timelineId,
     model.tab,
     model.video.codec,
+    model.video.accelMode,
     model.video.resolution,
     model.video.fps,
     model.video.requestedBitrate,
@@ -192,25 +260,57 @@ function ExportRoutePreflightNotice({ state, model }: { state: TimelineState; mo
     queryKey,
   ]);
 
-  if (!localPreflight || model.workflow.progress?.phase === 'completed') return null;
+  if (!localPreflight || model.workflow.progress?.phase === 'completed') {
+    return { preflight: null, checkingServer: false, slowPct: 0, fastPct: 100, isSlowWarning: false };
+  }
   const matchedProbed = probedState?.key === queryKey ? probedState.preflight : null;
-  const preflight = matchedProbed ?? localPreflight;
+  const preflight = matchedProbed
+    ? {
+      ...matchedProbed,
+      heavyOverlayWarnings: matchedProbed.heavyOverlayWarnings?.length
+        ? matchedProbed.heavyOverlayWarnings
+        : localPreflight.heavyOverlayWarnings,
+    }
+    : localPreflight;
   const checkingServer = !matchedProbed && model.tab === 'video' && model.video.codec === 'h264';
+  const slowRatio = preflight.compatFrames / Math.max(1, preflight.totalFrames);
+  const slowPct = Math.max(0, Math.min(100, Math.round(slowRatio * 100)));
+  const fastPct = Math.max(0, Math.min(100, 100 - slowPct));
+  const isSlowWarning = model.tab === 'video'
+    && model.video.codec === 'h264'
+    && !checkingServer
+    && (preflight.mode === 'compat' || slowRatio > 0.3);
+  return { preflight, checkingServer, slowPct, fastPct, isSlowWarning };
+}
+
+function ExportRoutePreflightNotice({ model, notice }: { model: ExportDialogModel; notice: PreflightNoticeState }) {
+  const t = useT();
+  const { preflight, checkingServer, slowPct, fastPct, isSlowWarning } = notice;
+  if (!preflight) return null;
   const reasonText = preflight.reasons.map((r) => formatDeclineReason(r, t)).filter(Boolean).join('、');
   const message = checkingServer
     ? t('导出预检：正在核对素材与导出计划（待检查）…')
-    : preflight.mode === 'fast'
-      ? t('导出预检：将走极速硬件导出（常规剪辑与静态效果全速合成）')
-      : preflight.mode === 'segmented'
-        ? t('导出预检：将走分段混合导出（绝大部分极速硬编，仅约 {sec} 秒走精细渲染{reasons}）', {
-          sec: preflight.compatSeconds,
-          reasons: reasonText ? `：${reasonText}` : '',
-        })
-        : t('导出预检：将走完整逐帧渲染{reasons}', { reasons: reasonText ? `（${reasonText}）` : '' });
+    : model.video.accelMode === 'compat' && model.video.codec === 'h264'
+      ? t('导出预检：当前为兼容模式（全程使用 CPU 稳妥画图、解码与压片）')
+      : preflight.mode === 'fast'
+        ? t('导出预检：100% 极速通道 · 显卡参与：画图 / 硬解 / 压片')
+        : isSlowWarning
+          ? t('慢速预警：当前约 {pct}% 画面（约 {sec} 秒）需逐帧精细渲染{reasons}，导出时间会明显变长。', {
+            pct: slowPct,
+            sec: preflight.compatSeconds,
+            reasons: reasonText ? `（${reasonText}）` : '',
+          })
+          : preflight.mode === 'segmented'
+            ? t('导出预检：{pct}% 极速通道 + 约 {sec} 秒局部精细渲染{reasons} · 显卡参与：画图 / 硬解 / 压片', {
+              pct: fastPct,
+              sec: preflight.compatSeconds,
+              reasons: reasonText ? `（${reasonText}）` : '',
+            })
+            : t('导出预检：将走完整逐帧渲染{reasons}', { reasons: reasonText ? `（${reasonText}）` : '' });
   const visibleSpans = preflight.spanDetails.slice(0, 12);
   const extraSpans = preflight.spanDetails.length - visibleSpans.length;
   return (
-    <div className="cc-export-footnote" role="status">
+    <div className={`cc-export-footnote${isSlowWarning ? ' cc-export-preflight-warning' : ''}`} role="status">
       <div>{message}</div>
       {!checkingServer && preflight.probeStatus === 'pending-media' && (
         <div>{t('提示：部分素材信息待落盘确认，开始导出前将自动核实实际参数。')}</div>
@@ -233,7 +333,16 @@ function ExportRoutePreflightNotice({ state, model }: { state: TimelineState; mo
         </details>
       )}
       {preflight.animatedCaptionWarning && (
-        <div>{t('提示：当前开启了逐字动态字幕，较长视频需要绘制较多文字透明层，导出时间会适当增加。')}</div>
+        <div>{t('提示：当前开启了动态字幕效果，较长视频需要绘制较多文字透明层，导出时间会适当增加。')}</div>
+      )}
+      {Boolean(preflight.heavyOverlayWarnings?.length) && (
+        <div>
+          {t('提示：以下动态组件或文字动画持续变化时间较长，需由浏览器逐帧渲染（{items}）。', {
+            items: preflight.heavyOverlayWarnings!
+              .map((w) => `${w.name}（${w.animatedSeconds}秒）`)
+              .join('、'),
+          })}
+        </div>
       )}
     </div>
   );
@@ -261,13 +370,14 @@ function ExportDiagnosticsSummary({ model }: { model: ExportDialogModel }) {
 export function ExportDialogMain({ state, model }: { state: TimelineState; model: ExportDialogModel }) {
   const { workflow } = model;
   const t = useT();
+  const preflightNotice = useExportPreflightNotice(state, model);
   const settingsLocked = !!workflow.busy || workflow.progress?.phase === 'completed';
   const settingsLockMessage = workflow.busy
     ? t('导出中，参数已锁定')
     : t('本次导出已完成');
   return (
     <main className="cc-export-main">
-      <ExportMainHeader model={model} />
+      <ExportMainHeader model={model} isSlowWarning={preflightNotice.isSlowWarning} slowPct={preflightNotice.slowPct} />
       <div className="cc-export-content" role="tabpanel" id={`cc-export-content-${model.tab}`}
         aria-labelledby={`cc-export-tab-${model.tab}`}>
         {settingsLocked && <p className="cc-export-footnote">{settingsLockMessage}</p>}
@@ -281,7 +391,7 @@ export function ExportDialogMain({ state, model }: { state: TimelineState; model
             setIncludeMg={model.setIncludeMg} mgCount={model.mgItems.length} base={model.base}
           />
         </fieldset>
-        <ExportRoutePreflightNotice state={state} model={model} />
+        <ExportRoutePreflightNotice model={model} notice={preflightNotice} />
         <ExportDiagnosticsSummary model={model} />
         <StructuredExportFailure model={model} />
       </div>

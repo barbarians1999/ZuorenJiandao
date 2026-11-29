@@ -1475,6 +1475,10 @@ html[data-cc-tooltip-host="ready"] .cc-tip::after { display:none !important; }
 .cc-export-local-badge { margin-left:auto; display:flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; background:var(--cc-inset); color:var(--cc-text-muted); font-size:10px; }
 .cc-export-local-badge i { width:5px; height:5px; border-radius:50%; background:var(--cc-gold); }
 .cc-export-local-badge.accelerated i { background:var(--cc-success); }
+.cc-export-local-badge.warning { background:rgba(217, 153, 69, 0.14); color:#d99945; border:0.5px solid rgba(217, 153, 69, 0.45); }
+.cc-export-local-badge.warning i { background:#d99945; }
+.cc-export-preflight-warning { padding:9px 11px; border-radius:10px; border:0.5px solid rgba(217, 153, 69, 0.5); background:rgba(217, 153, 69, 0.12); color:var(--cc-text-strong); }
+.cc-export-preflight-warning > div:first-child { font-weight:650; color:#e6a34a; }
 .cc-export-content { min-height:0; flex:1 1 auto; display:flex; flex-direction:column; gap:12px; padding:12px 18px 16px; overflow-y:auto; }
 .cc-export-settings { display:flex; flex-direction:column; gap:12px; width:100%; min-width:0; margin:0; padding:0; border:0; }
 .cc-export-destination { min-width:0; flex-shrink:0; display:grid; grid-template-columns:auto minmax(0, 1fr) auto; align-items:center; gap:10px; margin:0 18px; padding:10px 12px; border-radius:12px; background:var(--cc-inset); }

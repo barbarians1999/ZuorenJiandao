@@ -6,6 +6,31 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] - 2026-11-28
+
+### 核心升级：通用快速导出通道与全链路 GPU 加速
+- **通用快速导出通道重构（`shared/export-route-plan.mjs`、`src/editor/overlayMotionProbe.ts`、`src/template-host.ts`、`remotion/Root.tsx`、`remotion/render.mjs`）**：
+  - 移除“无普通视频底片且含局部兼容区间时整片退回完整逐帧渲染”的限制，支持纯图文/档案拼贴/科普动效工程局部混合导出；
+  - 导出规划阶段自动透明展开符合条件的嵌套复合片段（`sequence`），保留跨复合片段边界的特殊转场（如“平滑拉幕”）走局部精渲并复用同一个后台无头浏览器会话，不再每处转场重新冷启动；
+  - 新增通用 VDOM 帧签名静态保持探测器，对所有内置科普动效与自定义 JSX 组件自动识别静止停留区间并合并复用单张透明贴图，仅对画面发生变化的帧逐帧绘制。
+- **全软件显卡加速解锁与单段级自动回退（`remotion/render-browser.mjs`、`remotion/overlay-hybrid.mjs`、`remotion/performance.mjs`、`remotion/render.mjs`、`server/preview-proxy.ts`）**：
+  - 解锁 Windows 下无头浏览器 `angle` 硬件画图、每分块最多 4 路 FFmpeg 显卡硬件解码（`-hwaccel`）与硬件压片全链路流水线；
+  - 实现贴图批次与兼容转场单段级 `angle -> swangle` 回退、单分块硬解失败自动切回 CPU 解码，以及并发降载时保留已完成分块缓存，单点异常不丢整片进度；
+  - 预览轻量副本生成（`server/preview-proxy.ts`）同步补齐硬件解码参数并放宽编码线程上限。
+- **导出面板 3 档加速模式与诚实预检预警（`src/export/ExportDialogTabs.tsx`、`src/export/ExportDialogMain.tsx`、`src/export/exportPreflight.ts`、`src/export/exportDiagnostics.ts`、`server/plugins/export-plan.ts`、`server/plugins/export-rendering.ts`）**：
+  - 新增「均衡加速（默认，目标约 50% 稳定显卡占用）/ 速度优先 / 兼容模式」三档持久化切换；
+  - 顶部状态徽标不再在全片/大比例慢渲时误亮绿灯；当慢速精渲占比超过 30% 时提前亮起橙色慢速预警并列出明细，导出完成后的诊断明细同步展示「画图 / 硬解 / 压片」硬件分工。
+- **字幕与标题文字外描边 SVG 滤镜精修（`src/captions/CaptionPreviewEditor.tsx`、`src/captions/CaptionsLayer.tsx`、`src/captions/renderStyles.ts`、`src/editor/TextStrokeFilterDefs.tsx`、`src/editor/textStroke.ts`）**：收紧外描边 SVG 滤镜渲染区域（`-35% / 170%`）避免超大离屏位图开销，同时修正描边与阴影滤镜串一致性校验。
+- **长片档案拼贴与混合导出极速冲刺（`src/editor/paperBackgrounds.ts`、`src/editor/TimelineGraphicLayers.tsx`、`src/editor/TimelineComposition.tsx`、`src/fonts/googleFonts.ts`、`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`、`remotion/render.mjs`、`remotion/performance.mjs`）**：
+  - 将纸质底纹噪点由每帧全屏 CPU SVG `<feTurbulence>` 改为进程级预烘焙 128×128 灰度纹理图瓦片平铺（浏览器合成）；无头导出时仅挂载当前帧窗口内可见图层且关闭额外音频组件挂载，精简默认拉丁字体加载子集；
+  - 新增静态可放行透明贴图自动转不透明 JPEG 并通过单路 `ffconcat` 直接压片编码，全长纯色/纸纹底板按视频与动图边界自动切段释放不透明区间；
+  - 原生 FFmpeg 通道扩展接纳视频不透明度关键帧渐隐渐显及可见微弱投影；对做缓慢推拉平移动效（Ken-Burns）的档案照片/抠图改为“单帧原生贴图精灵 + FFmpeg `perspective` 亚像素平滑变换 + 淡入淡出”合成，免去成千上万帧整屏重拍。
+- **全面系统性免重绘审查与四大渲染统一升级（`shared/export-route-plan.mjs`、`shared/export-route-plan.d.mts`、`remotion/overlay-hybrid.mjs`、`remotion/render.mjs`、`src/editor/TimelineClipWrapper.tsx`、`src/captions/CaptionsLayer.tsx`、`src/export/ExportDialogMain.tsx`）**：
+  - **全画幅不透明遮挡剔除**：自顶向下累加纯色/纸纹全画幅不透明底板覆盖区间，被完全遮挡的下层视觉素材直接剔除，不再产生底层冗余截图与解码，同时保留被遮挡视频的原有音频轨（在 21 分钟真实工程上将底层垫片由 `1,687` 张降至 `46` 张）；
+  - **统一原生精灵引擎**：由单一 `image` 扩展至 `image | svg | solid | text` 贴图，新增裁剪（`crop`）、标准局域聚焦缩放（`ZoomEffect` 全部 10 种波形与抽帧曲线）、文字锚点变换基准（`center` / `top-left` / `middle-left`）、≥15 动画帧成本阈值、`≥60` 帧静止高原自动切分并用 `spriteKey` 复用单张 PNG、纯透明度淡入淡出直通快速滤镜，并加入防夹层回退与防底层膨胀的定点数筛选；
+  - **原生 FFmpeg GIF 贴纸与视频运镜关键帧**：循环/有限次数 GIF 贴纸直走 FFmpeg 原生流循环与末帧停格合成；视频片段的二维空间关键帧（平移/缩放/旋转）与合法 `ZoomEffect` 共用亚像素 `perspective` 变换通道，不再仅因运镜退回整段逐帧兼容模式；
+  - **合成层缓存与重负载直白预警**：动态包装组件启用 `willChange: 'transform, opacity'` 提示、`WholeLineCaption` 静止预设 `memo` 复用、将 `fade-up`/`pop` 长字幕与持续动画 ≥10 秒的动态组件/文字纳入导出前大白话提示。
+
 ## [0.5.10] - 2026-11-28
 
 ### 修复与调整

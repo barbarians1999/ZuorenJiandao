@@ -86,6 +86,8 @@ export type TimelineCompositionProps = Record<string, unknown> & {
   /** Mute all descendant audio when a containing sequence track is muted. */
   forceMuted?: boolean;
   transparent?: boolean;
+  /** Skip audio mounts completely when rendering headless visual plates. */
+  disableAudio?: boolean;
   /** Use @remotion/media so @remotion/web-renderer can decode media via WebCodecs. */
   browserRenderer?: boolean;
   /** The selected clip is the Player's explicit full-fidelity GL preview target. */
@@ -231,7 +233,56 @@ function PlayerPictureLayers({
   return <>{picture}</>;
 }
 
-function TimelineContent({ state, project, transparent, browserRenderer = false, selectedItemId, hiddenCaptionKeys, onSelectedPreviewStatus, sequenceLimits, forceMuted = false }: TimelineCompositionProps) {
+function RenderPictureLayers({
+  pictureLayers,
+  renderVisualLayer,
+  renderTransition,
+  state,
+  extendBefore,
+  extendAfter,
+  hiddenCaptionKeys,
+}: Omit<PlayerPictureLayersProps, 'premountFrames' | 'selectedItemId'>) {
+  const currentFrame = useCurrentFrame();
+  let picture: ReactNode[] = [];
+  for (const layer of pictureLayers) {
+    if (layer.kind === 'mosaic') {
+      const start = layer.item.startFrame - 2;
+      const end = layer.item.startFrame + layer.item.durationInFrames + 2;
+      if (currentFrame < start || currentFrame >= end) continue;
+      picture = [
+        <TimelineMosaicBarrier
+          key={`mosaic:${layer.item.id}`}
+          item={layer.item}
+          width={state.width}
+          height={state.height}
+          unsupportedTransition={state.transitions?.some((transition) => transition.enabled !== false
+            && (transition.incomingItemId === layer.item.id || transition.outgoingItemId === layer.item.id))}
+        >
+          {picture}
+        </TimelineMosaicBarrier>,
+      ];
+    } else if (layer.kind === 'visual') {
+      const first = layer.items[0];
+      const last = layer.items.at(-1);
+      if (!first || !last) continue;
+      const start = first.startFrame - (extendBefore.get(first.id) ?? 0) - 2;
+      const end = last.startFrame + last.durationInFrames + (extendAfter.get(last.id) ?? 0) + 2;
+      if (currentFrame < start || currentFrame >= end) continue;
+      picture.push(renderVisualLayer(layer.items));
+    } else if (layer.kind === 'transition') {
+      const w = layer.window;
+      if (currentFrame < w.from - 2 || currentFrame >= w.from + w.L + 2) continue;
+      picture.push(renderTransition(w));
+    } else if (state.captionsHidden !== true && layer.entry.captions?.enabled) {
+      picture.push(
+        <CaptionsLayer key={layer.entry.id} captions={layer.entry.captions} items={state.items} hiddenKey={hiddenCaptionKeys?.[layer.entry.id]} />,
+      );
+    }
+  }
+  return <>{picture}</>;
+}
+
+function TimelineContent({ state, project, transparent, disableAudio = false, browserRenderer = false, selectedItemId, hiddenCaptionKeys, onSelectedPreviewStatus, sequenceLimits, forceMuted = false }: TimelineCompositionProps) {
   const audioEnabled = useContext(PreviewAudioEnabled);
   const [readyGlWindows, setReadyGlWindows] = useState<Set<string>>(() => new Set());
   const setGlWindowReady = useCallback((key: string, ready: boolean) => {
@@ -343,22 +394,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           />
         </Sequence>
   );
-  let picture: ReactNode[] = [];
-  if (!environment.isPlayer) {
-    for (const layer of pictureLayers) {
-      if (layer.kind === 'mosaic') {
-        picture = [<TimelineMosaicBarrier key={`mosaic:${layer.item.id}`} item={layer.item} width={state.width} height={state.height}
-          unsupportedTransition={state.transitions?.some(transition => transition.enabled !== false
-            && (transition.incomingItemId === layer.item.id || transition.outgoingItemId === layer.item.id))}>
-          {picture}
-        </TimelineMosaicBarrier>];
-      } else if (layer.kind === 'visual') picture.push(renderVisualLayer(layer.items));
-      else if (layer.kind === 'transition') picture.push(renderTransition(layer.window));
-      else if (state.captionsHidden !== true && layer.entry.captions?.enabled) picture.push(
-        <CaptionsLayer key={layer.entry.id} captions={layer.entry.captions} items={state.items} hiddenKey={hiddenCaptionKeys?.[layer.entry.id]} />,
-      );
-    }
-  }
+  const mountAudio = audioEnabled && !transparent && !disableAudio;
 
   return (
     <AbsoluteFill style={{ background: compositionBackground(!!transparent, environment.isRendering || browserRenderer) }}>
@@ -382,9 +418,17 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           hiddenCaptionKeys={hiddenCaptionKeys}
         />
       ) : (
-        picture
+        <RenderPictureLayers
+          pictureLayers={pictureLayers}
+          renderVisualLayer={renderVisualLayer}
+          renderTransition={renderTransition}
+          state={state}
+          extendBefore={extendBefore}
+          extendAfter={extendAfter}
+          hiddenCaptionKeys={hiddenCaptionKeys}
+        />
       )}
-      {audioEnabled && (environment.isPlayer ? <PlayerAudioLayers items={audio} timelineItems={state.items} assets={project?.assets ?? state.assets}
+      {mountAudio && (environment.isPlayer ? <PlayerAudioLayers items={audio} timelineItems={state.items} assets={project?.assets ?? state.assets}
         transitions={state.transitions} fps={state.fps} premountFor={premountFrames} browserRenderer={browserRenderer}
         isMuted={isMuted} gainAt={gainAt} /> : audio.map((item) => (
         <AudioClip
@@ -400,7 +444,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           browserRenderer={browserRenderer}
         />
       )))}
-      {audioEnabled && (environment.isPlayer ? (
+      {mountAudio && (environment.isPlayer ? (
         <PlayerContinuousVideoAudioLayers
           groups={videoAudioGroups}
           isMuted={isMuted}

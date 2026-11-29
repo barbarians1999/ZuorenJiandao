@@ -1,6 +1,7 @@
 import { Composition } from 'remotion';
 import { TimelineComposition } from '../src/editor/TimelineComposition';
 import { collectOverlayCaptionTiming } from '../src/captions/overlaySpans';
+import { collectOverlayMotionGraphicTiming } from '../src/editor/overlayMotionProbe';
 import { timelineDuration, type TimelineState } from '../src/editor/types';
 import { resolveTimelineRenderPlan } from '../src/editor/sequenceGraph';
 import { loadProjectFonts } from '../src/fonts/googleFonts';
@@ -27,27 +28,37 @@ export function Root() {
       defaultProps={{ state: EMPTY_STATE, transparent: false }}
       // Metadata comes from the timeline itself — same source of truth as the
       // Player (see timelineDuration in src/editor/types.ts). Min 1 frame.
-      calculateMetadata={({ props }) => {
+      calculateMetadata={async ({ props }) => {
         const { state, project, timelineId, __collectOverlaySpans, ...rest } = props;
         const durationInFrames = project && timelineId
           ? resolveTimelineRenderPlan(project, timelineId).durationInFrames
           : timelineDuration(state);
         const clampedDuration = Math.max(1, durationInFrames);
         const spanRange = __collectOverlaySpans as { rangeStart?: number; rangeEnd?: number } | undefined;
+        const spanStart = spanRange ? Math.max(0, Math.floor(spanRange.rangeStart ?? 0)) : 0;
+        const spanEnd = spanRange ? Math.min(clampedDuration, Math.ceil(spanRange.rangeEnd ?? clampedDuration)) : 0;
         const overlayCaptionInfo = spanRange
-          ? collectOverlayCaptionTiming(
-            state,
-            Math.max(0, Math.floor(spanRange.rangeStart ?? 0)),
-            Math.min(clampedDuration, Math.ceil(spanRange.rangeEnd ?? clampedDuration)),
-          )
+          ? collectOverlayCaptionTiming(state, spanStart, spanEnd)
+          : undefined;
+        const overlayMgInfo = spanRange
+          ? await collectOverlayMotionGraphicTiming(state, spanStart, spanEnd)
           : undefined;
         return {
           durationInFrames: clampedDuration,
           fps: state.fps,
           width: state.width,
           height: state.height,
-          ...(overlayCaptionInfo
-            ? { props: { state, project, timelineId, ...rest, __overlayCaptionInfo: overlayCaptionInfo } }
+          ...(overlayCaptionInfo || overlayMgInfo
+            ? {
+              props: {
+                state,
+                project,
+                timelineId,
+                ...rest,
+                ...(overlayCaptionInfo ? { __overlayCaptionInfo: overlayCaptionInfo } : {}),
+                ...(overlayMgInfo ? { __overlayMgInfo: overlayMgInfo } : {}),
+              },
+            }
             : {}),
         };
       }}

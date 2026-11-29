@@ -107,3 +107,95 @@ export function resolvePaperBackground(props?: Record<string, unknown>): Resolve
       : (preset?.defaultAccentLine ?? false),
   };
 }
+
+let cachedPaperGrainDataUrl: string | null = null;
+
+/** Generate a deterministic 128x128 tileable grayscale noise PNG once (avoids per-frame CPU feTurbulence). */
+export function getPaperGrainDataUrl(): string {
+  if (cachedPaperGrainDataUrl) return cachedPaperGrainDataUrl;
+  const size = 128;
+  const rowBytes = 1 + size;
+  const rawLen = rowBytes * size;
+  const zlibLen = 2 + 5 + rawLen + 4;
+  const pngLen = 8 + (12 + 13) + (12 + zlibLen) + 12;
+  const buf = new Uint8Array(pngLen);
+  const view = new DataView(buf.buffer);
+
+  // PNG signature
+  buf.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+
+  const crc32 = (start: number, length: number): number => {
+    let crc = 0xffffffff;
+    for (let i = start; i < start + length; i++) {
+      crc ^= buf[i]!;
+      for (let b = 0; b < 8; b++) {
+        crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+      }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+
+  let pos = 8;
+  const writeChunk = (type: string, dataLen: number, fillData: (dataStart: number) => void) => {
+    view.setUint32(pos, dataLen, false);
+    for (let i = 0; i < 4; i++) buf[pos + 4 + i] = type.charCodeAt(i);
+    fillData(pos + 8);
+    view.setUint32(pos + 8 + dataLen, crc32(pos + 4, 4 + dataLen), false);
+    pos += 12 + dataLen;
+  };
+
+  writeChunk('IHDR', 13, (d) => {
+    view.setUint32(d, size, false);
+    view.setUint32(d + 4, size, false);
+    buf[d + 8] = 8; // bit depth
+    buf[d + 9] = 0; // grayscale
+    buf[d + 10] = 0;
+    buf[d + 11] = 0;
+    buf[d + 12] = 0;
+  });
+
+  writeChunk('IDAT', zlibLen, (d) => {
+    buf[d] = 0x78;
+    buf[d + 1] = 0x01;
+    buf[d + 2] = 0x01;
+    buf[d + 3] = rawLen & 0xff;
+    buf[d + 4] = (rawLen >>> 8) & 0xff;
+    buf[d + 5] = (~rawLen) & 0xff;
+    buf[d + 6] = ((~rawLen) >>> 8) & 0xff;
+
+    let seed = 27;
+    let s1 = 1;
+    let s2 = 0;
+    let p = d + 7;
+    for (let y = 0; y < size; y++) {
+      buf[p++] = 0; // filter None
+      s1 = (s1 + 0) % 65521;
+      s2 = (s2 + s1) % 65521;
+      for (let x = 0; x < size; x++) {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        const n1 = (seed >>> 0) % 256;
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        const n2 = (seed >>> 0) % 256;
+        // Centered fine paper grain distribution around mid-gray 128
+        const v = (n1 + n2) >> 1;
+        buf[p++] = v;
+        s1 = (s1 + v) % 65521;
+        s2 = (s2 + s1) % 65521;
+      }
+    }
+    view.setUint32(p, ((s2 << 16) | s1) >>> 0, false);
+  });
+
+  writeChunk('IEND', 0, () => {});
+
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 4096) {
+    bin += String.fromCharCode(...buf.subarray(i, Math.min(buf.length, i + 4096)));
+  }
+  cachedPaperGrainDataUrl = `data:image/png;base64,${btoa(bin)}`;
+  return cachedPaperGrainDataUrl;
+}

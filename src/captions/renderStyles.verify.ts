@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { captionBoxStyle, captionPreviewTextColor, captionTextStyle, containerStyle, effectivePreset, wordStyle } from './renderStyles';
+import {
+  captionBoxStyle,
+  captionGlyphStyle,
+  captionPreviewTextColor,
+  captionStrokeSpec,
+  captionTextStyle,
+  containerStyle,
+  effectivePreset,
+  wordStyle,
+} from './renderStyles';
 import { CAPTION_STYLE_BY_ID, type CaptionStyle } from './styles';
 import { mapCaptionStyle } from './styleMap';
 
@@ -26,9 +35,14 @@ const preset: CaptionStyle = {
 };
 
 const text = wordStyle(preset, false);
-assert.equal(text.paintOrder, 'stroke fill');
-assert.equal(text.WebkitTextStroke, '4px rgba(17, 34, 51, 0.5)');
+assert.equal(text.WebkitTextStroke, undefined, 'WebkitTextStroke is no longer emitted on word styles');
 assert.equal(text.textShadow, '0 3px 8px #000000aa');
+assert.deepEqual(captionStrokeSpec(preset), { widthPx: 2, color: '#112233', opacity: 0.5 });
+assert.deepEqual(captionStrokeSpec(preset, 0.5), { widthPx: 1, color: '#112233', opacity: 0.5 });
+assert.equal(captionStrokeSpec({ ...preset, strokeWidth: 0 }), null);
+const filteredGlyph = captionGlyphStyle(preset, false, 'cap-stroke-1');
+assert.equal(filteredGlyph.filter, 'url(#cap-stroke-1) drop-shadow(0 3px 8px #000000aa)');
+assert.equal(filteredGlyph.textShadow, 'none');
 assert.equal(captionPreviewTextColor({ ...preset, color: '#ffffff', highlightColor: '#0a0a0a' }), '#0a0a0a');
 assert.equal(captionPreviewTextColor({ ...preset, wholeLine: true, color: '#f8f8f8', highlightColor: '#0a0a0a' }), '#f8f8f8');
 
@@ -70,7 +84,6 @@ assert.deepEqual(
     textDecorationLine: rendered.textDecorationLine,
     letterSpacing: rendered.letterSpacing,
     lineHeight: rendered.lineHeight,
-    WebkitTextStroke: rendered.WebkitTextStroke,
     textShadow: rendered.textShadow,
     background: rendered.background,
     borderRadius: rendered.borderRadius,
@@ -84,12 +97,16 @@ assert.deepEqual(
     textDecorationLine: 'underline line-through',
     letterSpacing: 1.75,
     lineHeight: 1.45,
-    WebkitTextStroke: '2px rgba(68, 85, 102, 0.5)',
     textShadow: '1px 2px 3px #000000aa',
     background: 'rgba(17, 34, 51, 0.5)',
     borderRadius: 18,
   },
   'the shared preview/export consumer receives every serialized typography and paint property',
+);
+assert.deepEqual(
+  captionStrokeSpec({ ...preset, ...serializedOverride }),
+  { widthPx: 1, color: '#445566', opacity: 0.5 },
+  'caption stroke spec preserves widthPx and strokeOpacity independently of fill',
 );
 const transformed = containerStyle(
   { ...preset, ...serializedOverride },
@@ -120,7 +137,7 @@ const builtinLooks = builtinIds.map((template) => {
     fontSize: painted.fontSize,
     fontWeight: painted.fontWeight,
     color: painted.color,
-    stroke: painted.WebkitTextStroke,
+    stroke: captionStrokeSpec(resolved)?.widthPx ?? 0,
     background: CAPTION_STYLE_BY_ID[template].background ?? CAPTION_STYLE_BY_ID[template].highlightBackground ?? '',
     wordsPerPage: resolved.wordsPerPage ?? null,
   };
