@@ -44,6 +44,7 @@ export interface TranscribeJob {
 }
 
 const jobs = new Map<string, TranscribeJob>();
+const jobControllers = new Map<string, AbortController>();
 const jobKey = (projectId: string, assetId: string): string => (
   `${encodeURIComponent(projectId)}:${encodeURIComponent(assetId)}`
 );
@@ -138,6 +139,9 @@ export function enqueueTranscription(
   const languageCode = preferredTranscriptionLanguage();
   const diarize = preferredTranscriptionDiarization();
   const generation = ++nextGeneration;
+  jobControllers.get(logicalJobKey)?.abort();
+  const controller = new AbortController();
+  jobControllers.set(logicalJobKey, controller);
   jobs.set(logicalJobKey, {
     projectId,
     assetId: asset.id,
@@ -227,6 +231,7 @@ export function enqueueTranscription(
           languageCode: checkpoint.languageCode,
           diarize: checkpoint.diarize ?? diarize,
           asrPath: asrPath || undefined,
+          signal: controller.signal,
         },
         provider,
       );
@@ -327,6 +332,8 @@ export function enqueueTranscription(
     };
     jobs.set(logicalJobKey, job);
     opts.onComplete?.(job);
+  }).finally(() => {
+    if (jobControllers.get(logicalJobKey) === controller) jobControllers.delete(logicalJobKey);
   });
 }
 
@@ -362,6 +369,19 @@ export function assetCanTranscribe(
 
 export function getTranscribeJob(projectId: string, assetId: string): TranscribeJob | undefined {
   return jobs.get(jobKey(projectId, assetId));
+}
+
+/** Cancel an active transcription job for one asset and prevent late writes. */
+export function cancelTranscription(projectId: string, assetId: string): boolean {
+  if (!projectId || !assetId) return false;
+  const logicalJobKey = jobKey(projectId, assetId);
+  const controller = jobControllers.get(logicalJobKey);
+  const hadJob = jobs.delete(logicalJobKey);
+  if (controller) {
+    jobControllers.delete(logicalJobKey);
+    controller.abort();
+  }
+  return Boolean(controller || hadJob);
 }
 
 /** Wait until every listed asset's in-flight ASR job settles in one project, or timeout elapses.

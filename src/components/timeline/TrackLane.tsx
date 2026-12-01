@@ -60,6 +60,7 @@ interface TrackLaneProps {
   muted: boolean;
   px: number;
   rowHeight: number;
+  trackTopOffsets?: ReadonlyMap<TrackId, number>;
   visibleWindow: TimelineFrameWindow;
   pinnedItemIds: ReadonlySet<string>;
   selectionMovePreview: TimelineSelectionMovePreview | null;
@@ -101,7 +102,7 @@ function topClipOverlapSpansInPrefix(
 }
 
 export const TrackLane = memo(function TrackLane({
-  trackId, state, commands, pointer, editMode, pickMode, locked, hidden, muted, px, rowHeight,
+  trackId, state, commands, pointer, editMode, pickMode, locked, hidden, muted, px, rowHeight, trackTopOffsets,
   visibleWindow, pinnedItemIds, selectionMovePreview, indexes, attachmentFeedback: attachmentFeedbackProp, libDropTarget, setLibDropTarget,
   applyLibraryToClip, applyLibraryToTrack, rippleOnDrop, overwriteOnDrop,
   frameFromClientX, onContextMenu, onTransitionContextMenu, onTrackContextMenu, onSelectTrack, onClearTrackSelection, scrollRef, onDropExternalFiles,
@@ -281,11 +282,18 @@ export const TrackLane = memo(function TrackLane({
     || (drag?.mode === 'move' && pointer.dragSelection.itemIds.includes(id))
     || (selectionMovePreview?.itemIds.includes(id) ?? false)
   );
+  const trackDeltaY = (fromTrack: TrackId, toTrack: TrackId): number => {
+    if (fromTrack === toTrack) return 0;
+    const fromTop = trackTopOffsets?.get(fromTrack);
+    const toTop = trackTopOffsets?.get(toTrack);
+    if (fromTop !== undefined && toTop !== undefined) return toTop - fromTop;
+    return (trackIds.indexOf(toTrack) - trackIds.indexOf(fromTrack)) * rowHeight;
+  };
   const dragItem = drag?.mode === 'move' ? state.items.find((candidate) => candidate.id === drag.id) : undefined;
   const dragOffsetY = drag?.mode === 'move'
     && !!dragItem
     && canItemMoveToTrack(state, dragItem, drag.targetTrack)
-    ? (trackIds.indexOf(drag.targetTrack) - trackIds.indexOf(drag.baseTrack)) * rowHeight
+    ? trackDeltaY(drag.baseTrack, drag.targetTrack)
     : 0;
   return (
     <div
@@ -570,7 +578,7 @@ export const TrackLane = memo(function TrackLane({
             style={{
               position: 'absolute', left: Math.max(0, start) * px, top: 4, height: rowHeight - 8, width: clipWidthPx,
               borderRadius: !joinedLeft && !joinedRight ? (narrowClip ? 2 : compactClip ? 4 : undefined) : undefined, overflow: 'visible',
-              transform: planned ? (planned.track !== it.track ? `translate3d(0, ${(trackIds.indexOf(planned.track) - trackIds.indexOf(it.track)) * rowHeight}px, 0)` : undefined)
+              transform: planned ? (planned.track !== it.track ? `translate3d(0, ${trackDeltaY(it.track, planned.track)}px, 0)` : undefined)
                 : dragging && dragOffsetY ? `translate3d(0, ${dragOffsetY}px, 0)` : undefined,
               zIndex: dragging ? 10 : undefined,
               cursor: pickMode ? 'copy' : locked ? 'not-allowed' : editMode === 'slip' ? canSlip ? 'ew-resize' : 'not-allowed' : editMode === 'blade' || editMode === 'pen' ? 'crosshair' : 'grab', userSelect: 'none', touchAction: 'none',

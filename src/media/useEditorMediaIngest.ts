@@ -5,7 +5,7 @@ import { sourceRevisionOf } from '../editor/mediaSourceRevision';
 import { sourceRangeFromMap, type MediaSourceRanges } from '../editor/mediaSourceRange';
 import { isTimelineMediaAssetKind } from '../editor/mediaTypes';
 import type { EditorCommands } from '../editor/store';
-import { captionsOnTrack, defaultTrackId, isEffectTrack, isTextTrack, trackKind, type MediaAsset, type ProjectDoc, type TimelineState, type TrackId } from '../editor/types';
+import { captionsOnTrack, defaultImportTrackId, isEffectTrack, isTextTrack, trackKind, type MediaAsset, type ProjectDoc, type TimelineState, type TrackId } from '../editor/types';
 import type { t as translate } from '../i18n/locale';
 import { duplicateAssetName } from './assetMenuSelection';
 import { classifyExternalFile, parseDroppedCaptions } from './externalFileDrop';
@@ -16,7 +16,7 @@ import { mediaPlacementVolume, type MediaPlacementPurpose } from './placementPur
 import { importUploadedMedia } from './mobileImport';
 import type { MobileUploadRecord } from './mobileUploadApi';
 import { createImportTranscriptionGate, importMedia, readyMediaAssetsForPaste, type ImportMediaHooks, type ImportTranscriptionStart } from './upload';
-import { enqueueTranscription, getTranscribeJob, shouldTranscribe, untranscribedTimelineItemIdsForRevision, type TranscribeJob } from '../transcript/transcribe-jobs';
+import { cancelTranscription, enqueueTranscription, getTranscribeJob, shouldTranscribe, untranscribedTimelineItemIdsForRevision, type TranscribeJob } from '../transcript/transcribe-jobs';
 import { shouldAutoTranscribeIngest } from '../transcript/provider';
 import { showAppToast } from '../ui/appToast';
 
@@ -281,7 +281,7 @@ async function importDroppedCaptions(file: File, trackId: TrackId, startFrame: n
     const snapshot = context.stateRef.current;
     const captionTrackId = trackKind(snapshot, trackId) === 'caption'
       ? trackId
-      : defaultTrackId(snapshot, 'caption');
+      : defaultImportTrackId(snapshot, 'caption');
     if (!captionTrackId) throw new Error(context.t('请先创建字幕轨道'));
     const words = identifyManualCues(parseDroppedCaptions(
       file.name,
@@ -314,7 +314,7 @@ async function placeDroppedMedia(file: File, mediaKind: MediaAsset['kind'], trac
     const snapshot = context.stateRef.current;
     const destination = trackKind(snapshot, trackId) === kind && (kind !== 'video' || (!isTextTrack(snapshot, trackId) && !isEffectTrack(snapshot, trackId)))
       ? trackId
-      : defaultTrackId(snapshot, kind);
+      : defaultImportTrackId(snapshot, kind);
     const itemStartFrame = nextStartForKind(batch, kind);
     const itemId = context.commands.addMediaItem(asset, {
       track: destination ?? undefined,
@@ -460,11 +460,19 @@ export function useEditorMediaIngest(options: EditorMediaIngestOptions) {
     (asset, asrPath, markRunning) => startAssetTranscription(asset, asrPath, markRunning, true),
     [startAssetTranscription],
   );
+  const cancelAssetTranscription = useCallback((assetId: string) => {
+    cancelTranscription(options.projectId, assetId);
+    options.commands.setAssetTranscription(assetId, {
+      transcribeStatus: undefined,
+      transcribeError: undefined,
+    });
+  }, [options.commands, options.projectId]);
   const pool = usePoolImports(options, startAssetTranscription);
   const timeline = useTimelineImports(options, startAssetTranscription, pool.importToPool);
   const pasteMediaAssets = useMediaPaste(options);
   return {
     startAssetTranscription: retryAssetTranscription,
+    cancelAssetTranscription,
     ...pool,
     ...timeline,
     pasteMediaAssets,

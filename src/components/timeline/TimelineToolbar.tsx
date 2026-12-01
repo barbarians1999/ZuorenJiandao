@@ -11,7 +11,8 @@ import { useT } from '../../i18n/locale';
 import { useFocusReturn } from '../../hooks/useFocusReturn';
 import { invokeAction } from '../../shortcuts/actionRegistry';
 import { useShortcutHint } from '../../shortcuts/useShortcutHint';
-import { MIN_TIME_ZOOM, fmt, type EditMode } from './timelineUtil';
+import { MAX_TIME_ZOOM, MIN_TIME_ZOOM, fmt, type EditMode } from './timelineUtil';
+import { sliderPositionToZoom, zoomToSliderPosition } from '../../editor/timelineZoom';
 import { TimelineSpeedControl } from './TimelineSpeedControl';
 import { SceneDetectionDialog } from '../../scene-detection/SceneDetectionDialog';
 import { MotionTrackingDialog } from '../../tracking/MotionTrackingDialog';
@@ -366,6 +367,7 @@ interface TimelineToolbarProps {
   captionsVisible: boolean;
   zoom: number;
   zoomMin?: number;
+  zoomMax?: number;
   setZoom: (z: number) => void;
   onPreviewCut?: (frame: number) => void;
   headerLeading?: ReactNode;
@@ -374,7 +376,7 @@ interface TimelineToolbarProps {
 export const TimelineToolbar = memo(function TimelineToolbar({
   state, commands, editMode, placeMode, setPlaceMode, snapping, hoverPreviewEnabled, setHoverPreviewEnabled,
   recorder, canRecord, playing: _playing, timecodeRef, playheadRef, playheadFrame, playerRef, total, captionsVisible,
-  zoom, zoomMin = MIN_TIME_ZOOM, setZoom, onPreviewCut, headerLeading,
+  zoom, zoomMin = MIN_TIME_ZOOM, zoomMax = MAX_TIME_ZOOM, setZoom, onPreviewCut, headerLeading,
 }: TimelineToolbarProps) {
   const t = useT();
   const magnet = state.interaction?.magnet === true;
@@ -472,9 +474,10 @@ export const TimelineToolbar = memo(function TimelineToolbar({
       <span ref={timecodeRef} className="cc-timeline-timecode">{fmt(playheadFrame, state.fps)} / {fmt(total, state.fps)}</span>
       <div className="cc-timeline-view-controls">
       <TB icon="zoomOut" title={actionTitle(t('缩小时间轴'), 'zoom-out')} tipRight onClick={() => invokeAction('zoom-out', undefined, 'toolbar')} />
-      <input type="range" min={zoomMin} max={6} step="any" value={zoom}
+      <input type="range" min={0} max={1} step="any" value={zoomToSliderPosition(zoom, zoomMin, zoomMax)}
+        data-zoom-min={zoomMin} data-zoom-max={zoomMax}
         onChange={(e) => {
-          pendingZoomRef.current = Number(e.target.value);
+          pendingZoomRef.current = sliderPositionToZoom(Number(e.target.value), zoomMin, zoomMax);
           if (!zoomRafRef.current) {
             zoomRafRef.current = requestAnimationFrame(() => {
               zoomRafRef.current = 0;

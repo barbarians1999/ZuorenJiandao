@@ -8,11 +8,18 @@ import { projectReduce } from './reduce';
 import type { AnyAction, ProjectDispatch } from './reduce';
 import { isHistoryControlAction } from './reduce';
 import type { MediaAsset, ProjectDoc } from './types';
-import { canTrackAcceptItemKind, isDedicatedEffectItemKind } from './types';
+import {
+  canTrackAcceptItemKind,
+  defaultImportTrackId,
+  defaultTrackId,
+  isDedicatedEffectItemKind,
+  isEligibleDefaultImportTrack,
+} from './types';
 import { planClipPasteResult } from './clipPaste';
 import { moveSelectionToNewTrack } from '../components/timeline/newTrackMove';
 import { readFileSync } from 'node:fs';
 import { BACKGROUND_MUSIC_INITIAL_VOLUME } from '../media/placementPurpose';
+import { cancelTranscription } from '../transcript/transcribe-jobs';
 
 const isProjectAction = (action: Parameters<ProjectDispatch>[0]): action is AnyAction => (
   !isHistoryControlAction(action)
@@ -127,6 +134,68 @@ const audioAsset: MediaAsset = {
 
   const dropSource = readFileSync(new URL('../components/timeline/libraryDropActions.ts', import.meta.url), 'utf8');
   assert.match(dropSource, /isEffectTrack\(state, trackId\) && !state\.tracks\?\.\[trackId\]\?\.locked \? trackId : undefined/);
+}
+
+// ── 默认导入轨道选择、锁定回退、删除清理与取消转写 ─────────────────────────
+{
+  const customDoc = {
+    version: 3,
+    assets: [],
+    mediaFolders: [],
+    activeTimelineId: 'tl1',
+    timelines: [{
+      id: 'tl1',
+      name: '主时间线',
+      order: 0,
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      selectedId: null,
+      items: [],
+      trackOrder: ['T1', 'E1', 'V2', 'V1', 'A1', 'A2', 'C1'],
+      tracks: {
+        T1: { kind: 'video', visualRole: 'text' },
+        E1: { kind: 'video', visualRole: 'effect' },
+        V2: { kind: 'video' },
+        V1: { kind: 'video' },
+        A1: { kind: 'audio' },
+        A2: { kind: 'audio' },
+        C1: { kind: 'caption', captions: null },
+      },
+      interaction: {
+        mainTrackId: 'V1',
+        defaultImportTracks: { video: 'V2', audio: 'A2' },
+      },
+    }],
+  } as unknown as ProjectDoc;
+
+  const { commands, doc } = harness(customDoc);
+  const state = doc().timelines[0]!;
+  assert.equal(isEligibleDefaultImportTrack(state, 'V2', 'video'), true);
+  assert.equal(isEligibleDefaultImportTrack(state, 'T1', 'video'), false);
+  assert.equal(isEligibleDefaultImportTrack(state, 'E1', 'video'), false);
+  assert.equal(defaultTrackId(state, 'video'), 'V1');
+  assert.equal(defaultImportTrackId(state, 'video'), 'V2');
+  assert.equal(defaultImportTrackId(state, 'audio'), 'A2');
+
+  const videoAsset: MediaAsset = {
+    id: 'asset-v', name: 'clip.mp4', kind: 'video', src: '/media/uploads/clip.mp4', durationInFrames: 90,
+  } as MediaAsset;
+  const vId = commands.addMediaItem(videoAsset, {});
+  const aId = commands.addMediaItem(audioAsset, {});
+  const afterAdd = doc().timelines[0]!;
+  assert.equal(afterAdd.items.find((item) => item.id === vId)?.track, 'V2');
+  assert.equal(afterAdd.items.find((item) => item.id === aId)?.track, 'A2');
+
+  commands.toggleTrackFlag('V2', 'locked');
+  assert.equal(defaultImportTrackId(doc().timelines[0]!, 'video'), 'V1');
+  commands.toggleTrackFlag('V2', 'locked');
+
+  commands.removeItem(aId);
+  commands.deleteTracks(['A2']);
+  assert.equal(doc().timelines[0]!.interaction?.defaultImportTracks?.audio, undefined);
+  assert.equal(defaultImportTrackId(doc().timelines[0]!, 'audio'), 'A1');
+  assert.equal(cancelTranscription('missing-project', 'missing-asset'), false);
 }
 
 console.log('trackCreateBatching.verify: ok');

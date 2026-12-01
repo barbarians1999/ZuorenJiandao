@@ -6,6 +6,17 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.1] - 2026-12-01
+
+### 体验优化与修复
+- **时间轴操作防跳动（`src/components/timeline/Timeline.tsx`、`src/editor/editor-ui-polish.css`、`src/index.css`）**：移除点击/长按片段时在轨道上方挤出并导致整个轨道区下移的「松手移动到……」占位状态栏；仅在拖入已锁定轨道或类型不匹配等受限操作时，在时间轴底部居中轻量悬浮提示，彻底消除轨道跳动。
+- **时间轴逐帧缩放与平滑刻度（`src/components/timeline/timelineUtil.ts`、`src/components/timeline/TimelineRuler.tsx`、`src/components/timeline/TimelineToolbar.tsx`、`src/editor/timelineZoom.ts`）**：将最大放大倍数提升至单帧级别（`56×` / `67.2 px/帧`），高倍放大时标尺直接显示逐帧刻度与帧号标签（`MM:SS:FFf`），并将缩放滑块改为对数平滑映射，兼顾长工程全局浏览与单帧精修。
+- **轨道高度可调与默认导入轨道选择（`src/components/timeline/TrackHead.tsx`、`src/components/timeline/TrackContextMenu.tsx`、`src/components/timeline/TrackLane.tsx`、`src/editor/timelineViewState.ts`、`src/editor/timelineTypes.ts`、`src/editor/storeCommandBuilder.ts`、`src/media/useEditorMediaIngest.ts`、`src/audio/soundPlacement.ts`）**：
+  - 轨道头下边缘支持上下拖拽单独调整每条轨道高度（双击下边缘恢复默认并按工程时间线自动持久化保存），轨道右键菜单同步提供「紧凑 / 默认 / 加高」快捷预设，跨轨拖拽预览自动适配不等高轨道；
+  - 轨道头与右键菜单支持将视频、音频、字幕轨设为「默认导入轨道」，素材库双击、点击加号及外部拖入素材均优先落到指定轨道，并在轨道锁定或删除时安全回退清理。
+- **后台语音转文字状态明晰与可取消（`src/transcript/transcribe-jobs.ts`、`src/media/useEditorMediaIngest.ts`、`src/media/MediaPoolCard.tsx`、`src/index.css`）**：将素材卡片中央遮挡预览的转圈移至右上角并标注清晰的「转写中」标签，支持点击直接取消当前后台识别，并在悬浮提示中说明后台转写不影响剪辑及可在「设置 → 常规 → 导入后自动转写」关闭。
+- **竖屏素材缩略图保比例显示（`src/index.css`、`server/plugins/media-preview-transforms.ts`）**：素材库卡片预览改为完整比例缩放（`object-fit: contain`），不再默认将竖屏录屏裁成横屏；同步修正服务端生成轨道缩略图条探测阶段对旋转标记竖屏视频的显示宽高计算。
+
 ## [0.6.0] - 2026-11-28
 
 ### 核心升级：通用快速导出通道与全链路 GPU 加速

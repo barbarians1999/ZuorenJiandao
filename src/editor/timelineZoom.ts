@@ -104,3 +104,18 @@ export function defaultTimelineZoom(
   const zoom = rulerLabelMinPx / (12 * Math.max(1, fps) * basePixelsPerFrame);
   return clampTimelineZoom(zoom, limits);
 }
+
+/** Map zoom logarithmically onto [0, 1] so low-zoom and frame-level ranges share smooth slider travel. */
+export function zoomToSliderPosition(zoom: number, min: number, max: number): number {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max <= min) return 0;
+  if (!Number.isFinite(zoom)) return 0;
+  const clamped = Math.min(max, Math.max(min, zoom));
+  return Math.min(1, Math.max(0, Math.log(clamped / min) / Math.log(max / min)));
+}
+
+export function sliderPositionToZoom(position: number, min: number, max: number): number {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max <= min) return min;
+  if (!Number.isFinite(position)) return min;
+  const clamped = Math.min(1, Math.max(0, position));
+  return Math.min(max, Math.max(min, min * (max / min) ** clamped));
+}

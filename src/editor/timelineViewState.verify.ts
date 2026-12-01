@@ -5,7 +5,13 @@ import {
   saveTimelineViewState,
   type TimelineViewStorage,
 } from './timelineViewState';
-import { fitTimelineZoom, minimumTimelineZoomForFit, MIN_TIMELINE_ZOOM_FLOOR } from './timelineZoom';
+import {
+  fitTimelineZoom,
+  minimumTimelineZoomForFit,
+  MIN_TIMELINE_ZOOM_FLOOR,
+  sliderPositionToZoom,
+  zoomToSliderPosition,
+} from './timelineZoom';
 
 class MemoryStorage implements TimelineViewStorage {
   private readonly values: Record<string, string> = {};
@@ -108,9 +114,27 @@ saveTimelineViewState(storage, 'project-a', 'timeline-low-zoom', { zoom: 0.0054 
 assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-low-zoom')?.zoom, 0.0054,
   'sub-0.01 long-project zoom survives session persistence');
 
+saveTimelineViewState(storage, 'project-a', 'timeline-heights', {
+  trackHeights: { V1: 96, A1: 42 },
+});
+assert.deepEqual(loadTimelineViewState(storage, 'project-a', 'timeline-heights')?.trackHeights, { V1: 96, A1: 42 });
+saveTimelineViewState(storage, 'project-a', 'timeline-heights', { trackHeights: {} });
+assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-heights')?.trackHeights, undefined);
+
+const minZoom = 0.0054;
+const maxZoom = 56;
+assert.equal(zoomToSliderPosition(minZoom, minZoom, maxZoom), 0);
+assert.equal(zoomToSliderPosition(maxZoom, minZoom, maxZoom), 1);
+for (const sample of [0.0054, 0.05, 1, 6, 24, 56]) {
+  const pos = zoomToSliderPosition(sample, minZoom, maxZoom);
+  const roundTrip = sliderPositionToZoom(pos, minZoom, maxZoom);
+  assert.ok(Math.abs(roundTrip - sample) < 1e-9, `logarithmic slider round-trip for ${sample}`);
+}
+
 clearTimelineViewStates(storage, 'project-a');
 assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-a'), null);
 assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-b'), null);
 assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-low-zoom'), null);
+assert.equal(loadTimelineViewState(storage, 'project-a', 'timeline-heights'), null);
 
-console.log('timelineViewState.verify: ok (timelineId 隔离/切换恢复/partial merge/项目清理)');
+console.log('timelineViewState.verify: ok (timelineId 隔离/切换恢复/partial merge/轨道高度/对数缩放/项目清理)');

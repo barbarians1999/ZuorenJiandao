@@ -15,6 +15,12 @@ export const RULER_H = TIMELINE_RULER_HEIGHT;
 /** Equal-height tracks without per-row duck controls. */
 export const TRACK_ROW = TIMELINE_DEFAULT_TRACK_HEIGHT;
 export const MAX_ROW = 72;
+export const MAX_TRACK_ROW = 180;
+
+export function clampTrackHeight(height: number): number {
+  if (!Number.isFinite(height)) return TRACK_ROW;
+  return Math.round(Math.min(MAX_TRACK_ROW, Math.max(MIN_ROW, height)));
+}
 // Clip fill by item kind: video/image=blue, audio=green,
 // motion-graphic=pink, text=amber). Video/image also render a media thumbnail on top.
 export const CLIP_COLOR: Record<TimelineItem['kind'], string> = {
@@ -27,6 +33,7 @@ export const CLIP_COLOR: Record<TimelineItem['kind'], string> = {
 /** default time scale — 1s ≈ 36px @30fps (shorter clips, less “giant color block”) */
 export const PX_PER_FRAME = 1.2;
 export const MIN_TIME_ZOOM = 0.02; // long timelines (3–8 min) must still fit in one viewport
+export const MAX_TIME_ZOOM = 56; // 67.2 px/frame so single-frame ticks fit legible labels
 /** Target minimum pixels between major ruler labels. */
 export const RULER_LABEL_MIN_PX = 52;
 
@@ -241,6 +248,67 @@ export function fmtRuler(frames: number, fps: number, showSubseconds = false): s
     ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
     : `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
   return showSubseconds || cs !== 0 ? `${base}.${String(cs).padStart(2, '0')}` : base;
+}
+
+export interface RulerTickSpec {
+  majorFrames: number;
+  minorFrames: number;
+  minorTicksPerMajor: number;
+  frameMode: boolean;
+}
+
+export function rulerTickSpec(pxPerFrame: number, fps: number): RulerTickSpec {
+  const safeFps = Math.max(1, Math.round(fps));
+  const frameCandidates = safeFps === 24
+    ? [1, 2, 4, 6, 12]
+    : safeFps === 25
+      ? [1, 5, 10]
+      : [1, 2, 5, 10, 15, 30].filter((n) => n < safeFps);
+  for (const c of frameCandidates) {
+    if (c * pxPerFrame >= RULER_LABEL_MIN_PX) {
+      let minorFrames = 1;
+      let minorTicksPerMajor = 0;
+      if (c === 1) {
+        minorFrames = 1;
+        minorTicksPerMajor = 0;
+      } else if (c <= 5) {
+        minorFrames = 1;
+        minorTicksPerMajor = c - 1;
+      } else if (c <= 15) {
+        minorFrames = pxPerFrame >= 5 ? 1 : Math.max(1, Math.round(c / 5));
+        minorTicksPerMajor = Math.max(0, Math.floor(c / minorFrames) - 1);
+      } else {
+        minorFrames = pxPerFrame >= 5 ? 1 : 5;
+        minorTicksPerMajor = Math.max(0, Math.floor(c / minorFrames) - 1);
+      }
+      return { majorFrames: c, minorFrames, minorTicksPerMajor, frameMode: true };
+    }
+  }
+  const secondOptions = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  let chosenSec = 600;
+  for (const s of secondOptions) {
+    if (s * safeFps * pxPerFrame >= RULER_LABEL_MIN_PX) {
+      chosenSec = s;
+      break;
+    }
+  }
+  const majorFrames = Math.max(1, Math.round(chosenSec * safeFps));
+  const minorDivs = rulerMinorCount(chosenSec) + 1;
+  const minorFrames = Math.max(1, Math.round(majorFrames / minorDivs));
+  const minorTicksPerMajor = Math.max(0, Math.round(majorFrames / minorFrames) - 1);
+  return { majorFrames, minorFrames, minorTicksPerMajor, frameMode: false };
+}
+
+export function fmtRulerFrames(frames: number, fps: number): string {
+  const safeFps = Math.max(1, Math.round(fps));
+  const clamped = Math.max(0, Math.round(frames));
+  const ff = clamped % safeFps;
+  const totalSeconds = Math.floor(clamped / safeFps);
+  const hh = Math.floor(totalSeconds / 3600);
+  const mm = Math.floor((totalSeconds % 3600) / 60);
+  const ss = totalSeconds % 60;
+  const prefix = hh > 0 ? `${String(hh).padStart(2, '0')}:` : '';
+  return `${prefix}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}f`;
 }
 
 export type DragMode = 'move' | 'trim-left' | 'trim-right' | 'slip' | 'roll';

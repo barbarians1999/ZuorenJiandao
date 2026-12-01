@@ -11,12 +11,13 @@ import {
 } from '../../editor/timelineZoom';
 import {
   HEADER_W,
+  MAX_TIME_ZOOM,
   MIN_TIME_ZOOM,
   PX_PER_FRAME,
   RULER_LABEL_MIN_PX,
+  clampTrackHeight,
 } from './timelineUtil';
 
-const MAX_TIME_ZOOM = 6;
 const TRACK_MIN = 0.6;
 const TRACK_MAX = 3;
 const TIMELINE_FIT_PADDING = 48;
@@ -35,6 +36,7 @@ interface ZoomViewState {
   key: string;
   zoom: number;
   trackScale: number;
+  trackHeights: Record<string, number>;
 }
 
 function limitsForWidth(viewportWidth: number, totalFrames: number): TimelineZoomLimits {
@@ -113,7 +115,7 @@ function useTimelineWheelZoom(
 export function useTimelineZoomController(options: TimelineZoomControllerOptions) {
   const { scrollRef, totalFrames, fps, projectId, timelineId, getPlayheadFrame } = options;
   const key = `${projectId ?? 'default'}\u0000${timelineId ?? 'default'}`;
-  const [view, setView] = useState<ZoomViewState>({ key: '', zoom: 1, trackScale: 1 });
+  const [view, setView] = useState<ZoomViewState>({ key: '', zoom: 1, trackScale: 1, trackHeights: {} });
   const totalFramesRef = useRef(totalFrames);
   totalFramesRef.current = totalFrames;
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -141,8 +143,9 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
   }, [scrollRef]);
   const zoom = view.key === key ? view.zoom : 1;
   const trackScale = view.key === key ? view.trackScale : 1;
-  const viewByKeyRef = useRef<Record<string, Pick<ZoomViewState, 'zoom' | 'trackScale'>>>({});
-  if (view.key) viewByKeyRef.current[view.key] = { zoom: view.zoom, trackScale: view.trackScale };
+  const trackHeights = view.key === key ? view.trackHeights : {};
+  const viewByKeyRef = useRef<Record<string, Pick<ZoomViewState, 'zoom' | 'trackScale' | 'trackHeights'>>>({});
+  if (view.key) viewByKeyRef.current[view.key] = { zoom: view.zoom, trackScale: view.trackScale, trackHeights: view.trackHeights };
   const initializedKeyRef = useRef<string | null>(null);
   const pendingAutoFitRef = useRef<string | null>(null);
   const pendingScrollRef = useRef<{ targetZoom: number; scrollLeft: number } | null>(null);
@@ -151,7 +154,7 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
 
   const rawSetZoom = useCallback<NumberSetter>((next) => {
     setView((current) => {
-      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1 };
+      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1, trackHeights: {} };
       const value = typeof next === 'function' ? next(base.zoom) : next;
       return value === base.zoom ? base : { ...base, zoom: value };
     });
@@ -187,13 +190,33 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
   }, [rawSetZoom, scrollRef, zoomLimits]);
   const setTrackScale = useCallback<NumberSetter>((next) => {
     setView((current) => {
-      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1 };
+      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1, trackHeights: {} };
       const value = typeof next === 'function' ? next(base.trackScale) : next;
       return value === base.trackScale ? base : { ...base, trackScale: value };
     });
   }, [key]);
+  const setTrackHeight = useCallback((trackId: string, height: number | null) => {
+    setView((current) => {
+      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1, trackHeights: {} };
+      if (height === null) {
+        if (!Object.hasOwn(base.trackHeights, trackId)) return base;
+        const { [trackId]: _drop, ...rest } = base.trackHeights;
+        return { ...base, trackHeights: rest };
+      }
+      const nextHeight = clampTrackHeight(height);
+      if (base.trackHeights[trackId] === nextHeight) return base;
+      return { ...base, trackHeights: { ...base.trackHeights, [trackId]: nextHeight } };
+    });
+  }, [key]);
+  const resetTrackHeights = useCallback(() => {
+    setView((current) => {
+      const base = current.key === key ? current : { key, zoom: 1, trackScale: 1, trackHeights: {} };
+      if (Object.keys(base.trackHeights).length === 0) return base;
+      return { ...base, trackHeights: {} };
+    });
+  }, [key]);
 
-  const pendingPersistRef = useRef<{ projectId: string; timelineId: string; patch: { zoom?: number; trackScale?: number; scrollLeft?: number } } | null>(null);
+  const pendingPersistRef = useRef<{ projectId: string; timelineId: string; patch: { zoom?: number; trackScale?: number; scrollLeft?: number; trackHeights?: Record<string, number> } } | null>(null);
   const persistTimerRef = useRef<number | null>(null);
 
   const flushPersist = useCallback(() => {
@@ -207,7 +230,7 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
     saveTimelineView(pending.projectId, pending.timelineId, pending.patch);
   }, []);
 
-  const queuePersist = useCallback((pid: string, tid: string, patch: { zoom?: number; trackScale?: number; scrollLeft?: number }) => {
+  const queuePersist = useCallback((pid: string, tid: string, patch: { zoom?: number; trackScale?: number; scrollLeft?: number; trackHeights?: Record<string, number> }) => {
     const cur = pendingPersistRef.current;
     if (cur && cur.projectId === pid && cur.timelineId === tid) {
       Object.assign(cur.patch, patch);
@@ -233,7 +256,7 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
     pendingScrollRef.current = null;
     liveZoomRef.current = nextZoom;
     initializedKeyRef.current = key;
-    setView({ key, zoom: nextZoom, trackScale: saved?.trackScale ?? 1 });
+    setView({ key, zoom: nextZoom, trackScale: saved?.trackScale ?? 1, trackHeights: saved?.trackHeights ?? {} });
     element.scrollLeft = saved?.scrollLeft ?? 0;
   }, [key, projectId, scrollRef, timelineId, viewportWidth]);
 
@@ -244,10 +267,11 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
     return () => {
       flushPersist();
       if (projectId && timelineId) {
-        const previous = views[key] ?? { zoom: 1, trackScale: 1 };
+        const previous = views[key] ?? { zoom: 1, trackScale: 1, trackHeights: {} };
         saveTimelineView(projectId, timelineId, {
           zoom: previous.zoom,
           trackScale: previous.trackScale,
+          trackHeights: previous.trackHeights,
           scrollLeft: element.scrollLeft,
         });
       }
@@ -262,7 +286,7 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
 
   useEffect(() => {
     if (view.key !== key || !projectId || !timelineId) return;
-    queuePersist(projectId, timelineId, { zoom: view.zoom, trackScale: view.trackScale });
+    queuePersist(projectId, timelineId, { zoom: view.zoom, trackScale: view.trackScale, trackHeights: view.trackHeights });
   }, [key, projectId, queuePersist, timelineId, view]);
 
   useEffect(() => {
@@ -326,11 +350,15 @@ export function useTimelineZoomController(options: TimelineZoomControllerOptions
   return {
     zoom,
     zoomMin: zoomLimits.min,
+    zoomMax: zoomLimits.max,
     setZoom: applyAnchoredZoom,
     zoomBy,
     fitToView,
     getExpectedScrollLeft,
     pixelsPerFrame: PX_PER_FRAME * zoom,
     trackScale,
+    trackHeights,
+    setTrackHeight,
+    resetTrackHeights,
   };
 }

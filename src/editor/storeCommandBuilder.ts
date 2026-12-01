@@ -20,6 +20,7 @@ import { buildMediaPoolCommands } from './storeMediaPoolCommands';
 import {
   activeEditorState,
   activeTimeline,
+  defaultImportTrackId,
   defaultTrackId,
   isDedicatedEffectItemKind,
   isEffectItemKind,
@@ -99,7 +100,7 @@ export function buildCommands(
       ? resolved
       : effectiveRole === 'text' || effectiveRole === 'effect'
         ? timelineTrackIds(state).find((track) => trackKind(state, track) === 'video' && track !== main && matchesRole(track))
-        : (() => { const d = defaultTrackId(state, kind); return d && matchesRole(d) ? d : undefined; })();
+        : (() => { const d = defaultImportTrackId(state, kind); return d && matchesRole(d) ? d : undefined; })();
     if (existing) return existing;
     const id = uid('track');
     // Staged, not dispatched: the enclosing command commits it with its own

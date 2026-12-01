@@ -71,13 +71,14 @@ interface MediaPoolPanelProps extends MediaPoolIngestProps {
   onAddMosaic?: () => void;
   /** Start (or retry) ASR for one asset from the pool UI. */
   onTranscribe: (asset: MediaAsset) => void;
+  onCancelTranscribe?: (id: string) => void;
 }
 
 export function MediaPoolPanel({
   initialType = 'all', purpose, importRequested = false, onImportRequestHandled,
   semanticScopeId, assets: projectAssets, folders, fps, usedAssetIds, onTimelineAssetIds, previewAssetId, onPreviewAsset, offlineAssetIds, onAssetLoadError,
   onImport, onImportMobile, directoryImport, directoryImportError, onAddAsset: addAssetToTimeline, onAddAssetsToTimeline: addAssetsToTimeline, onCreateFolder, onRenameFolder,
-  onDeleteFolder, onMoveAssets, onRenameAsset, onRenameAssets, onSetFavorite, onSetAssetsFavorite, onRemoveAsset, onRemoveAssets, onPasteAssets, onRelinkAsset, onAddSolid, onAddShape, onAddMosaic, onTranscribe,
+  onDeleteFolder, onMoveAssets, onRenameAsset, onRenameAssets, onSetFavorite, onSetAssetsFavorite, onRemoveAsset, onRemoveAssets, onPasteAssets, onRelinkAsset, onAddSolid, onAddShape, onAddMosaic, onTranscribe, onCancelTranscribe,
 }: MediaPoolPanelProps) {
   const t = useT();
   const assets = useMemo(() => projectAssets.filter((asset) => !isFontAsset(asset)), [projectAssets]);
@@ -464,6 +465,7 @@ export function MediaPoolPanel({
           const target = assets.find((asset) => asset.id === id);
           if (target) onTranscribe(target);
         }}
+        onCancelTranscribe={onCancelTranscribe}
         onOpenTranscript={openTranscriptViewer}
       />
 

@@ -41,8 +41,8 @@ import {
 } from './timelineSeek';
 import { createTimelineAutoScrollController, isPlayheadVisibleForPlaybackFollow, playbackPageScrollLeft } from './timelineAutoScroll';
 import {
-  HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes,
-  rulerMajorSeconds, rulerMinorCount, timelineFrameWindow, timelinePinnedItemIds,
+  HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes, clampTrackHeight,
+  rulerTickSpec, timelineFrameWindow, timelinePinnedItemIds,
   type EditMode, type TimelineFrameWindow,
 } from './timelineUtil';
 import { useT } from '../../i18n/locale';
@@ -185,8 +185,10 @@ export function useTimelineController({
     if (next !== current) commands.applyState(next);
   }, [commands]);
   const getPlayheadFrameRef = useRef<() => number>(() => 0);
-  const { zoom, zoomMin, setZoom, zoomBy, fitToView, getExpectedScrollLeft, pixelsPerFrame: px, trackScale } =
-    useTimelineZoomController({ scrollRef, totalFrames: total, fps: state.fps, projectId, timelineId, getPlayheadFrame: () => getPlayheadFrameRef.current() });
+  const {
+    zoom, zoomMin, zoomMax, setZoom, zoomBy, fitToView, getExpectedScrollLeft,
+    pixelsPerFrame: px, trackScale, trackHeights, setTrackHeight,
+  } = useTimelineZoomController({ scrollRef, totalFrames: total, fps: state.fps, projectId, timelineId, getPlayheadFrame: () => getPlayheadFrameRef.current() });
   const metaOf = (id: TrackId) => {
     const kind = trackKind(state, id);
     const color = kind === 'caption' ? theme.trackCaption
@@ -467,15 +469,22 @@ export function useTimelineController({
 
   // Equal-height tracks; scale via Alt+Shift+wheel, Alt+wheel scrolls horizontally.
   // Duck role is set via agent edit_track / track menu — not permanent track-header widgets.
-  const rowHeightOf = (_id: TrackId) => {
-    return Math.max(MIN_ROW, Math.min(MAX_ROW * trackScale, TRACK_ROW * trackScale));
-  };
+  const rowHeightOf = useCallback((id: TrackId) => {
+    const custom = trackHeights[id];
+    if (typeof custom === 'number') return clampTrackHeight(custom);
+    return Math.round(Math.max(MIN_ROW, Math.min(MAX_ROW * trackScale, TRACK_ROW * trackScale)));
+  }, [trackHeights, trackScale]);
+  const trackTopOffsets = useMemo(() => {
+    const offsets = new Map<TrackId, number>();
+    let top = 0;
+    for (const id of trackIds) {
+      offsets.set(id, top);
+      top += rowHeightOf(id);
+    }
+    return offsets;
+  }, [rowHeightOf, trackIds]);
   const tracksHeight = trackIds.reduce((sum, id) => sum + rowHeightOf(id), 0);
-  const majorSec = rulerMajorSeconds(px, state.fps);
-  const majorFrames = Math.max(1, Math.round(majorSec * state.fps));
-  const minorDivs = rulerMinorCount(majorSec) + 1; // subdivisions between majors
-  const minorFrames = Math.max(1, Math.round(majorFrames / minorDivs));
-  const minorTicksPerMajor = Math.max(1, Math.round(majorFrames / minorFrames) - 1);
+  const { majorFrames, minorFrames, minorTicksPerMajor, frameMode: rulerFrameMode } = rulerTickSpec(px, state.fps);
   const rulerSpanFrames = Math.max(total, Math.ceil((innerW - HEADER_W) / Math.max(px, 0.001)));
 
   const frameFromClientX = useCallback((clientX: number): number => {
@@ -943,7 +952,7 @@ export function useTimelineController({
     t, total, empty, trackIds, indexes, attachmentFeedback, innerRef, scrollRef,
     relinkInputRef, trackInsertInputRef,
     hoverGuideRef, captionSelectionMovePreview, setCaptionSelectionMovePreview,
-    commitTimelineSelectionMove, zoom, zoomMin, setZoom, px, trackScale, metaOf,
+    commitTimelineSelectionMove, zoom, zoomMin, zoomMax, setZoom, px, trackScale, metaOf,
     playheadRef, playheadLineRef, toolbarTimecodeRef, rulerTimecodeRef,
     paintPlayhead, playing, editMode, placeMode, setPlaceMode, snapping, hoverPreviewEnabled, setHoverPreviewEnabled,
     captionsVisible, captionMenu, setCaptionMenu, trackMenu, setTrackMenu, transitionMenu, setTransitionMenu,
@@ -952,8 +961,8 @@ export function useTimelineController({
     closeTrackDrillMenu, backFromTrackDrillMenu, recorder, toggleCaptions,
     pickMode, ctxMenu, setCtxMenu, fxClip, setFxClip, clipJob, setClipJob,
     beginRelink, relinkFile, beginTrackInsert, insertTrackFiles, exportMg, convertToVideo,
-    innerW, visibleWindow: effectiveVisibleWindow, rowHeightOf, tracksHeight,
-    majorFrames, minorFrames, minorTicksPerMajor, rulerSpanFrames,
+    innerW, visibleWindow: effectiveVisibleWindow, rowHeightOf, trackTopOffsets, tracksHeight, trackHeights, setTrackHeight,
+    majorFrames, minorFrames, minorTicksPerMajor, rulerFrameMode, rulerSpanFrames,
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     cancelSeekGesture,

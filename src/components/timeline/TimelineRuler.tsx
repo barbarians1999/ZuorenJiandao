@@ -7,7 +7,7 @@ import { MARKER_HEX, type Marker, type TimelineState } from '../../editor/types'
 import type { TimelinePickDrag } from '../../agent/selection-refs';
 import { useT } from '../../i18n/locale';
 import {
-  HEADER_W, RULER_H, fmtClock, fmtRuler, framePointInWindow, intersectFrameRange,
+  HEADER_W, RULER_H, fmtClock, fmtRuler, fmtRulerFrames, framePointInWindow, intersectFrameRange,
   rulerTickWindow, type TimelineFrameWindow,
 } from './timelineUtil';
 
@@ -18,6 +18,7 @@ interface TimelineRulerProps {
   majorFrames: number;
   minorFrames: number;
   minorTicksPerMajor: number;
+  frameMode?: boolean;
   rulerEndFrame: number;
   visibleWindow: TimelineFrameWindow;
   pickMode: boolean;
@@ -34,7 +35,7 @@ interface TimelineRulerProps {
 }
 
 export const TimelineRuler = memo(function TimelineRuler({
-  state, empty, px, majorFrames, minorFrames, minorTicksPerMajor, rulerEndFrame, visibleWindow,
+  state, empty, px, majorFrames, minorFrames, minorTicksPerMajor, frameMode = false, rulerEndFrame, visibleWindow,
   pickMode, startPick, seekTo, scrubTo, rulerTimecodeRef, playheadFrame, zoneIn, zoneOut,
   markers, onEditMarker, pinnedMarkerId,
 }: TimelineRulerProps) {
@@ -91,10 +92,10 @@ export const TimelineRuler = memo(function TimelineRuler({
                 <div key={i} style={{ position: 'absolute', left, top: 0, height: '100%', pointerEvents: 'none' }}>
                   <div style={{ position: 'absolute', left: 0, bottom: 0, width: 1, height: 10, background: theme.borderLight }} />
                   <span style={{ position: 'absolute', left: 4, top: 5, whiteSpace: 'nowrap', color: theme.textMuted, fontVariantNumeric: 'tabular-nums' }}>
-                    {fmtRuler(f, state.fps, majorFrames < state.fps)}
+                    {frameMode ? fmtRulerFrames(f, state.fps) : fmtRuler(f, state.fps, majorFrames < state.fps)}
                   </span>
                   {/* minor ticks between majors (density scales with zoom) */}
-                  {Array.from({ length: minorTicksPerMajor }).map((__, m) => {
+                  {minorTicksPerMajor > 0 && Array.from({ length: minorTicksPerMajor }).map((__, m) => {
                     const mf = f + (m + 1) * minorFrames;
                     const minorOrdinal = i * minorTicksPerMajor + m;
                     if (minorOrdinal % tickWindow.minorStride !== 0) return null;

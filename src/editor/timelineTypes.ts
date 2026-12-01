@@ -56,6 +56,7 @@ export interface TimelineState {
     linkage?: boolean;
     snapping?: boolean;
     linkedKinds?: ('text' | 'video' | 'image' | 'audio' | 'other')[];
+    defaultImportTracks?: Partial<Record<TrackKind, TrackId>>;
   };
   /** visual top-to-bottom order of stable track ids */
   trackOrder?: TrackId[];
@@ -247,6 +248,24 @@ export function defaultTrackId(s: TimelineState, kind: TrackKind): TrackId | nul
   return resolveTrackId(s, alias, kind)
     ?? timelineTrackIds(s).find((id) => trackKind(s, id) === kind)
     ?? null;
+}
+
+/** True when a track can serve as the default import destination for its kind. */
+export function isEligibleDefaultImportTrack(s: TimelineState, trackId: TrackId, kind?: TrackKind): boolean {
+  if (!timelineTrackIds(s).includes(trackId)) return false;
+  const actualKind = trackKind(s, trackId);
+  if (kind && actualKind !== kind) return false;
+  if (actualKind === 'video' && (isTextTrack(s, trackId) || isEffectTrack(s, trackId))) return false;
+  return true;
+}
+
+/** Resolve the user's preferred default import track for `kind`, falling back to canonical V1/A1/C1. */
+export function defaultImportTrackId(s: TimelineState, kind: TrackKind): TrackId | null {
+  const preferred = s.interaction?.defaultImportTracks?.[kind];
+  if (preferred && isEligibleDefaultImportTrack(s, preferred, kind) && !s.tracks?.[preferred]?.locked) {
+    return preferred;
+  }
+  return defaultTrackId(s, kind);
 }
 
 /** Caption data for one lane. The first caption lane falls back to legacy projects. */

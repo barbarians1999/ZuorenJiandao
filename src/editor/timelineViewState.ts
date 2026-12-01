@@ -5,6 +5,7 @@ export interface TimelineViewState {
   zoom: number;
   scrollLeft: number;
   trackScale: number;
+  trackHeights?: Record<string, number>;
 }
 
 export interface TimelineViewStorage {
@@ -29,16 +30,31 @@ const storageKey = (projectId: string) => `cc.timelineViews.v1.${projectId}`;
 const finiteAtLeast = (value: unknown, minimum: number, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= minimum ? value : fallback;
 
+function sanitizeTrackHeights(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 20) {
+      out[id] = Math.round(value);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function normalizeTimelineViewState(
   value: unknown,
   fallback: TimelineViewState = DEFAULT_TIMELINE_VIEW_STATE,
 ): TimelineViewState {
   const raw = value && typeof value === 'object' ? value as Partial<TimelineViewState> : {};
+  const trackHeights = sanitizeTrackHeights(
+    Object.hasOwn(raw, 'trackHeights') ? raw.trackHeights : fallback.trackHeights,
+  );
   return {
     playhead: Math.floor(finiteAtLeast(raw.playhead, 0, fallback.playhead)),
     zoom: finiteAtLeast(raw.zoom, MIN_TIMELINE_ZOOM_FLOOR, fallback.zoom),
     scrollLeft: finiteAtLeast(raw.scrollLeft, 0, fallback.scrollLeft),
     trackScale: finiteAtLeast(raw.trackScale, 0.01, fallback.trackScale),
+    ...(trackHeights ? { trackHeights } : {}),
   };
 }
 

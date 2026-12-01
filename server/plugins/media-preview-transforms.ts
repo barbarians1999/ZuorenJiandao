@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { resolveHwDecodeArgs } from '../media-acceleration.ts';
+import { displayDimensions, rotationOf } from '../media-normalization.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
 import { runPreviewProcess } from '../preview-proxy.ts';
 
@@ -85,18 +86,23 @@ interface Probe { durationMs: number; width: number; height: number; hasAudio: b
 export async function probe(file: string, signal: AbortSignal): Promise<Probe> {
   const { stdout } = await runPreviewProcess(ffprobeBin(), [
     '-v', 'error', '-threads', '1', '-print_format', 'json',
-    '-show_entries', 'format=duration:stream=codec_type,width,height',
+    '-show_streams', '-show_format',
     file,
   ], signal, 30_000);
   const parsed = JSON.parse(stdout) as {
     format?: { duration?: string };
-    streams?: Array<{ codec_type?: string; width?: number; height?: number }>;
+    streams?: Array<Record<string, unknown> & { codec_type?: string; width?: number; height?: number }>;
   };
   const video = parsed.streams?.find((stream) => stream.codec_type === 'video');
+  const codedWidth = Number(video?.width) || 0;
+  const codedHeight = Number(video?.height) || 0;
+  const dimensions = codedWidth > 0 && codedHeight > 0
+    ? displayDimensions(codedWidth, codedHeight, rotationOf(video ?? {}))
+    : { width: codedWidth, height: codedHeight };
   return {
     durationMs: Math.max(0, Math.round(Number(parsed.format?.duration ?? 0) * 1000)),
-    width: video?.width ?? 0,
-    height: video?.height ?? 0,
+    width: dimensions.width,
+    height: dimensions.height,
     hasAudio: !!parsed.streams?.some((stream) => stream.codec_type === 'audio'),
   };
 }

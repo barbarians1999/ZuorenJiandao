@@ -3,9 +3,13 @@ import type { TimelineItem, TimelineState, TransitionItem } from '../../editor/t
 import { clipMediaGeometry } from './clipMediaGeometry';
 import {
   MAX_RULER_TICKS,
+  MAX_TIME_ZOOM,
+  PX_PER_FRAME,
   buildTimelineIndexes,
   fmtRuler,
+  fmtRulerFrames,
   intersectFrameRange,
+  rulerTickSpec,
   rulerTickWindow,
   timelineFrameWindow,
   timelinePinnedItemIds,
@@ -97,4 +101,26 @@ const state: TimelineState = {
   assert.equal(fmtRuler(60 * 30 + 15, 30), '01:00.50');
   assert.equal(fmtRuler(0, 30, true), '00:00.00');
   assert.equal(fmtRuler(60 * 30, 30, true), '01:00.00');
+}
+
+{
+  const maxPx = MAX_TIME_ZOOM * PX_PER_FRAME;
+  const maxSpec = rulerTickSpec(maxPx, 30);
+  assert.equal(maxSpec.frameMode, true);
+  assert.equal(maxSpec.majorFrames, 1, 'max zoom shows every single frame');
+  assert.equal(maxSpec.minorTicksPerMajor, 0);
+
+  const midSpec = rulerTickSpec(12, 30);
+  assert.equal(midSpec.frameMode, true);
+  assert.equal(midSpec.majorFrames, 5);
+  assert.equal(midSpec.minorFrames, 1);
+  assert.equal(midSpec.minorTicksPerMajor, 4);
+
+  const secSpec = rulerTickSpec(1.2, 30);
+  assert.equal(secSpec.frameMode, false);
+  assert.equal(secSpec.majorFrames, 60);
+
+  assert.equal(fmtRulerFrames(0, 30), '00:00:00f');
+  assert.equal(fmtRulerFrames(31, 30), '00:01:01f');
+  assert.equal(fmtRulerFrames(3665 * 30 + 12, 30), '01:01:05:12f');
 }

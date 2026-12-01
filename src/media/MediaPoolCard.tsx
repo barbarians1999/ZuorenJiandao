@@ -43,6 +43,7 @@ interface MediaAssetCardProps {
   onSetSelected: (ids: string[]) => void;
   onSetFavorite: (id: string, favorite: boolean) => void;
   onTranscribe?: (id: string) => void;
+  onCancelTranscribe?: (id: string) => void;
   onOpenTranscript?: (id: string) => void;
 }
 
@@ -314,7 +315,31 @@ function AssetBadges(props: MediaAssetCardProps) {
           props.onTranscribe?.(asset.id);
         }}
       ><Icon name="mic" size={14} strokeWidth={1.5} /></button>}
-      {asset.transcribeStatus === 'running' && <span className="cc-asset-transcribe-status" title={t('正在转写…')}><span className="cc-asset-transcribe-spinner" /></span>}
+      {asset.transcribeStatus === 'running' && (
+        props.onCancelTranscribe ? (
+          <button
+            type="button"
+            className="cc-asset-transcribe-status is-running"
+            aria-label={t('取消转写：{name}', { name: asset.name })}
+            title={t('后台语音转文字中，不影响剪辑；点击取消，也可在设置 → 常规关闭导入后自动转写')}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onCancelTranscribe?.(asset.id);
+            }}
+          >
+            <span className="cc-asset-transcribe-spinner" />
+            <span>{t('转写中')}</span>
+          </button>
+        ) : (
+          <span
+            className="cc-asset-transcribe-status is-running"
+            title={t('后台语音转文字中，不影响剪辑；可在设置 → 常规关闭导入后自动转写')}
+          >
+            <span className="cc-asset-transcribe-spinner" />
+            <span>{t('转写中')}</span>
+          </span>
+        )
+      )}
       {asset.transcribeStatus === 'done' && <button
         className="cc-asset-transcribe-status cc-asset-transcribe-done"
         aria-label={t('查看文字稿：{name}', { name: asset.name })}

@@ -38,6 +38,12 @@ interface TrackContextMenuProps {
   onMoveDown?: () => void;
   onMoveTop?: () => void;
   onMoveBottom?: () => void;
+  canSetDefaultImport?: boolean;
+  isDefaultImport?: boolean;
+  onSetDefaultImport?: () => void;
+  rowHeight?: number;
+  hasCustomHeight?: boolean;
+  onSetHeight?: (height: number | null) => void;
   onDelete: () => void;
   onClose: () => void;
 }
@@ -79,7 +85,8 @@ function insertMenuItem(kind: TrackKind, t: (text: string) => string): { label: 
 export function TrackContextMenu({
   kind, x, y, hidden, muted, soloed, locked, canTighten, hasContents, hasSelectable, hasSelectableLeft, hasSelectableRight, deleteBlockedReason,
   onInsert, onTighten, onCompactTracks, onSelectAll, onSelectLeft, onSelectRight, onClear, onToggleHidden, onToggleMuted, onToggleSolo, onToggleLocked,
-  onRename, onOpenDuck, onOpenCaptionStyle, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onMoveTop, onMoveBottom, onDelete, onClose,
+  onRename, onOpenDuck, onOpenCaptionStyle, canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onMoveTop, onMoveBottom,
+  canSetDefaultImport = false, isDefaultImport = false, onSetDefaultImport, rowHeight, hasCustomHeight = false, onSetHeight, onDelete, onClose,
 }: TrackContextMenuProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -137,6 +144,29 @@ export function TrackContextMenu({
       {kind !== 'caption' && <MenuItem label={t(soloed ? '取消独奏' : '独奏轨道')} icon="music" checked={soloed} onClick={run(onToggleSolo)} />}
       <MenuItem label={t(locked ? '解锁轨道' : '锁定轨道')} icon={locked ? 'lock' : 'unlock'} checked={locked} onClick={run(onToggleLocked)} />
       <MenuItem label={t('重命名轨道')} icon="pencil" onClick={run(onRename)} />
+      {canSetDefaultImport && onSetDefaultImport && (
+        <MenuItem label={t('设为默认导入轨道')} icon="insert" checked={isDefaultImport} onClick={run(onSetDefaultImport)} />
+      )}
+      {onSetHeight && (
+        <div className="cc-track-height-row" role="group" aria-label={t('轨道高度')}>
+          <span className="cc-track-height-label">{t('高度')}</span>
+          <button
+            type="button"
+            aria-pressed={hasCustomHeight && rowHeight !== undefined && rowHeight <= 42}
+            onClick={run(() => onSetHeight(38))}
+          >{t('紧凑')}</button>
+          <button
+            type="button"
+            aria-pressed={!hasCustomHeight}
+            onClick={run(() => onSetHeight(null))}
+          >{t('默认')}</button>
+          <button
+            type="button"
+            aria-pressed={hasCustomHeight && rowHeight !== undefined && rowHeight >= 96}
+            onClick={run(() => onSetHeight(104))}
+          >{t('加高')}</button>
+        </div>
+      )}
       {(onMoveUp || onMoveDown) && (
         <>
           <Separator />

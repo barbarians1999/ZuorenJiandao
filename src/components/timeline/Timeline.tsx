@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import {
-  TRANSITION_LABELS, captionsOnTrack, isEffectTrack, isTextTrack, selectedIdsOf, trackKind, type TrackId,
+  TRANSITION_LABELS, captionsOnTrack, defaultImportTrackId, isEffectTrack, isEligibleDefaultImportTrack, isTextTrack, selectedIdsOf, trackKind, type TrackId, type TrackKind,
 } from '../../editor/types';
 import { ClipContextMenu } from './ClipContextMenu';
 import { Icon } from '../icons';
@@ -41,7 +41,7 @@ export function Timeline(props: TimelineProps) {
     t, total, empty, trackIds, indexes, attachmentFeedback, innerRef, scrollRef,
     relinkInputRef, trackInsertInputRef,
     hoverGuideRef, captionSelectionMovePreview, setCaptionSelectionMovePreview,
-    commitTimelineSelectionMove, zoom, zoomMin, setZoom, px, metaOf,
+    commitTimelineSelectionMove, zoom, zoomMin, zoomMax, setZoom, px, metaOf,
     playheadRef, playheadLineRef, toolbarTimecodeRef, rulerTimecodeRef,
     playing, editMode, placeMode, setPlaceMode, snapping, hoverPreviewEnabled, setHoverPreviewEnabled,
     captionsVisible, captionMenu, setCaptionMenu, trackMenu, setTrackMenu, transitionMenu, setTransitionMenu,
@@ -50,8 +50,8 @@ export function Timeline(props: TimelineProps) {
     closeTrackDrillMenu, backFromTrackDrillMenu, recorder, toggleCaptions,
     pickMode, ctxMenu, setCtxMenu, fxClip, setFxClip, clipJob, setClipJob,
     beginRelink, relinkFile, beginTrackInsert, insertTrackFiles, exportMg, convertToVideo,
-    innerW, visibleWindow, rowHeightOf, tracksHeight,
-    majorFrames, minorFrames, minorTicksPerMajor, rulerSpanFrames,
+    innerW, visibleWindow, rowHeightOf, trackTopOffsets, tracksHeight, trackHeights, setTrackHeight,
+    majorFrames, minorFrames, minorTicksPerMajor, rulerFrameMode, rulerSpanFrames,
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
     pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel, cancelSeekGesture,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
@@ -60,6 +60,21 @@ export function Timeline(props: TimelineProps) {
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
     selectedTrackId, setSelectedTrackId,
   } = useTimelineController(props);
+  const setDefaultImportTrack = useCallback((trackId: TrackId, kind: TrackKind) => {
+    const main = mainTrackId(state);
+    commands.applyState({
+      ...state,
+      interaction: {
+        ...state.interaction,
+        ...(main ? { mainTrackId: main } : {}),
+        defaultImportTracks: {
+          ...state.interaction?.defaultImportTracks,
+          [kind]: trackId,
+        },
+      },
+    });
+    showAppToast(t('已将「{name}」设为默认导入轨道', { name: trackDisplayLabel(state, trackId, t) }));
+  }, [commands, state, t]);
   const lastPlayheadGripX = useRef<number | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const [trackReorderDrag, setTrackReorderDrag] = useState<{ sourceId: TrackId; targetId: TrackId | null; side: TrackDropSide | null; order: number | null } | null>(null);
@@ -199,27 +214,11 @@ export function Timeline(props: TimelineProps) {
     && (draggedItem
       ? !canItemMoveToTrack(state, draggedItem, drag.targetTrack)
       : trackKind(state, drag.targetTrack) !== trackKind(state, drag.baseTrack));
-  const newTrackDropLabel = !drag?.newTrackDrop ? ''
-    : draggedItem?.kind === 'audio' ? t('松手在下方新增音乐轨道')
-      : drag.newTrackPlacement === 'top'
-        ? t(draggedItem?.kind === 'text' ? '松手在上方新增文字轨道' : '松手在上方新增画面轨道')
-        : t('松手在下方新增视频轨道');
-  const dragNotice = trackReorderDrag
-    ? (trackReorderDrag.targetId && trackReorderDrag.side
-      ? `${t('拖动调整轨道顺序，松手放到')} ${trackDisplayLabel(state, trackReorderDrag.targetId, t)} ${trackReorderDrag.side === 'before' ? t('上方') : t('下方')}`
-      : planTrackStepReorder(state, trackReorderDrag.sourceId).sameKindCount < 2
-        ? t('当前类型只有一条轨道，添加同类型轨道后可调整上下层级')
-        : t('请在同类型轨道（画面 / 音乐 / 字幕）区域内上下拖动调整顺序'))
-    : !drag ? '' : drag.planError ? t(drag.planError)
+  const dragWarning = !drag?.activated ? '' : drag.planError ? t(drag.planError)
     : drag.limitMessage ? t(drag.limitMessage)
-    : dragTargetLocked ? t('目标轨道已锁定，片段不会移入；请拖到其他轨道。')
-      : dragTargetWrongKind ? t('这条轨道不接受此类型，请拖到同类型轨道或新增区域。')
-        : drag.newTrackDrop ? newTrackDropLabel
-          : drag.mode === 'roll' ? t('滚动裁剪左右片段')
-          : drag.mode !== 'move' ? t(drag.mode === 'slip' ? '调整素材使用的源区间' : '松手确认片段裁切')
-            : state.interaction?.magnet && drag.targetTrack === mainTrackId(state)
-              ? t('松手插入主轨，后续片段自动补位')
-              : `${t('松手移动到')} ${trackDisplayLabel(state, drag.targetTrack, t)}`;
+      : dragTargetLocked ? t('目标轨道已锁定，片段不会移入；请拖到其他轨道。')
+        : dragTargetWrongKind ? t('这条轨道不接受此类型，请拖到同类型轨道或新增区域。')
+          : '';
 
   const openClipContextMenu = useCallback((menu: { id: string; x: number; y: number }) => {
     setTrackMenu(null);
@@ -283,15 +282,9 @@ export function Timeline(props: TimelineProps) {
         playing={playing}
         timecodeRef={toolbarTimecodeRef} playheadRef={playheadRef} playheadFrame={playheadRef.current} playerRef={playerRef} total={total}
         captionsVisible={captionsVisible}
-        zoom={zoom} zoomMin={zoomMin} setZoom={setZoom}
+        zoom={zoom} zoomMin={zoomMin} zoomMax={zoomMax} setZoom={setZoom}
         onPreviewCut={(frame) => { clearHoverPreview(); playerRef.current?.pause(); seekFrame(frame); }}
       />
-
-      <div className="cc-timeline-drag-status" role="status" aria-live="polite"
-        style={{ minHeight: 24, padding: '2px 12px', boxSizing: 'border-box', flexShrink: 0,
-          fontSize: 14, color: drag?.planError || drag?.limitMessage || dragTargetLocked || dragTargetWrongKind ? theme.accent : theme.textMuted }}>
-        {dragNotice}
-      </div>
 
       {/* selection-mode hint strip (subtle banner while picking refs) */}
       {pickMode && (
@@ -321,6 +314,7 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
           <TimelineRuler
             state={state} empty={empty} px={px}
             majorFrames={majorFrames} minorFrames={minorFrames} minorTicksPerMajor={minorTicksPerMajor}
+            frameMode={rulerFrameMode}
             rulerEndFrame={rulerSpanFrames} visibleWindow={visibleWindow}
             pickMode={pickMode} startPick={startPick} seekTo={seekTo} scrubTo={scrubTo}
             rulerTimecodeRef={rulerTimecodeRef} playheadFrame={playheadRef.current}
@@ -352,8 +346,11 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             const reorderPlan = metaPlans?.reorderPlan ?? planTrackStepReorder(state, trackId);
             const reorderTargetSide = trackReorderDrag?.targetId === trackId ? trackReorderDrag.side : null;
             const isVideoBottomNewTrackTarget = !!drag && drag.mode === 'move' && drag.newTrackDrop && drag.newTrackPlacement === 'bottom' && trackId === lastVideoTrackId && draggedItem?.kind !== 'audio';
+            const canSetDefaultImport = isEligibleDefaultImportTrack(state, trackId, meta.kind);
+            const isDefaultImport = canSetDefaultImport && defaultImportTrackId(state, meta.kind) === trackId;
+            const currentRowHeight = rowHeightOf(trackId);
             return (
-              <div key={trackId} data-timeline-track-row={trackId} className={`cc-track-row${reorderTargetSide ? ` is-reorder-${reorderTargetSide}` : ''}${isVideoBottomNewTrackTarget ? ' is-new-track-after' : ''}${selectedTrackId === trackId ? ' is-track-selected' : ''}`} style={{ height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
+              <div key={trackId} data-timeline-track-row={trackId} className={`cc-track-row${reorderTargetSide ? ` is-reorder-${reorderTargetSide}` : ''}${isVideoBottomNewTrackTarget ? ' is-new-track-after' : ''}${selectedTrackId === trackId ? ' is-track-selected' : ''}`} style={{ height: currentRowHeight, background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
                 <TrackHead
                   trackId={trackId} kind={meta.kind} isText={isText} isEffect={isEffect} trackName={titleName} customName={customName} config={headConfig}
                   selected={selectedTrackId === trackId}
@@ -397,6 +394,12 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                   duckMenuPos={duckMenu?.id === trackId ? duckMenu : null}
                   onCloseDuckMenu={closeTrackDrillMenu}
                   onBackDuckMenu={backFromTrackDrillMenu}
+                  rowHeight={currentRowHeight}
+                  onResizeHeight={(height) => setTrackHeight(trackId, height)}
+                  onResetHeight={() => setTrackHeight(trackId, null)}
+                  canSetDefaultImport={canSetDefaultImport}
+                  isDefaultImport={isDefaultImport}
+                  onSetDefaultImport={() => setDefaultImportTrack(trackId, meta.kind)}
                 >
                   {captionMenu?.id === trackId && (
                     <CaptionStyleMenu
@@ -434,7 +437,7 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                   onDelete={(laneId, index) => trackCaptions && commands.updateCaptions(removeManualCue(trackCaptions, laneId, index), trackId)} /> : <TrackLane
                   trackId={trackId} indexes={indexes} attachmentFeedback={attachmentFeedback} state={state} commands={commands} pointer={pointer}
                   editMode={editMode} pickMode={pickMode} locked={locked} hidden={hidden} muted={config.muted ?? false}
-                  px={px} rowHeight={rowHeightOf(trackId)} visibleWindow={visibleWindow}
+                  px={px} rowHeight={currentRowHeight} trackTopOffsets={trackTopOffsets} visibleWindow={visibleWindow}
                   pinnedItemIds={pinnedItemIds}
                   selectionMovePreview={captionSelectionMovePreview}
                   libDropTarget={libDropTarget} setLibDropTarget={setLibDropTarget}
@@ -672,6 +675,12 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             deleteBlockedReason={deletePlan.blockedReason}
             canMoveUp={reorderPlan.canMoveUp}
             canMoveDown={reorderPlan.canMoveDown}
+            canSetDefaultImport={isEligibleDefaultImportTrack(state, trackId, kind)}
+            isDefaultImport={isEligibleDefaultImportTrack(state, trackId, kind) && defaultImportTrackId(state, kind) === trackId}
+            onSetDefaultImport={() => setDefaultImportTrack(trackId, kind)}
+            rowHeight={rowHeightOf(trackId)}
+            hasCustomHeight={Object.hasOwn(trackHeights, trackId)}
+            onSetHeight={(height) => setTrackHeight(trackId, height)}
             onMoveUp={() => {
               if (reorderPlan.moveUpOrder !== null) commands.updateTrack(trackId, { order: reorderPlan.moveUpOrder });
             }}
@@ -795,6 +804,11 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
           boxShadow: `0 8px 28px ${themeAlpha.shadow(0.5)}`, display: 'flex', alignItems: 'center', gap: 10 }}>
           <span>{clipJob.msg}</span>
           {clipJob.error && <button onClick={() => setClipJob(null)} style={{ background: 'none', border: 'none', color: theme.onAccent, cursor: 'pointer', padding: 0, lineHeight: 0, display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} /></button>}
+        </div>
+      )}
+      {dragWarning && (
+        <div className="cc-timeline-drag-warning" role="status" aria-live="polite">
+          {dragWarning}
         </div>
       )}
     </section>

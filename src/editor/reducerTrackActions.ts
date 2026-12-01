@@ -177,7 +177,21 @@ export function applyTrackAction(
       if (!remaining.some((id) => trackKind(s, id) === 'video')) return s;
       const tracks = { ...s.tracks };
       for (const id of remove) delete tracks[id];
-      const next = { ...s, trackOrder: remaining, tracks };
+      const existingDefaults = s.interaction?.defaultImportTracks;
+      let nextInteraction = s.interaction;
+      if (existingDefaults) {
+        const cleanedDefaults = Object.fromEntries(
+          Object.entries(existingDefaults).filter(([, trackId]) => trackId && !remove.has(trackId)),
+        ) as NonNullable<TimelineState['interaction']>['defaultImportTracks'];
+        const changed = Object.keys(cleanedDefaults ?? {}).length !== Object.keys(existingDefaults).length;
+        if (changed && nextInteraction) {
+          const { defaultImportTracks: _drop, ...restInteraction } = nextInteraction;
+          nextInteraction = Object.keys(cleanedDefaults ?? {}).length > 0
+            ? { ...restInteraction, defaultImportTracks: cleanedDefaults }
+            : restInteraction;
+        }
+      }
+      const next = { ...s, trackOrder: remaining, tracks, ...(nextInteraction !== s.interaction ? { interaction: nextInteraction } : {}) };
       const primary = defaultTrackId(next, 'caption');
       return { ...next, captions: primary ? captionsOnTrack(next, primary) : null };
     }

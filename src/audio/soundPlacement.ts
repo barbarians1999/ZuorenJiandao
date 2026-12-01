@@ -1,6 +1,6 @@
 import type { AudioAsset } from './library';
 import type { EditorCommands } from '../editor/storeCommands';
-import { timelineTrackIds, trackKind, type TimelineState, type TrackId } from '../editor/types';
+import { defaultImportTrackId, timelineTrackIds, trackKind, type TimelineState, type TrackId } from '../editor/types';
 import { SOUND_EFFECTS, soundEffectSrc } from './soundLibrary';
 import { rememberSoundUse } from './soundCollections';
 import { t } from '../i18n/locale';
@@ -30,7 +30,8 @@ export function planSoundPlacement(state: TimelineState, duration: number, optio
   // An explicitly occupied/audio-routing lane gets a fresh ordinary lane; do not
   // silently place elsewhere or inherit speech/music ducking from the target.
   if (options.track && trackKind(state, options.track) === 'audio') return { ok: true, startFrame, newTrack: true };
-  const track = timelineTrackIds(state).find(available);
+  const preferred = defaultImportTrackId(state, 'audio');
+  const track = (preferred && available(preferred) ? preferred : undefined) ?? timelineTrackIds(state).find(available);
   return { ok: true, startFrame, track, newTrack: !track };
 }
 
