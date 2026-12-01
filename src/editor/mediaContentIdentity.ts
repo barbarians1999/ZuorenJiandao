@@ -40,6 +40,8 @@ export function canonicalizeMediaAsset(
     sourceContentHash: normalizeSha256Hash(canonical.sourceContentHash),
     sourceFilename: canonical.sourceFilename,
     originalFilePath: canonical.originalFilePath,
+    ...(canonical.width !== undefined ? { width: canonical.width } : {}),
+    ...(canonical.height !== undefined ? { height: canonical.height } : {}),
   });
   return {
     ...doc,

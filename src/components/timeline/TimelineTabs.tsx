@@ -21,11 +21,16 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const renameFinished = useRef(false);
   const navigationRef = useRef<string[]>([]);
   const path = timelineNavigationPath(doc, navigationRef.current);
   useEffect(() => { navigationRef.current = path; });
   useEffect(() => { if (renaming) inputRef.current?.select(); }, [renaming]);
+  useEffect(() => {
+    const activeTab = tabsRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    activeTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [doc.activeTimelineId]);
 
   const timelines = doc.timelines.filter((t) => !t.hidden).sort((a, b) => a.order - b.order);
   const parent = doc.timelines.find((timeline) => timeline.id === path.at(-2));
@@ -53,7 +58,19 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
 
 
   return (
-    <div className="cc-timeline-tabs" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderTop: `0.5px solid ${theme.border}`, background: theme.panel, overflowX: 'auto', flexShrink: 0 }}>
+    <div
+      ref={tabsRef}
+      className="cc-timeline-tabs"
+      onWheel={(event) => {
+        const container = tabsRef.current;
+        if (!container || container.scrollWidth <= container.clientWidth) return;
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          event.preventDefault();
+          container.scrollLeft += event.deltaY;
+        }
+      }}
+      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderTop: `0.5px solid ${theme.border}`, background: theme.panel, overflowX: 'auto', flex: '1 1 0', minWidth: 0 }}
+    >
       {parent && <button type="button" style={{ ...tabBtn, background: themeAlpha.accent(0.16), border: `0.5px solid ${theme.accent}`, color: theme.text, fontWeight: 600 }} title={t('返回进入这个复合片段的上层时间线')} onClick={() => commands.switchTimeline(parent.id)}>{t('← 返回上层：{name}', { name: parent.name })}</button>}
       {timelines.map((tl) => {
         const active = tl.id === doc.activeTimelineId;
@@ -62,7 +79,7 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
             key={tl.id}
             onClick={() => !active && commands.switchTimeline(tl.id)}
             onDoubleClick={() => beginRename(tl.id, tl.name)}
-            title={t('单击切换 · 双击重命名')}
+            title={`${tl.name} · ${t('单击切换 · 双击重命名')}`}
             role="button" tabIndex={0} aria-pressed={active}
             onKeyDown={(event) => { if (renaming) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); commands.switchTimeline(tl.id); } if (event.key === 'F2') { event.preventDefault(); beginRename(tl.id, tl.name); } }}
             style={{
@@ -88,7 +105,7 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
                 style={{ width: 130, background: theme.bg, color: theme.text, border: `0.5px solid ${theme.borderLight}`, borderRadius: 4, padding: '3px 6px', fontSize: 14, fontFamily: 'inherit' }}
               />
             ) : (
-              <span style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{tl.name}</span>
+              <span style={{ fontSize: 14, whiteSpace: 'nowrap', maxWidth: 168, overflow: 'hidden', textOverflow: 'ellipsis' }}>{tl.name}</span>
             )}
             <span style={{ fontSize: 13, color: theme.textDim, fontVariantNumeric: 'tabular-nums', background: theme.bg, borderRadius: 4, padding: '0 4px' }}>{ratioLabel(tl.width, tl.height)}</span>
           </div>

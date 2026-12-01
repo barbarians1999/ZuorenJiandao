@@ -107,6 +107,10 @@ export function PreviewMaskOverlay(props: PreviewMaskOverlayProps) {
           else latest.current.onRemoveItemKeyframe(g.item.id, prop, g.localFrame);
         } else { restored[key] = g.item.mask![key]; staticTouched = true; }
       }
+      if (g.item.mask?.type === 'polygon' && g.item.mask.points) {
+        restored.points = g.item.mask.points;
+        staticTouched = true;
+      }
       if (staticTouched) latest.current.onSetItemMask(g.item.id, restored);
     }
     gesture.current = null;
@@ -166,7 +170,25 @@ export function PreviewMaskOverlay(props: PreviewMaskOverlayProps) {
       {MASK_HANDLES.map((handle) => <button key={handle} type="button" className={`cc-preview-mask-handle mask-${handle}`}
         data-mask-handle={handle} aria-label={t(labels[handle])}
         style={{ left: `${geometry.handles[handle].x / state.width * 100}%`, top: `${geometry.handles[handle].y / state.height * 100}%` }} />)}
-      <span className="cc-preview-mask-hint">{t('拖动内部移动 · 拉动边角调整大小 · Esc 取消')}</span>
+      {geometry.vertices?.map((vertex, index) => (
+        <button
+          key={vertex.handle}
+          type="button"
+          className="cc-preview-mask-handle mask-vertex"
+          data-mask-handle={vertex.handle}
+          aria-label={t('蒙版顶点 {n}', { n: index + 1 })}
+          style={{
+            left: `${vertex.point.x / state.width * 100}%`,
+            top: `${vertex.point.y / state.height * 100}%`,
+            borderRadius: '50%',
+            background: '#ffffff',
+            border: '2px solid var(--cc-accent)',
+          }}
+        />
+      ))}
+      <span className="cc-preview-mask-hint">{geometry.vertices?.length
+        ? t('拖动圆点贴合斜切/电视窗四角 · 拖动内部平移 · Esc 取消')
+        : t('拖动内部移动 · 拉动边角调整大小 · Esc 取消')}</span>
     </>}
   </div>;
 }

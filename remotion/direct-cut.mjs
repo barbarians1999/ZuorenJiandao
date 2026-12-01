@@ -26,7 +26,10 @@ const refusal = (reason) => ({ eligible: false, reason });
 
 function neutralTransform(transform) {
   if (transform == null) return true;
-  const defaults = { x: 0, y: 0, rotation: 0, borderRadius: 0, opacity: 1, scale: 1, scaleX: 1, scaleY: 1 };
+  const defaults = {
+    x: 0, y: 0, rotation: 0, borderRadius: 0, opacity: 1,
+    scale: 1, scaleX: 1, scaleY: 1, blendMode: 'normal', parallax: 1,
+  };
   return Object.entries(transform).every(([key, value]) => value === undefined
     || key in defaults && value === defaults[key]);
 }

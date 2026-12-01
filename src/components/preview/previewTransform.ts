@@ -1,6 +1,7 @@
 import { isBackgroundFillActive } from '../../editor/backgroundFill';
 import { normalizeClipMask, resolveMaskAt } from '../../editor/clipMask';
 import { resolveVectorShape, vectorShapeBounds } from '../../editor/vectorShapes';
+import { isVirtualCameraItem, resolveItemCameraRigAt } from '../../editor/virtualCamera';
 import { compositionMosaicRect, parseCompositionMosaic, type CompositionMosaic } from '../../editor/compositionMosaic';
 import { measureTextClipRect, resolveTextAnchorPoint } from './previewTextGeometry';
 import { computeScanFocusLayout } from '../../library/explainerTemplates';
@@ -16,6 +17,7 @@ import { sampleKeyframes } from '../../editor/keyframes';
 import {
   clampVisualBorderRadius,
   objectFitInsideVisualFrame,
+  resolveVisualSourceDimensions,
   visibleVisualFrameRect,
 } from '../../editor/visualFrameGeometry';
 import {
@@ -153,6 +155,14 @@ function previewBaseRect(state: TimelineState, item: TimelineItem, localFrame = 
   }
   const crop = item.transform?.crop;
   if (item.kind === 'solid') {
+    if (isVirtualCameraItem(item)) {
+      return {
+        x: state.width * 0.08,
+        y: state.height * 0.08,
+        width: state.width * 0.84,
+        height: state.height * 0.84,
+      };
+    }
     const vectorShape = resolveVectorShape(item.props);
     if (vectorShape) {
       const bounds = vectorShapeBounds(vectorShape, state.width, state.height, 24);
@@ -190,11 +200,14 @@ function previewBaseRect(state: TimelineState, item: TimelineItem, localFrame = 
     const content = { x: x1, y: y1, width: Math.max(40, x2 - x1), height: Math.max(40, y2 - y1) };
     return crop ? intersectPreviewRects(content, flexCropVisibleRect(crop, state.width, state.height, canvas)) : content;
   }
-  const sourceWidth = item.width && item.width > 0 ? item.width : state.width;
-  const sourceHeight = item.height && item.height > 0 ? item.height : state.height;
+  const source = resolveVisualSourceDimensions(
+    item,
+    state.assets,
+    { width: state.width, height: state.height },
+  );
   const content = visibleVisualFrameRect(
     { width: state.width, height: state.height },
-    { width: sourceWidth, height: sourceHeight },
+    { width: source.width, height: source.height },
     isBackgroundFillActive(state, item) ? 'contain' : (state.fit ?? 'contain'),
   );
   if (!crop) return content;
@@ -239,15 +252,25 @@ const applyTransform = (
 export function previewCandidateGeometry(state: TimelineState, candidate: PreviewCandidate): PreviewCandidateGeometry {
   const baseRect = previewBaseRect(state, candidate.item, candidate.localFrame);
   const origin = previewTransformOrigin(state, candidate.item);
+  const canvasCenter = { x: state.width / 2, y: state.height / 2 };
+  const rig = resolveItemCameraRigAt(state, candidate.item, candidate.item.startFrame + candidate.localFrame);
+  const applyFullPoint = (raw: PreviewPoint): PreviewPoint => {
+    let pt = applyTransform(state, raw, candidate.transform, origin);
+    for (let i = rig.surfaces.length - 1; i >= 0; i -= 1) {
+      const s = rig.surfaces[i]!;
+      pt = applyTransform(state, pt, { ...s, scale: s.scaleX }, canvasCenter);
+    }
+    return pt;
+  };
   const rawCorners = [
     { x: baseRect.x, y: baseRect.y },
     { x: baseRect.x + baseRect.width, y: baseRect.y },
     { x: baseRect.x + baseRect.width, y: baseRect.y + baseRect.height },
     { x: baseRect.x, y: baseRect.y + baseRect.height },
   ] as const;
-  const corners = rawCorners.map((point) => applyTransform(state, point, candidate.transform, origin)) as unknown as PreviewCandidateGeometry['corners'];
+  const corners = rawCorners.map(applyFullPoint) as unknown as PreviewCandidateGeometry['corners'];
   const rawCenter = { x: baseRect.x + baseRect.width / 2, y: baseRect.y + baseRect.height / 2 };
-  return { baseRect, center: applyTransform(state, rawCenter, candidate.transform, origin), corners };
+  return { baseRect, center: applyFullPoint(rawCenter), corners };
 }
 
 const inverseTransform = (
@@ -270,11 +293,18 @@ const inverseTransform = (
 };
 
 export function hitPreviewCandidates(state: TimelineState, absoluteFrame: number, point: PreviewPoint): PreviewCandidate[] {
+  const canvasCenter = { x: state.width / 2, y: state.height / 2 };
   return visiblePreviewCandidates(state, absoluteFrame).filter((candidate) => {
+    if (isVirtualCameraItem(candidate.item)) return false;
     const rect = previewBaseRect(state, candidate.item, candidate.localFrame);
     if (!rect.width || !rect.height) return false;
+    const rig = resolveItemCameraRigAt(state, candidate.item, candidate.item.startFrame + candidate.localFrame);
+    let mapped = point;
+    for (const s of rig.surfaces) {
+      mapped = inverseTransform(state, mapped, { ...s, scale: s.scaleX }, canvasCenter);
+    }
     const origin = previewTransformOrigin(state, candidate.item);
-    const local = inverseTransform(state, point, candidate.transform, origin);
+    const local = inverseTransform(state, mapped, candidate.transform, origin);
     return local.x >= rect.x && local.x <= rect.x + rect.width
       && local.y >= rect.y && local.y <= rect.y + rect.height;
   });

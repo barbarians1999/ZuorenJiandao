@@ -1,9 +1,13 @@
 import type { ReactNode } from 'react';
+import { useContext } from 'react';
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 import type { TimelineItem } from './types';
 import { zoomAt } from './zoom';
 import { appearanceAt } from './clipFade';
 import { ClipMaskSurface } from './ClipMaskSurface';
+import { LayerEffectsSurface } from './LayerEffectsSurface';
+import { hasActiveLayerEffects } from './layerStyling';
+import { CameraRigBlendHandledContext } from './CameraRiggedSurface';
 
 export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, children }: {
   item: TimelineItem;
@@ -41,16 +45,24 @@ export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, c
     ? <AbsoluteFill style={{ clipPath: appearance.maskClipPath }}>{foreground}</AbsoluteFill>
     : foreground;
   const maskedContent = <ClipMaskSurface mask={appearance.mask} width={width} height={height}>{clippedContent}</ClipMaskSurface>;
+  const decoratedContent = hasActiveLayerEffects(item)
+    ? <LayerEffectsSurface item={item} width={width} height={height}>{maskedContent}</LayerEffectsSurface>
+    : maskedContent;
+  const blendHandledByRig = useContext(CameraRigBlendHandledContext);
+  const blendMode = !blendHandledByRig && item.transform?.blendMode && item.transform.blendMode !== 'normal'
+    ? item.transform.blendMode
+    : undefined;
   return (
     <AbsoluteFill
       style={{
         opacity: appearance.opacity,
         ...rest,
         clipPath,
+        ...(blendMode ? { mixBlendMode: blendMode } : {}),
         ...(hasDynamicWrapper ? { willChange: 'transform, opacity' } : {}),
       }}
     >
-      {maskedContent}
+      {decoratedContent}
     </AbsoluteFill>
   );
 }

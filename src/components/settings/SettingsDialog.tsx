@@ -41,6 +41,9 @@ function AboutSettings() {
   const desktopUpdate = hasDesktopUpdateSupport();
   const action = resolveUpstreamUpdateAction(update, desktopUpdate);
   const busy = update.phase === 'checking' || update.phase === 'downloading' || update.phase === 'installing';
+  const showStatus = update.phase !== 'idle'
+    && update.phase !== 'checking'
+    && !(update.phase === 'error' && update.source === 'auto');
 
   return (
     <section aria-label={t('关于')} style={{ display: 'grid', gap: 16 }}>
@@ -63,7 +66,7 @@ function AboutSettings() {
           )}
         </div>
         <div role="status" style={{ marginTop: 8, color: update.phase === 'error' ? theme.danger : theme.textDim, fontSize: 13 }}>
-          {update.phase !== 'idle' && update.phase !== 'checking' ? upstreamUpdateMessage(update, desktopUpdate) : ''}
+          {showStatus ? upstreamUpdateMessage(update, desktopUpdate) : ''}
         </div>
       </div>
     </section>

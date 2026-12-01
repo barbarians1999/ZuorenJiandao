@@ -14,6 +14,8 @@ registerHooks({ load(url, context, nextLoad) {
   return nextLoad(url, context);
 } });
 const { TimelineToolbar } = await import('./TimelineToolbar');
+const { TimelineTabs } = await import('./TimelineTabs');
+const { docFromTimeline } = await import('../../persist/projectStore');
 
 const initial: TimelineState = { fps: 30, width: 1920, height: 1080, selectedId: null, items: [],
   tracks: { main: { kind: 'video' } }, trackOrder: ['main'] };
@@ -107,4 +109,17 @@ assert.doesNotMatch(
   withCaptionTrack,
   /<button[^>]*class="cc-caption-toggle[^"]*"[^>]*disabled=""/,
 );
+
+const longName = '认知2.1_当前画面_整句优先字幕_超长草稿名称_v05';
+const baseTabsDoc = docFromTimeline(initial);
+const tabsDoc = {
+  ...baseTabsDoc,
+  timelines: baseTabsDoc.timelines.map((tl, index) => (index === 0 ? { ...tl, name: longName } : tl)),
+};
+const tabsMarkup = renderToStaticMarkup(<TimelineTabs doc={tabsDoc} commands={{} as EditorCommands} />);
+assert.match(tabsMarkup, /class="cc-timeline-tabs"[^>]*flex:1 1 0;min-width:0/, 'tabs bar shrinks within header without pushing right-side controls off-screen');
+assert.doesNotMatch(tabsMarkup, /class="cc-timeline-tabs"[^>]*flex-shrink:0/, 'tabs container must not set flex-shrink:0');
+assert.match(tabsMarkup, /text-overflow:ellipsis/, 'long draft names truncate cleanly');
+assert.match(tabsMarkup, new RegExp(`title="${longName} · `), 'full draft name stays accessible in hover title');
+
 console.log('TimelineToolbar.verify: distinct controls, persisted preview setting, legacy no-op render, directional linkage defaults, decoupled caption toggle, live selection wiring OK');

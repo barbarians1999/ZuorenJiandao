@@ -26,6 +26,32 @@ function parseFrameRate(...candidates: unknown[]): number | undefined {
   return undefined;
 }
 
+/** Rotation in degrees [0, 360) from stream metadata or display matrix side-data. */
+function rotationOfVideoStream(video: Record<string, unknown> | undefined): number {
+  if (!video) return 0;
+  const normalize = (value: unknown): number | null => {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num === 0) return null;
+    return ((Math.round(num) % 360) + 360) % 360;
+  };
+  const direct = normalize(video.rotation);
+  if (direct !== null && direct !== 0) return direct;
+  const tags = video.tags;
+  if (tags && typeof tags === 'object' && !Array.isArray(tags)) {
+    const tagRot = normalize((tags as Record<string, unknown>).rotate);
+    if (tagRot !== null && tagRot !== 0) return tagRot;
+  }
+  const sideData = video.side_data_list;
+  if (Array.isArray(sideData)) {
+    for (const entry of sideData) {
+      if (!entry || typeof entry !== 'object') continue;
+      const sideRot = normalize((entry as Record<string, unknown>).rotation);
+      if (sideRot !== null && sideRot !== 0) return sideRot;
+    }
+  }
+  return 0;
+}
+
 /** Normalize an `ffprobe -print_format json -show_streams -show_format` object.
  *  Pure + total (never throws on malformed input) so it's unit-testable offline. */
 export function parseProbe(json: unknown): ProbeResult {
@@ -35,8 +61,12 @@ export function parseProbe(json: unknown): ProbeResult {
   const video = streams.find((s) => s?.codec_type === 'video');
   const durRaw = data.format?.duration ?? video?.duration ?? audio?.duration;
   const duration = Number(durRaw);
-  const width = typeof video?.width === 'number' ? video.width : undefined;
-  const height = typeof video?.height === 'number' ? video.height : undefined;
+  const codedWidth = typeof video?.width === 'number' ? video.width : undefined;
+  const codedHeight = typeof video?.height === 'number' ? video.height : undefined;
+  const rotation = rotationOfVideoStream(video);
+  const swapped = (rotation === 90 || rotation === 270) && codedWidth !== undefined && codedHeight !== undefined;
+  const width = swapped ? codedHeight : codedWidth;
+  const height = swapped ? codedWidth : codedHeight;
   const averageFps = parseFrameRate(video?.avg_frame_rate);
   const nominalFps = parseFrameRate(video?.r_frame_rate);
   const fps = averageFps ?? nominalFps;

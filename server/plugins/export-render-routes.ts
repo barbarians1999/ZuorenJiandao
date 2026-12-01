@@ -23,6 +23,7 @@ import {
   renderClip,
   renderTimelineStills,
 } from './export-rendering.ts';
+import { exportProjectPreviewFrames, type HeadlessFrameExportOptions } from '../headless-frame-export.ts';
 
 const CLIP_EXT: Record<string, string> = { prores: 'mov', vp8: 'webm', vp9: 'webm', h264: 'mp4' };
 const CLIP_MIME: Record<string, string> = { mov: 'video/quicktime', webm: 'video/webm', mp4: 'video/mp4' };
@@ -48,6 +49,7 @@ export function registerRenderStillRoute(server: ViteDevServer): void {
         grid?: boolean;
         fps?: number;
         fullResolution?: boolean;
+        format?: 'jpeg' | 'png';
       } | null;
       requestAbort.controller.signal.throwIfAborted();
       const frames = body?.frames;
@@ -79,8 +81,9 @@ export function registerRenderStillRoute(server: ViteDevServer): void {
         timelineId: plan.timelineId,
         frames,
         fullResolution: body?.fullResolution === true,
+        imageFormat: body?.format === 'png' ? 'png' : 'jpeg',
         signal: requestAbort.controller.signal,
-      }) as Array<{ frame: number; base64: string }>;
+      }) as Array<{ frame: number; base64: string; format?: string }>;
       const fps = typeof body?.fps === 'number' && body.fps > 0 ? body.fps : plan.state.fps;
       const wantGrid = body?.grid !== false && rendered.length >= 2;
       let gridBase64: string | undefined;
@@ -198,6 +201,36 @@ export function registerRenderClipRoute(server: ViteDevServer): void {
       if (tmpOut) await unlink(tmpOut).catch(() => {});
       if (bakeOut) await unlink(bakeOut).catch(() => {});
       await cleanupRenderMedia?.();
+      requestAbort.dispose();
+    }
+  });
+}
+
+export function registerProjectRenderFramesRoute(server: ViteDevServer): void {
+  server.middlewares.use('/api/projects/render-frames', async (req, res) => {
+    if (req.method !== 'POST') {
+      sendError(res, 405, 'method not allowed — use POST');
+      return;
+    }
+    const requestAbort = bindRequestAbort(req, res);
+    try {
+      const body = (await readJsonBody(req)) as HeadlessFrameExportOptions | null;
+      requestAbort.controller.signal.throwIfAborted();
+      const result = await exportProjectPreviewFrames({
+        ...(body ?? {}),
+        signal: requestAbort.controller.signal,
+      });
+      requestAbort.controller.signal.throwIfAborted();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(result));
+    } catch (error) {
+      if (requestAbort.controller.signal.aborted) return;
+      const message = error instanceof Error ? error.message : String(error);
+      server.config.logger.error(`[render-frames] ${message}`);
+      if (!res.headersSent) sendError(res, 400, message);
+      else res.end();
+    } finally {
       requestAbort.dispose();
     }
   });

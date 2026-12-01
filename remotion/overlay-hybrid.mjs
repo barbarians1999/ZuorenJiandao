@@ -28,6 +28,7 @@ import {
   CLIP_MASK_KEYS,
   OVERLAY_KINDS,
   TRACK_ORDER_DEFAULT,
+  collectActiveCameraControllers,
   defaultVideoTrackId,
   planOverlayHybridExport,
   resolveBaseTimelineState,
@@ -212,7 +213,8 @@ export function buildOverlayOnlyState(state, excludedItemIds = null) {
     items: (state.items ?? []).map((item) => (
       item.kind === 'sequence'
         ? { id: item.id, name: item.name, kind: 'solid', track: hiddenTrackId, startFrame: item.startFrame, durationInFrames: item.durationInFrames }
-        : item.kind === 'video' || item.kind === 'audio' || item.kind === 'mosaic' || excluded?.has(item.id)
+        : item.kind === 'video' || item.kind === 'audio' || item.kind === 'mosaic'
+          || (excluded?.has(item.id) && item.props?.cameraRig !== true)
           ? { ...item, track: hiddenTrackId }
           : item
     )),
@@ -319,7 +321,9 @@ export function computeOpaqueOverlayRanges(overlayState, plan) {
   for (const item of overlayState.items ?? []) {
     if (!item || item.kind !== 'solid') continue;
     if (overlayState.tracks?.[item.track]?.hidden || item.pictureDisabled === true) continue;
+    if (item.props?.cameraRig === true) continue;
     if (item.props?.shapeKind && item.props.shapeKind !== 'none') continue;
+    if (item.props?.layerShadowEnabled === true || item.props?.layerOutlineEnabled === true) continue;
     if (item.props?.paperPreset === 'none' || !item.props?.paperPreset) {
       if (!isOpaqueCssColor(item.props?.color ?? '#1a1a1a')) continue;
     }
@@ -327,12 +331,14 @@ export function computeOpaqueOverlayRanges(overlayState, plan) {
     if (
       (t?.x ?? 0) !== 0
       || (t?.y ?? 0) !== 0
-      || (t?.rotation ?? 0) !== 0
+      || (t?.rotation ?? 0) % 360 !== 0
       || (t?.borderRadius ?? 0) !== 0
       || (t?.scale ?? 1) < 1
       || (t?.scaleX ?? 1) < 1
       || (t?.scaleY ?? 1) < 1
       || (t?.opacity ?? 1) < 0.999
+      || (t?.blendMode && t.blendMode !== 'normal')
+      || t?.parentId
       || t?.crop
       || item.mask
       || item.zoom
@@ -450,6 +456,7 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
 
   for (const item of state.items ?? []) {
     if (!OVERLAY_KINDS.has(item.kind)) continue;
+    if (item.props?.cameraRig === true) continue;
     if (!isVisualOverlayItemVisible(state, item)) continue;
     const itemStart = item.startFrame;
     const itemEnd = itemStart + item.durationInFrames;
@@ -479,6 +486,16 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
         const sFrom = itemStart + Math.floor(startSec * fps);
         const sTo = Math.min(itemEnd, itemStart + Math.ceil((startSec + durSec) * fps) + 1);
         if (sTo > sFrom) itemAnimated.push([sFrom, sTo]);
+      }
+      if (item.props?.highlightAnimated === true || item.props?.textStylePreset === 'highlighter-mark') {
+        const fps = Number(state.fps) > 0 ? Number(state.fps) : 30;
+        const rawStart = Number(item.props?.highlightStartSec ?? 0.15);
+        const rawDur = Number(item.props?.highlightDurationSec ?? 0.4);
+        const startSec = Number.isFinite(rawStart) ? clamp(rawStart, 0, 60) : 0.15;
+        const durSec = Number.isFinite(rawDur) ? clamp(rawDur, 0.08, 5) : 0.4;
+        const hFrom = itemStart + Math.floor(startSec * fps);
+        const hTo = Math.min(itemEnd, itemStart + Math.ceil((startSec + durSec) * fps) + 1);
+        if (hTo > hFrom) itemAnimated.push([hFrom, hTo]);
       }
     } else {
       for (const [wFrom, wUntil] of pictureAnimationWindows(item)) {
@@ -517,6 +534,34 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
               itemStart + Math.max(0, Math.floor(a.frame)),
               itemStart + Math.min(item.durationInFrames, Math.ceil(b.frame) + 1),
             ]);
+          }
+        }
+      }
+    }
+
+    const rigControllers = collectActiveCameraControllers(state, item);
+    for (const ctrl of rigControllers) {
+      const ovS = Math.max(s, ctrl.startFrame);
+      const ovE = Math.min(e, ctrl.startFrame + ctrl.durationInFrames);
+      if (ovE <= ovS) continue;
+      cuts.add(ovS);
+      cuts.add(ovE);
+      if (ctrl.keyframes) {
+        for (const [propName, kfList] of Object.entries(ctrl.keyframes)) {
+          if (propName === 'volume' || propName === 'opacity' || !Array.isArray(kfList) || kfList.length < 2) continue;
+          const sorted = kfList
+            .filter((kf) => kf && Number.isFinite(kf.frame) && Number.isFinite(kf.value))
+            .sort((a, b) => a.frame - b.frame);
+          for (let ki = 0; ki + 1 < sorted.length; ki++) {
+            const a = sorted[ki];
+            const b = sorted[ki + 1];
+            const segFrom = Math.max(ovS, ctrl.startFrame + Math.floor(a.frame));
+            const segTo = Math.min(ovE, ctrl.startFrame + Math.ceil(b.frame) + 1);
+            if (segTo > segFrom) {
+              cuts.add(Math.max(ovS, segFrom));
+              cuts.add(Math.min(ovE, segTo));
+              if (a.value !== b.value) itemAnimated.push([segFrom, segTo]);
+            }
           }
         }
       }

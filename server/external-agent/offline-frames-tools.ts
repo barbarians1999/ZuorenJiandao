@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import type { AgentContext } from '../../src/agent/context.js';
 import { resolveTimeline } from '../../src/agent/tools/timeline-target.js';
 import {
@@ -31,7 +31,7 @@ export const OFFLINE_FRAMES_TOOL_NAMES = new Set([
   'search_templates',
 ]);
 
-const MAX_FRAMES = 8;
+const MAX_FRAMES = 16;
 
 function pickFrames(args: Args, total: number, fps: number, defaultCount: number): number[] {
   let frames: number[];
@@ -66,9 +66,36 @@ async function renderOfflineStills(
   origin: string,
   project?: ProjectDoc,
   timelineId?: string,
+  options?: { format?: 'jpeg' | 'png'; fullResolution?: boolean; outputDir?: string },
 ): Promise<Record<string, unknown>> {
   const prepared = await prepareBrowserRenderSnapshots({ state, project, timelineId });
   const baseOrigin = origin.replace(/\/+$/, '');
+  const format = options?.format === 'png' ? 'png' : 'jpeg';
+  const fullResolution = options?.fullResolution === true;
+  const persistOutputFiles = async (
+    renderedFrames: Array<{ frame: number; base64: string }>,
+    gridBase64?: string,
+  ): Promise<string[] | undefined> => {
+    const rawDir = options?.outputDir?.trim();
+    if (!rawDir) return undefined;
+    const outDir = resolve(rawDir);
+    await mkdir(outDir, { recursive: true });
+    const ext = format === 'png' ? 'png' : 'jpg';
+    const fps = state.fps || 30;
+    const saved: string[] = [];
+    for (const entry of renderedFrames) {
+      const sec = entry.frame / fps;
+      const p = join(outDir, `frame-${String(entry.frame).padStart(6, '0')}-${sec.toFixed(2)}s.${ext}`);
+      await writeFile(p, Buffer.from(entry.base64, 'base64'));
+      saved.push(p);
+    }
+    if (gridBase64) {
+      const gp = join(outDir, 'contact-sheet.jpg');
+      await writeFile(gp, Buffer.from(gridBase64, 'base64'));
+      saved.push(gp);
+    }
+    return saved;
+  };
   if (baseOrigin) {
     const res = await fetch(`${baseOrigin}/render-still`, {
       method: 'POST',
@@ -80,6 +107,8 @@ async function renderOfflineStills(
         frames,
         grid: frames.length >= 2,
         fps: state.fps,
+        format,
+        fullResolution,
       }),
     });
     if (!res.ok) {
@@ -90,6 +119,7 @@ async function renderOfflineStills(
       gridBase64?: string;
       renderedBy?: string;
     };
+    const savedFiles = await persistOutputFiles(data.frames, data.gridBase64);
     const isGrid = Boolean(data.gridBase64) && data.frames.length >= 2;
     const labelLine = data.frames.map((f, i) => `[${i + 1}]${formatFrameLabel(f.frame, state.fps)}`).join(' ');
     return {
@@ -98,6 +128,8 @@ async function renderOfflineStills(
       layout: isGrid ? 'contact_sheet' : 'individual',
       note: isGrid ? `${note} · cells L→R T→B: ${labelLine}` : note,
       renderedBy: data.renderedBy ?? 'remotion',
+      format,
+      ...(savedFiles ? { savedFiles } : {}),
     };
   }
   const { renderTimelineStills } = await import('../plugins/export-rendering.ts');
@@ -106,6 +138,8 @@ async function renderOfflineStills(
     project: prepared.project,
     timelineId,
     frames,
+    imageFormat: format,
+    fullResolution,
   }) as Array<{ frame: number; base64: string }>;
   let gridBase64: string | undefined;
   if (rendered.length >= 2) {
@@ -119,6 +153,7 @@ async function renderOfflineStills(
       gridBase64 = undefined;
     }
   }
+  const savedFiles = await persistOutputFiles(rendered, gridBase64);
   const isGrid = Boolean(gridBase64) && rendered.length >= 2;
   const labelLine = rendered.map((f, i) => `[${i + 1}]${formatFrameLabel(f.frame, state.fps)}`).join(' ');
   return {
@@ -127,6 +162,8 @@ async function renderOfflineStills(
     layout: isGrid ? 'contact_sheet' : 'individual',
     note: isGrid ? `${note} · cells L→R T→B: ${labelLine}` : note,
     renderedBy: 'remotion',
+    format,
+    ...(savedFiles ? { savedFiles } : {}),
   };
 }
 
@@ -163,7 +200,11 @@ async function execOfflineViewTimelineFrames(args: Args, ctx: AgentContext, orig
   }
   const frames = pickFrames(args, total, state.fps, 4);
   const note = `时间线「${state.name}」${frames.length} 帧（绝对时间线坐标 f${frames.join(', f')}，共 ${total} @${state.fps}fps）——离线合成预览画面`;
-  const rendered = await renderOfflineStills(state, frames, note, origin, project, state.id);
+  const rendered = await renderOfflineStills(state, frames, note, origin, project, state.id, {
+    format: args.format === 'png' ? 'png' : undefined,
+    fullResolution: args.fullResolution === true,
+    outputDir: typeof args.outputDir === 'string' ? args.outputDir : undefined,
+  });
   return 'error' in rendered
     ? rendered
     : { ...rendered, coordinateSpace: 'timeline', timelineId: state.id };

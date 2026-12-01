@@ -80,6 +80,9 @@ export type KeyframeEasing =
   | 'easeOut'
   | 'easeInOut'
   | 'cubicOut'
+  | 'cubicIn'
+  | 'expoOut'
+  | 'quartInOut'
   | 'springOut'
   | [number, number, number, number];
 
@@ -109,16 +112,42 @@ export interface FlexCrop {
   bottom?: number;
 }
 
-/** Static composition-space mask. Coordinates are normalized to the canvas.
+/** Static or keyframed composition-space mask. Coordinates are normalized to the canvas.
  * Feather is normalized to the shorter canvas edge (0 = a hard edge). */
 export interface ClipMask {
-  type: 'rectangle' | 'ellipse';
+  type: 'rectangle' | 'ellipse' | 'circle' | 'polygon' | 'image';
   x: number;
   y: number;
   width: number;
   height: number;
   feather?: number;
+  /** Corner radius normalized to min(maskWidthPx, maskHeightPx) in 0..0.5 (rectangle / polygon). */
+  cornerRadius?: number;
+  /** Polygon vertices in normalized 0..1 composition coordinates (3..16 points). */
+  points?: Array<[number, number]>;
+  /** Invert the mask so outside is revealed and inside is hidden. */
+  invert?: boolean;
+  /** Image mask source URL or data URI (used when type === 'image'). */
+  maskSrc?: string;
+  /** Optional media-pool asset id backing maskSrc. */
+  maskAssetId?: string;
+  /** How image mask pixels map to visibility: 'luminance' (white visible) or 'alpha'. */
+  maskChannel?: 'luminance' | 'alpha';
 }
+
+export type ClipBlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'difference'
+  | 'luminosity';
 
 /** per-clip visual transform (scale/position/rotation) — scale tab */
 export interface ClipTransform {
@@ -140,6 +169,12 @@ export interface ClipTransform {
   borderRadius?: number;
   /** crop the full-canvas layer to a sub-rect (split-screen / for PiP) */
   crop?: FlexCrop;
+  /** CSS mix-blend-mode for layer compositing */
+  blendMode?: ClipBlendMode;
+  /** Optional parent clip / virtual camera id for hierarchical rigging */
+  parentId?: string;
+  /** 2.5D parallax multiplier relative to active camera/parent motion (0 = HUD locked, 1 = rigid) */
+  parallax?: number;
 }
 
 /** one per-clip WebGL effect instance (effects[] entry with an assetId

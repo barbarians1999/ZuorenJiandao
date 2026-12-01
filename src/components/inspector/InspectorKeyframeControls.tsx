@@ -115,13 +115,17 @@ export interface KfApi {
   seekLocal: (frame: number) => void;
 }
 
-const EASING_OPTIONS: { value: 'linear' | 'cubicOut' | 'springOut' | 'easeIn' | 'easeOut' | 'easeInOut'; label: string }[] = [
-  { value: 'linear', label: '匀速（线性）' },
-  { value: 'cubicOut', label: '快出慢停' },
-  { value: 'springOut', label: '微回弹' },
+const EASING_OPTIONS: { value: 'linear' | 'expoOut' | 'cubicIn' | 'quartInOut' | 'springOut' | 'cubicOut' | 'easeIn' | 'easeOut' | 'easeInOut' | 'custom'; label: string }[] = [
+  { value: 'expoOut', label: '先快后慢稳停' },
+  { value: 'cubicIn', label: '先慢后快离场' },
+  { value: 'quartInOut', label: '两头慢中间快' },
+  { value: 'springOut', label: '轻微回弹' },
+  { value: 'cubicOut', label: '柔和减速' },
+  { value: 'easeInOut', label: '缓入缓出' },
   { value: 'easeOut', label: '缓出' },
   { value: 'easeIn', label: '缓入' },
-  { value: 'easeInOut', label: '缓入缓出' },
+  { value: 'linear', label: '匀速直线' },
+  { value: 'custom', label: '自定义曲线…' },
 ];
 
 // end-of-row keyframe rail (PRD §4.5; UI imitates reframe keyframe mode, custom layout):
@@ -144,6 +148,16 @@ export function KfCell({ kfs, localFrame, inRange, punchValue, onSet, onRemove, 
   const outside = t('把播放头移进这个片段才能打关键帧');
   const previousTitle = prev ? t('上一关键帧') : t('没有更早的关键帧');
   const nextTitle = next ? t('下一关键帧') : t('没有更晚的关键帧');
+  const customTuple = at && Array.isArray(at.easing) ? at.easing : null;
+  const updateCustom = (idx: 0 | 1 | 2 | 3, raw: string) => {
+    if (!at || !customTuple) return;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return;
+    const clamped = idx === 0 || idx === 2 ? Math.max(0, Math.min(1, n)) : Math.max(-1, Math.min(2.5, n));
+    const tuple: [number, number, number, number] = [...customTuple];
+    tuple[idx] = Number(clamped.toFixed(2));
+    onSet(localFrame, at.value, tuple);
+  };
   return (
     <span className="cc-insp-kf">
       <button className="cc-insp-kf-btn" type="button" disabled={!prev} title={previousTitle} aria-label={previousTitle} onClick={() => prev && onSeekLocal(prev.frame)}>
@@ -168,17 +182,36 @@ export function KfCell({ kfs, localFrame, inRange, punchValue, onSet, onRemove, 
       {at && (
         <select
           className="cc-insp-kf-easing"
-          value={Array.isArray(at.easing) ? 'bezier' : at.easing ?? 'linear'}
+          value={Array.isArray(at.easing) ? 'custom' : at.easing ?? 'linear'}
           title={t('缓动（此关键帧到下一帧的曲线）')}
           onChange={(e) => {
             const v = e.target.value;
-            if (v === 'bezier') return;
+            if (v === 'custom') {
+              onSet(localFrame, at.value, customTuple ?? [0.22, 1, 0.36, 1]);
+              return;
+            }
             onSet(localFrame, at.value, v === 'linear' ? undefined : (v as KeyframeEasing));
           }}
         >
           {EASING_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
-          {Array.isArray(at.easing) && <option value="bezier">{t('贝塞尔')}</option>}
         </select>
+      )}
+      {customTuple && (
+        <span style={{ display: 'inline-flex', gap: 2, marginLeft: 4 }} title={t('自定义贝塞尔控制点 [X1, Y1, X2, Y2]')}>
+          {([0, 1, 2, 3] as const).map((idx) => (
+            <input
+              key={idx}
+              type="number"
+              step={0.05}
+              min={idx === 0 || idx === 2 ? 0 : -1}
+              max={idx === 0 || idx === 2 ? 1 : 2.5}
+              aria-label={`Bezier ${idx + 1}`}
+              value={customTuple[idx]}
+              onChange={(e) => updateCustom(idx, e.target.value)}
+              style={{ width: 38, fontSize: 10, padding: '1px 3px', borderRadius: 4, border: '1px solid var(--cc-border)', background: 'var(--cc-inset)', color: 'var(--cc-text)' }}
+            />
+          ))}
+        </span>
       )}
     </span>
   );
@@ -215,8 +248,27 @@ export function TransformControl({
     // Volume is not part of the transform stack — VolumeControl has its own keyframe track
     // Mask channels have their own geometry section and must not be duplicated here.
     .filter((definition) => !definition.id.startsWith('mask') && definition.id !== 'volume' && definition.supports(item));
+  const hasSpatialMultiKeyframes = ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation'].some(
+    (prop) => (item.keyframes?.[prop as KeyframeProp]?.length ?? 0) >= 2,
+  );
+  const applySmoothStopToAll = () => {
+    for (const prop of ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation'] as const) {
+      const list = item.keyframes?.[prop];
+      if (!list || list.length < 2) continue;
+      for (let i = 0; i + 1 < list.length; i += 1) {
+        kf.set(prop, list[i]!.frame, list[i]!.value, 'expoOut');
+      }
+    }
+  };
   return (
     <div className="cc-insp-stack">
+      {hasSpatialMultiKeyframes && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" className="cc-insp-btn" onClick={applySmoothStopToAll}>
+            {t('一键设为先快后慢稳停')}
+          </button>
+        </div>
+      )}
       {rows.map((r) => {
         const kfs = item.keyframes?.[r.id];
         const value = kfs?.length ? sampleKeyframes(kfs, kf.localFrame) : r.getBaseValue(item);

@@ -12,6 +12,12 @@ const NAMED_BEZIER: Record<string, readonly [number, number, number, number]> = 
   easeInOut: [0.42, 0, 0.58, 1],
   // Fast-out slow-stop deceleration (editorial cubic-out)
   cubicOut: [0.22, 1, 0.36, 1],
+  // Ultra-silky fast launch with smooth settle (expo-out)
+  expoOut: [0.16, 1, 0.3, 1],
+  // Slow-start fast-exit acceleration (cubic-in)
+  cubicIn: [0.32, 0, 0.67, 0],
+  // Cinematic slow-both-ends fast-middle camera sweep (quart-in-out)
+  quartInOut: [0.76, 0, 0.24, 1],
   // Crisp micro-rebound (~4.2% overshoot) that settles cleanly without wobble
   springOut: [0.34, 1.36, 0.64, 1],
 };
@@ -19,7 +25,8 @@ const NAMED_BEZIER: Record<string, readonly [number, number, number, number]> = 
 /** boundary validation for LLM/user-supplied easing values. */
 export function isValidEasing(e: unknown): e is KeyframeEasing {
   if (e === 'linear' || e === 'easeIn' || e === 'easeOut' || e === 'easeInOut'
-    || e === 'cubicOut' || e === 'springOut') return true;
+    || e === 'cubicOut' || e === 'cubicIn' || e === 'expoOut' || e === 'quartInOut'
+    || e === 'springOut') return true;
   return Array.isArray(e) && e.length === 4
     && e.every((n) => typeof n === 'number' && Number.isFinite(n))
     && e[0] >= 0 && e[0] <= 1 && e[2] >= 0 && e[2] <= 1;

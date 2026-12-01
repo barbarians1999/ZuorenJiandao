@@ -32,6 +32,7 @@ import { MCP_CONTROL_TOOL_NAMES, MCP_CONTROL_TOOLS } from './mcp-controls.ts';
 import { offlineExternalToolSchemas } from './offline-tools.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
 import { createExternalProject, listExternalProjects } from './projects.ts';
+import { exportProjectPreviewFrames } from '../headless-frame-export.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
 import { mcpSessionStatus } from './mcp-session-status.ts';
@@ -164,6 +165,24 @@ async function callControlTool(
     const projectId = projectForRead(session, args.projectId);
     return { projectId, editorUrl: editorUrl(args, projectId, baseUrl) };
   }
+  if (name === 'export_preview_frames') {
+    const projectId = requestedProjectId(args.projectId) || boundProjectId(session) || undefined;
+    return exportProjectPreviewFrames({
+      ...(projectId ? { projectId } : {}),
+      ...(typeof args.projectFile === 'string' ? { projectFile: args.projectFile } : {}),
+      ...(args.latest === true ? { latest: true } : {}),
+      ...(typeof args.timelineId === 'string' ? { timelineId: args.timelineId } : {}),
+      ...(Array.isArray(args.frames) ? { frames: args.frames.map(Number).filter(Number.isFinite) } : {}),
+      ...(Array.isArray(args.seconds) ? { seconds: args.seconds.map(Number).filter(Number.isFinite) } : {}),
+      ...(typeof args.fromSeconds === 'number' ? { fromSeconds: args.fromSeconds } : {}),
+      ...(typeof args.toSeconds === 'number' ? { toSeconds: args.toSeconds } : {}),
+      ...(typeof args.count === 'number' ? { count: args.count } : {}),
+      ...(typeof args.format === 'string' ? { format: args.format as 'png' | 'jpg' | 'jpeg' } : {}),
+      ...(typeof args.fullResolution === 'boolean' ? { fullResolution: args.fullResolution } : {}),
+      ...(typeof args.grid === 'boolean' ? { grid: args.grid } : {}),
+      ...(typeof args.outputDir === 'string' ? { outputDir: args.outputDir } : {}),
+    });
+  }
   return undefined;
 }
 
@@ -185,7 +204,9 @@ async function callTool(
     );
   if (session.offline) {
     if (MCP_CONTROL_TOOL_NAMES[name] === true) {
-      await validateOfflineBinding(session);
+      if (!(name === 'export_preview_frames' && typeof args.projectFile === 'string' && args.projectFile.trim())) {
+        await validateOfflineBinding(session);
+      }
       return callControlTool(session, name, args, baseUrl);
     }
     if (!session.id) throw new ExternalEditorCallError('failed', 'MCP session initialization is incomplete.');

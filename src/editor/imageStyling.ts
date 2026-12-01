@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { LAYER_STYLING_PROP_KEYS, validateLayerStylingProps } from './layerStyling';
 
 export type ArchivalBorderStyle = 'thin-paper' | 'dark-line' | 'none';
 export type FadeSide = 'bottom' | 'top' | 'left' | 'right';
@@ -103,8 +104,12 @@ export function buildImageMaskStyle(s: ResolvedImageStyling): CSSProperties | un
   } as CSSProperties;
 }
 
-export function buildImageInnerStyle(s: ResolvedImageStyling): CSSProperties | undefined {
-  if (!s.dropShadow && !s.archivalCard) return undefined;
+export function buildImageInnerStyle(
+  s: ResolvedImageStyling,
+  options?: { suppressDropShadow?: boolean },
+): CSSProperties | undefined {
+  const effectiveDropShadow = s.dropShadow && !options?.suppressDropShadow;
+  if (!effectiveDropShadow && !s.archivalCard) return undefined;
   const filters: string[] = [];
   if (s.archivalCard && s.archivalBw > 0) {
     const ratio = s.archivalBw / 100;
@@ -112,7 +117,7 @@ export function buildImageInnerStyle(s: ResolvedImageStyling): CSSProperties | u
     const sepia = 0.08 * ratio;
     filters.push(`grayscale(${s.archivalBw}%) contrast(${contrast.toFixed(2)}) sepia(${sepia.toFixed(2)})`);
   }
-  if (s.dropShadow) {
+  if (effectiveDropShadow) {
     const alpha = (s.dropShadowOpacity / 100).toFixed(2);
     filters.push(`drop-shadow(0 ${s.dropShadowOffsetY}px ${s.dropShadowBlur}px rgba(0,0,0,${alpha}))`);
   }
@@ -156,6 +161,7 @@ export const ALLOWED_IMAGE_STYLING_KEYS = new Set<string>([
   'visualExitFrames',
   'visualEntranceWindow',
   'visualExitWindow',
+  ...LAYER_STYLING_PROP_KEYS,
 ]);
 
 export function validateImageStylingProps(props: Record<string, unknown>): string | null {
@@ -164,6 +170,8 @@ export function validateImageStylingProps(props: Record<string, unknown>): strin
       return `unsupported visual prop "${key}". Supported: ${[...ALLOWED_IMAGE_STYLING_KEYS].join(', ')}`;
     }
   }
+  const layerErr = validateLayerStylingProps(props);
+  if (layerErr) return layerErr;
   if (props.fadeSide !== undefined && props.fadeSide !== 'bottom' && props.fadeSide !== 'top' && props.fadeSide !== 'left' && props.fadeSide !== 'right') {
     return `fadeSide must be "bottom", "top", "left", or "right" (got ${String(props.fadeSide)})`;
   }

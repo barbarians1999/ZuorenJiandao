@@ -1022,10 +1022,12 @@ export async function renderTimelineStills({
   puppeteerInstance,
   signal,
   fullResolution = false,
+  imageFormat = 'jpeg',
 }) {
   if (!state || !Array.isArray(state.items)) throw new Error('renderTimelineStills: state.items required');
   if (!Array.isArray(frames) || !frames.length) throw new Error('renderTimelineStills: frames[] required');
   if (typeof fullResolution !== 'boolean') throw new TypeError('fullResolution must be a boolean');
+  const resolvedFormat = imageFormat === 'png' ? 'png' : 'jpeg';
   signal?.throwIfAborted();
   assertMaterializedRenderSnapshot(state, 'renderTimelineStills');
   if (project) assertMaterializedRenderSnapshot(project, 'renderTimelineStills', timelineId);
@@ -1061,8 +1063,8 @@ export async function renderTimelineStills({
       const f = Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(frame)));
       const { buffer } = await renderStill({
         serveUrl, composition, inputProps, frame: f,
-        imageFormat: 'jpeg',
-        ...timelineStillOptions({ width: composition.width, frameCount: list.length, fullResolution }),
+        imageFormat: resolvedFormat,
+        ...timelineStillOptions({ width: composition.width, frameCount: list.length, fullResolution, imageFormat: resolvedFormat }),
         chromiumOptions: { gl: resolveRenderGlBackend() },
         browserExecutable: browserExecutable(),
         binariesDirectory: binariesDirectory(),
@@ -1072,7 +1074,7 @@ export async function renderTimelineStills({
         timeoutInMilliseconds: renderTimeoutInMilliseconds(),
       });
       signal?.throwIfAborted();
-      out.push({ frame: f, base64: buffer.toString('base64') });
+      out.push({ frame: f, base64: buffer.toString('base64'), format: resolvedFormat });
     }
     return out;
   } finally {

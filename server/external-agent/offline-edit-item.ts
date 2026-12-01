@@ -1,4 +1,5 @@
 import type { AgentContext } from '../../src/agent/context.js';
+import type { ClipMask, ClipTransform, KeyframeProp } from '../../src/editor/types.js';
 import { SERVER_DIRECT_TEMPLATE_IDS } from '../../src/agent/external-tool-policy.js';
 import { executeAtomicEditBatch, type EditItemOperation } from '../../src/agent/tools/edit-item-batch.js';
 import {
@@ -72,7 +73,7 @@ function validateOfflineAdd(ctx: AgentContext, entry: Entry): OpResult {
   if (GENERIC_ADD_KINDS.has(type)) return validateGenericAdd(ctx.getState(), ctx.getDoc().assets ?? [], entry);
   return {
     error: `add type not supported: ${type}`,
-    supported: ['video', 'image', 'gif', 'svg', 'audio', 'text', 'solid', 'shape', 'transition', 'motion-graphic'],
+    supported: ['video', 'image', 'gif', 'svg', 'audio', 'text', 'solid', 'shape', 'camera', 'transition', 'motion-graphic'],
   };
 }
 
@@ -149,6 +150,12 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   if (plan.props && typeof plan.props === 'object') {
     ctx.commands.updateItemProps(itemId, plan.props as Record<string, unknown>);
   }
+  if (plan.transform && typeof plan.transform === 'object') {
+    ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+  }
+  if (plan.mask && typeof plan.mask === 'object') {
+    ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+  }
   return {
     ok: true,
     kind: plan.kind,
@@ -212,6 +219,12 @@ function commitOfflinePlan(ctx: AgentContext, plan: OpResult, ripple: boolean): 
     if (plan.props && typeof plan.props === 'object') {
       ctx.commands.updateItemProps(itemId, plan.props as Record<string, unknown>);
     }
+    if (plan.transform && typeof plan.transform === 'object') {
+      ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+    }
+    if (plan.mask && typeof plan.mask === 'object') {
+      ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+    }
     const placedTrack = ctx.getState().items.find((i) => i.id === itemId)?.track ?? plan.track;
     return {
       ok: true,
@@ -238,8 +251,20 @@ function commitOfflinePlan(ctx: AgentContext, plan: OpResult, ripple: boolean): 
       color: plan.color as string | undefined,
       name: plan.name as string | undefined,
       props: plan.props as Record<string, unknown> | undefined,
+      mask: plan.mask as ClipMask | undefined,
       ripple,
     });
+    if (plan.transform && typeof plan.transform === 'object') {
+      ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+    }
+    if (plan.keyframes && typeof plan.keyframes === 'object') {
+      for (const [prop, entries] of Object.entries(plan.keyframes as Record<string, Array<{ frame: number; value: number; easing?: unknown }>>)) {
+        if (!Array.isArray(entries)) continue;
+        for (const kf of entries) {
+          ctx.commands.setItemKeyframe(itemId, prop as KeyframeProp, kf.frame, kf.value, kf.easing as never);
+        }
+      }
+    }
     const placedTrack = ctx.getState().items.find((i) => i.id === itemId)?.track ?? plan.track;
     return {
       ok: true,

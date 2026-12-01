@@ -10,6 +10,7 @@ import { useInferenceWarmup } from './hooks/useInferenceWarmup';
 import { useMacNativeEditFallback } from './hooks/useMacNativeEditFallback';
 import { useUiScaleShortcuts } from './hooks/useUiScaleShortcuts';
 import { WindowCloseConfirmDialog } from './components/WindowCloseConfirmDialog';
+import { UpstreamUpdateNotice } from './ui/UpstreamUpdateNotice';
 
 export default function App() {
   const t = useT();
@@ -28,6 +29,7 @@ export default function App() {
           ? <EditorRoute route={route} projects={projects} refresh={refresh} />
           : <DashboardRoute projects={projects} refresh={refresh} />}
       <WindowCloseConfirmDialog />
+      <UpstreamUpdateNotice />
     </>
   );
 }

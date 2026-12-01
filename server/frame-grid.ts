@@ -275,9 +275,11 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
   try {
     const prepared: string[] = [];
     for (let i = 0; i < n; i += 1) {
-      const raw = join(dir, `raw-${i}.jpg`);
+      const cellBytes = cells[i]!.jpeg;
+      const isPng = cellBytes[0] === 0x89 && cellBytes[1] === 0x50 && cellBytes[2] === 0x4e && cellBytes[3] === 0x47;
+      const raw = join(dir, `raw-${i}.${isPng ? 'png' : 'jpg'}`);
       const out = join(dir, `cell-${i}.jpg`);
-      await writeFile(raw, cells[i]!.jpeg);
+      await writeFile(raw, cellBytes);
       await prepareCell(raw, out, cells[i]!.label || '', cellWidth, cellH, quality, backend);
       prepared.push(out);
     }

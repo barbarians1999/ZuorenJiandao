@@ -2,7 +2,7 @@
 // edit-item-tools.ts so unit checks avoid its GL .frag dependency.
 // Committers delegate to EditorCommands, preserving atomic-batch semantics.
 import type {
-  ItemKeyframes, Keyframe, KeyframeProp, MediaAsset, TimelineItem, TimelineState,
+  ClipMask, ItemKeyframes, Keyframe, KeyframeProp, MediaAsset, TimelineItem, TimelineState,
 } from '../../editor/types';
 import {
   defaultTrackId,
@@ -19,6 +19,9 @@ import { planSlip } from '../../editor/slip';
 import { rejectUnknownFields } from './edit-item-fields';
 import { flexCropMergePatch } from '../../editor/flexCrop';
 import { validateImageStylingProps } from '../../editor/imageStyling';
+import { CLIP_MASK_PRESETS, createClipMaskPreset, normalizeClipMask, type MaskPresetId } from '../../editor/clipMask';
+import { LAYER_STYLING_PROP_KEYS, validateLayerStylingProps } from '../../editor/layerStyling';
+import { CAMERA_PRESETS, validateVirtualCameraProps } from '../../editor/virtualCamera';
 import { PAPER_BACKGROUND_PRESETS } from '../../editor/paperBackgrounds';
 import { ALLOWED_TEXT_PROP_KEYS, prepareTextPropPatch, TEXT_STYLE_PRESETS, validateTextClipProps } from '../../editor/textStyles';
 import { resolveVectorShape, validateVectorShapeProps, VECTOR_SHAPE_DEFAULTS, type VectorShapeKind } from '../../editor/vectorShapes';
@@ -42,7 +45,7 @@ export const GENERIC_ITEM_KINDS: ReadonlySet<string> = new Set([
 export const GENERIC_ADD_KINDS: ReadonlySet<string> = new Set(['video', 'image', 'gif', 'svg', 'audio', 'motion-graphic']);
 
 /** Authored non-pool clips agents can create without an assetId. */
-export const AUTHORED_ADD_KINDS: ReadonlySet<string> = new Set(['text', 'solid', 'shape']);
+export const AUTHORED_ADD_KINDS: ReadonlySet<string> = new Set(['text', 'solid', 'shape', 'camera']);
 
 const finiteNum = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -52,13 +55,58 @@ const CSS_EASING_ALIASES: Record<string, Keyframe['easing']> = {
   'ease-out': 'easeOut',
   'ease-in-out': 'easeInOut',
   'cubic-out': 'cubicOut',
-  'fast-out-slow-in': 'cubicOut',
+  'cubic-in': 'cubicIn',
+  'slow-in-fast-out': 'cubicIn',
+  'expo-out': 'expoOut',
+  'fast-out-slow-stop': 'expoOut',
+  'fast-out-slow-in': 'expoOut',
+  'smooth-stop': 'expoOut',
   decelerate: 'cubicOut',
+  'quart-in-out': 'quartInOut',
+  cinematic: 'quartInOut',
   'spring-out': 'springOut',
   'back-out': 'springOut',
   backOut: 'springOut',
   overshoot: 'springOut',
 };
+
+const MASK_PRESET_ID_SET = new Set<string>(CLIP_MASK_PRESETS.map((p) => p.id));
+
+function parseMaskArg(raw: unknown): { mask?: ClipMask | null; error?: string } {
+  if (raw === null) return { mask: null };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'mask must be null (clear) or an object {type|preset, x?, y?, width?, height?, feather?, cornerRadius?, points?, invert?, maskSrc?, maskAssetId?, maskChannel?}' };
+  }
+  const src = raw as Record<string, unknown>;
+  let base: Record<string, unknown> = src;
+  if (typeof src.preset === 'string') {
+    if (!MASK_PRESET_ID_SET.has(src.preset)) {
+      return { error: `unknown mask.preset "${src.preset}". Supported: ${[...MASK_PRESET_ID_SET].join(', ')}` };
+    }
+    const presetMask = createClipMaskPreset(src.preset as MaskPresetId);
+    const { preset: _preset, ...overrides } = src;
+    base = { ...presetMask, ...overrides };
+  }
+  const candidate: ClipMask = {
+    type: base.type as ClipMask['type'],
+    x: finiteNum(base.x) ?? 0.15,
+    y: finiteNum(base.y) ?? 0.15,
+    width: finiteNum(base.width) ?? 0.7,
+    height: finiteNum(base.height) ?? 0.7,
+    ...(base.feather !== undefined ? { feather: Number(base.feather) } : {}),
+    ...(base.cornerRadius !== undefined ? { cornerRadius: Number(base.cornerRadius) } : {}),
+    ...(base.points !== undefined ? { points: base.points as ClipMask['points'] } : {}),
+    ...(base.invert !== undefined ? { invert: Boolean(base.invert) } : {}),
+    ...(base.maskSrc !== undefined ? { maskSrc: String(base.maskSrc) } : {}),
+    ...(base.maskAssetId !== undefined ? { maskAssetId: String(base.maskAssetId) } : {}),
+    ...(base.maskChannel !== undefined ? { maskChannel: base.maskChannel as ClipMask['maskChannel'] } : {}),
+  };
+  const normalized = normalizeClipMask(candidate);
+  if (!normalized) {
+    return { error: 'invalid mask geometry (check type: rectangle/ellipse/circle/polygon/image, points 3..16 vertices, or maskSrc/maskAssetId)' };
+  }
+  return { mask: normalized };
+}
 
 function normalizeEasing(easing: unknown): unknown {
   return typeof easing === 'string' ? CSS_EASING_ALIASES[easing] ?? easing : easing;
@@ -91,6 +139,10 @@ const GENERIC_UPDATE_KEYS: Record<string, true> = {
   keyframes: true,
   filters: true,
   transform: true,
+  mask: true,
+  blendMode: true,
+  parentId: true,
+  parallax: true,
   backgroundFill: true,
   backgroundFillStrength: true,
   speed: true,
@@ -109,6 +161,11 @@ const GENERIC_ADD_KEYS: Record<string, true> = {
   fromFrame: true,
   durationInFrames: true,
   props: true,
+  transform: true,
+  mask: true,
+  blendMode: true,
+  parentId: true,
+  parallax: true,
   sourceStartFrame: true,
   sourceDurationInFrames: true,
   sourceStartSeconds: true,
@@ -126,6 +183,11 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   durationInFrames: true,
   name: true,
   props: true,
+  transform: true,
+  mask: true,
+  blendMode: true,
+  parentId: true,
+  parallax: true,
   // text
   text: true,
   fontFamily: true,
@@ -166,6 +228,14 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   strikeThickness: true,
   strikeStartSec: true,
   strikeDurationSec: true,
+  highlightAnimated: true,
+  highlightColor: true,
+  highlightOpacity: true,
+  highlightHeightPct: true,
+  highlightStartSec: true,
+  highlightDurationSec: true,
+  // universal layer shadow & outline
+  ...Object.fromEntries([...LAYER_STYLING_PROP_KEYS].map((k) => [k, true])),
   // solid paper presets
   paperPreset: true,
   paperCenterColor: true,
@@ -192,6 +262,10 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   fillOpacity: true,
   arrowHeadSize: true,
   bidirectional: true,
+  // virtual camera rig
+  cameraPreset: true,
+  cameraScope: true,
+  keyframes: true,
 };
 const SLIP_UPDATE_KEYS: Record<string, true> = {
   type: true,
@@ -295,9 +369,15 @@ export function validateGenericUpdate(
       plan.props = prepareTextPropPatch(it.props, propPatch);
     } else if (it.kind === 'solid') {
       const mergedSolid = { ...(it.props ?? {}), ...propPatch };
-      if (resolveVectorShape(mergedSolid)) {
+      if (mergedSolid.cameraRig === true) {
+        const camErr = validateVirtualCameraProps(mergedSolid);
+        if (camErr) return { error: camErr };
+      } else if (resolveVectorShape(mergedSolid)) {
         const shapeErr = validateVectorShapeProps(mergedSolid);
         if (shapeErr) return { error: shapeErr };
+      } else {
+        const layerErr = validateLayerStylingProps(propPatch);
+        if (layerErr) return { error: layerErr };
       }
       plan.props = propPatch;
     } else if (it.kind === 'image' || it.kind === 'video' || it.kind === 'svg' || it.kind === 'gif') {
@@ -305,6 +385,8 @@ export function validateGenericUpdate(
       if (styleErr) return { error: styleErr };
       plan.props = propPatch;
     } else {
+      const layerErr = validateLayerStylingProps(propPatch);
+      if (layerErr) return { error: layerErr };
       plan.props = propPatch;
     }
   }
@@ -335,9 +417,21 @@ export function validateGenericUpdate(
     if (parsed.error) return { error: parsed.error };
     plan.filters = parsed.filters;
   }
-  if (entry.transform !== undefined) {
+  const hasTopLevelTransformAlias = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined;
+  if (entry.transform !== undefined || hasTopLevelTransformAlias) {
     if (it.kind === 'audio') return { error: 'transform is not supported on audio clips' };
-    const parsed = parseTransformArg(entry.transform, { width: state.width, height: state.height });
+    const rawTransform: Record<string, unknown> = {
+      ...(entry.transform !== undefined && entry.transform !== null && typeof entry.transform === 'object' && !Array.isArray(entry.transform)
+        ? (entry.transform as Record<string, unknown>)
+        : {}),
+      ...(entry.blendMode !== undefined ? { blendMode: entry.blendMode } : {}),
+      ...(entry.parentId !== undefined ? { parentId: entry.parentId } : {}),
+      ...(entry.parallax !== undefined ? { parallax: entry.parallax } : {}),
+    };
+    const parsed = parseTransformArg(
+      entry.transform !== undefined && !hasTopLevelTransformAlias ? entry.transform : rawTransform,
+      { width: state.width, height: state.height },
+    );
     if (parsed.error) return { error: parsed.error };
     const patch = { ...parsed.transform };
     if (parsed.cropClear) {
@@ -346,6 +440,12 @@ export function validateGenericUpdate(
       patch.crop = flexCropMergePatch(it.transform?.crop, patch.crop).crop;
     }
     plan.transform = patch;
+  }
+  if (entry.mask !== undefined) {
+    if (it.kind === 'audio') return { error: 'mask is not supported on audio clips' };
+    const parsedMask = parseMaskArg(entry.mask);
+    if (parsedMask.error) return { error: parsedMask.error };
+    plan.mask = parsedMask.mask;
   }
   const backgroundFill = validateBackgroundFillUpdate(
     state,
@@ -392,12 +492,12 @@ export function validateGenericUpdate(
 
   const FIELDS = [
     'track', 'startFrame', 'durationInFrames', 'srcInFrame', 'props', 'volume',
-    'fadeInFrames', 'fadeOutFrames', 'keyframes', 'filters', 'transform',
+    'fadeInFrames', 'fadeOutFrames', 'keyframes', 'filters', 'transform', 'mask',
     'backgroundFill', 'backgroundFillStrength', 'speed', 'clearKeyframes', 'pictureDisabled',
   ];
   if (!FIELDS.some((k) => k in plan)) {
     return {
-      error: 'update needs at least one of: track/trackId, startFrame/fromFrame, durationInFrames/sourceDurationInFrames, srcInFrame/sourceStartFrame, assetId, props, volume, fadeInSeconds, fadeOutSeconds, keyframes, clearKeyframes, filters, transform, backgroundFill, backgroundFillStrength, speed, disabled/pictureDisabled',
+      error: 'update needs at least one of: track/trackId, startFrame/fromFrame, durationInFrames/sourceDurationInFrames, srcInFrame/sourceStartFrame, assetId, props, volume, fadeInSeconds, fadeOutSeconds, keyframes, clearKeyframes, filters, transform, mask, backgroundFill, backgroundFillStrength, speed, disabled/pictureDisabled',
     };
   }
   return plan;
@@ -512,6 +612,30 @@ export function validateAuthoredAdd(
   if (entry.props !== undefined && (entry.props === null || typeof entry.props !== 'object' || Array.isArray(entry.props))) {
     return { error: `${type} props must be a plain object` };
   }
+  let addTransform: Record<string, unknown> | undefined;
+  const hasTopTransform = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined;
+  if (entry.transform !== undefined || hasTopTransform) {
+    const rawT: Record<string, unknown> = {
+      ...(entry.transform !== undefined && entry.transform !== null && typeof entry.transform === 'object' && !Array.isArray(entry.transform)
+        ? (entry.transform as Record<string, unknown>)
+        : {}),
+      ...(entry.blendMode !== undefined ? { blendMode: entry.blendMode } : {}),
+      ...(entry.parentId !== undefined ? { parentId: entry.parentId } : {}),
+      ...(entry.parallax !== undefined ? { parallax: entry.parallax } : {}),
+    };
+    const parsedT = parseTransformArg(
+      entry.transform !== undefined && !hasTopTransform ? entry.transform : rawT,
+      { width: state.width, height: state.height },
+    );
+    if (parsedT.error) return { error: parsedT.error };
+    addTransform = parsedT.transform as Record<string, unknown>;
+  }
+  let addMask: ClipMask | undefined;
+  if (entry.mask !== undefined) {
+    const parsedMask = parseMaskArg(entry.mask);
+    if (parsedMask.error) return { error: parsedMask.error };
+    if (parsedMask.mask) addMask = parsedMask.mask;
+  }
   if (type === 'shape') {
     const rawKind = entry.shapeKind ?? rawProps.shapeKind ?? 'line';
     if (rawKind !== 'line' && rawKind !== 'rect' && rawKind !== 'arrow') {
@@ -519,7 +643,7 @@ export function validateAuthoredAdd(
     }
     const shapeKind = rawKind as VectorShapeKind;
     const flatShape: Record<string, unknown> = { shapeKind };
-    for (const k of ['x1', 'y1', 'x2', 'y2', 'x', 'y', 'width', 'height', 'color', 'strokeWidth', 'dashPattern', 'opacity', 'cornerRadius', 'fillColor', 'fillOpacity', 'arrowHeadSize', 'bidirectional'] as const) {
+    for (const k of ['x1', 'y1', 'x2', 'y2', 'x', 'y', 'width', 'height', 'color', 'strokeWidth', 'dashPattern', 'opacity', 'cornerRadius', 'fillColor', 'fillOpacity', 'arrowHeadSize', 'bidirectional', ...LAYER_STYLING_PROP_KEYS] as const) {
       if (entry[k] !== undefined) flatShape[k] = entry[k];
     }
     const props: Record<string, unknown> = {
@@ -540,10 +664,55 @@ export function validateAuthoredAdd(
       color: String(props.color ?? '#d4af37'),
       props,
       name: name ?? defaultLabel,
+      ...(addTransform ? { transform: addTransform } : {}),
+      ...(addMask ? { mask: addMask } : {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
       ...(durationInFrames !== undefined && durationInFrames > 0
         ? { durationInFrames: Math.round(durationInFrames) }
         : {}),
+    };
+  }
+  if (type === 'camera') {
+    const presetRaw = entry.cameraPreset ?? rawProps.cameraPreset ?? 'gallery-pan';
+    const presetId = typeof presetRaw === 'string' && presetRaw.trim() ? presetRaw.trim() : 'gallery-pan';
+    const presetDef = CAMERA_PRESETS[presetId];
+    if (!presetDef) {
+      return { error: `unknown cameraPreset "${presetId}"`, supported: Object.keys(CAMERA_PRESETS) };
+    }
+    const scope = entry.cameraScope ?? rawProps.cameraScope ?? 'all-below';
+    const camProps: Record<string, unknown> = {
+      ...rawProps,
+      cameraRig: true,
+      cameraScope: scope,
+      cameraPreset: presetId,
+    };
+    const camErr = validateVirtualCameraProps(camProps);
+    if (camErr) return { error: camErr };
+    const dur = durationInFrames !== undefined && durationInFrames > 0
+      ? Math.round(durationInFrames)
+      : Math.round((state.fps || 30) * 5);
+    let keyframes: ItemKeyframes | undefined;
+    if (entry.keyframes !== undefined) {
+      const parsedKf = parseKeyframesArg(entry.keyframes);
+      if (parsedKf.error) return { error: parsedKf.error };
+      keyframes = parsedKf.keyframes;
+    } else {
+      const built = presetDef.buildKeyframes(dur);
+      if (Object.keys(built).length > 0) keyframes = built;
+    }
+    return {
+      ok: true,
+      kind: 'solid',
+      plan: 'addSolid',
+      track,
+      ...(trackResolution.strictTrack ? { strictTrack: true } : {}),
+      color: '#000000',
+      props: camProps,
+      ...(keyframes ? { keyframes } : {}),
+      ...(addTransform ? { transform: addTransform } : {}),
+      name: name ?? `虚拟镜头 · ${presetDef.label}`,
+      ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
+      durationInFrames: dur,
     };
   }
   if (type === 'solid') {
@@ -555,7 +724,7 @@ export function validateAuthoredAdd(
       return { error: `unknown paperPreset "${presetRaw}"` };
     }
     const flatPaper: Record<string, unknown> = {};
-    for (const k of ['paperPreset', 'paperCenterColor', 'paperMidColor', 'paperEdgeColor', 'paperLineColor', 'paperGrain', 'paperVignette', 'paperAccentLine'] as const) {
+    for (const k of ['paperPreset', 'paperCenterColor', 'paperMidColor', 'paperEdgeColor', 'paperLineColor', 'paperGrain', 'paperVignette', 'paperAccentLine', ...LAYER_STYLING_PROP_KEYS] as const) {
       if (entry[k] !== undefined) flatPaper[k] = entry[k];
     }
     const color = isHexColor(entry.color) ? entry.color.trim() : preset?.colors[1] ?? (typeof rawProps.paperMidColor === 'string' ? rawProps.paperMidColor : '#1a1a1a');
@@ -574,6 +743,9 @@ export function validateAuthoredAdd(
     if (props.shapeKind !== undefined) {
       const shapeErr = validateVectorShapeProps(props);
       if (shapeErr) return { error: shapeErr };
+    } else {
+      const layerErr = validateLayerStylingProps(props);
+      if (layerErr) return { error: layerErr };
     }
     return {
       ok: true,
@@ -583,6 +755,8 @@ export function validateAuthoredAdd(
       ...(trackResolution.strictTrack ? { strictTrack: true } : {}),
       color,
       props,
+      ...(addTransform ? { transform: addTransform } : {}),
+      ...(addMask ? { mask: addMask } : {}),
       ...(name ? { name } : preset ? { name: preset.label } : {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
       ...(durationInFrames !== undefined && durationInFrames > 0
@@ -625,6 +799,8 @@ export function validateAuthoredAdd(
     color,
     align,
     ...(Object.keys(normalizedProps).length ? { props: normalizedProps } : {}),
+    ...(addTransform ? { transform: addTransform } : {}),
+    ...(addMask ? { mask: addMask } : {}),
     ...(name ? { name } : {}),
     ...(fontSize !== undefined && fontSize > 0 ? { fontSize } : {}),
     ...(fontWeight !== undefined && fontWeight > 0 ? { fontWeight } : {}),
@@ -685,6 +861,32 @@ export function validateGenericAdd(
     const styleErr = validateImageStylingProps(props);
     if (styleErr) return { error: styleErr };
   }
+  let addTransform: Record<string, unknown> | undefined;
+  const hasTopTransform = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined;
+  if (entry.transform !== undefined || hasTopTransform) {
+    if (type === 'audio') return { error: 'transform is not supported on audio clips' };
+    const rawT: Record<string, unknown> = {
+      ...(entry.transform !== undefined && entry.transform !== null && typeof entry.transform === 'object' && !Array.isArray(entry.transform)
+        ? (entry.transform as Record<string, unknown>)
+        : {}),
+      ...(entry.blendMode !== undefined ? { blendMode: entry.blendMode } : {}),
+      ...(entry.parentId !== undefined ? { parentId: entry.parentId } : {}),
+      ...(entry.parallax !== undefined ? { parallax: entry.parallax } : {}),
+    };
+    const parsedT = parseTransformArg(
+      entry.transform !== undefined && !hasTopTransform ? entry.transform : rawT,
+      { width: state.width, height: state.height },
+    );
+    if (parsedT.error) return { error: parsedT.error };
+    addTransform = parsedT.transform as Record<string, unknown>;
+  }
+  let addMask: ClipMask | undefined;
+  if (entry.mask !== undefined) {
+    if (type === 'audio') return { error: 'mask is not supported on audio clips' };
+    const parsedMask = parseMaskArg(entry.mask);
+    if (parsedMask.error) return { error: parsedMask.error };
+    if (parsedMask.mask) addMask = parsedMask.mask;
+  }
   if (sourceWindow) {
     return {
       ok: true,
@@ -694,6 +896,8 @@ export function validateGenericAdd(
       track,
       ...sourceWindow,
       ...(props ? { props } : {}),
+      ...(addTransform ? { transform: addTransform } : {}),
+      ...(addMask ? { mask: addMask } : {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
     };
   }
@@ -704,6 +908,8 @@ export function validateGenericAdd(
     assetId: asset.id,
     track,
     ...(props ? { props } : {}),
+    ...(addTransform ? { transform: addTransform } : {}),
+    ...(addMask ? { mask: addMask } : {}),
     ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
     ...(durationInFrames !== undefined && durationInFrames > 0 ? { durationInFrames: Math.round(durationInFrames) } : {}),
   };

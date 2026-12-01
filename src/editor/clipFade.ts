@@ -98,7 +98,7 @@ export function appearanceAt(
       clipPath,
     },
     mask,
-    maskClipPath: clipMaskPath(mask),
+    maskClipPath: clipMaskPath(mask, canvas),
     transformSurfaces: [
       ...motion.surfaces.map((surface) => ({ x: surface.x, y: surface.y, rotation: surface.rotation, scaleX: surface.scale, scaleY: surface.scale })),
       { x: keyframeValue('x') ?? transform?.x ?? 0, y: keyframeValue('y') ?? transform?.y ?? 0,

@@ -39,6 +39,15 @@ running editor and is loaded on demand with `load_skill`.
    OpenChatCut. In auto mode, `review_edit_session` applies the complete draft.
 7. Finish with `review_edit_session`. Report success only after
    `get_edit_session` returns `applied`.
+8. For windowless still QA (with zero UI open and no edit session required),
+   call the MCP control tool `export_preview_frames` (`format: "png" | "jpg"`,
+   `seconds`/`frames`/`outputDir`) or run `npm run render:frames`.
+9. Universal visual capabilities in `edit_item`: arbitrary `mask` (`rectangle`,
+   `ellipse`, `circle`, `polygon`, `image` + `feather` + `invert`), layer
+   `layerShadow*`/`layerOutline*`/`transform.blendMode`, silky keyframe easings
+   (`expoOut`/`cubicIn`/`quartInOut`/custom `[x1,y1,x2,y2]`), text entrances
+   (`baseline-up`/`stagger-up`/`word-stagger`/`highlighter`), and multi-layer
+   virtual camera rigging (`type: "camera"` + `transform.parentId` + `parallax`).
 
 ## Skill version
 

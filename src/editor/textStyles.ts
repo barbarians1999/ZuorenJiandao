@@ -1,9 +1,14 @@
 import type { CSSProperties } from 'react';
 import { runtimeFontFamily } from '../../shared/desktop-fonts';
 import { resolveCanonicalFamily } from '../fonts/googleFontCatalog';
+import { LAYER_STYLING_PROP_KEYS, validateLayerStylingProps } from './layerStyling';
 
 export const TITLE_ANIMATIONS = [
   { id: 'none', label: '无' }, { id: 'fade', label: '淡入／淡出' },
+  { id: 'baseline-up', label: '底线裁切滑出／底线裁切收起' },
+  { id: 'stagger-up', label: '逐字错峰浮现／逐字错峰收起' },
+  { id: 'word-stagger', label: '逐词错峰浮现／逐词错峰收起' },
+  { id: 'highlighter', label: '荧光条横扫高亮／淡出收起' },
   { id: 'slide-up', label: '上滑' }, { id: 'slide-down', label: '下滑' },
   { id: 'slide-left', label: '左滑' }, { id: 'slide-right', label: '右滑' },
   { id: 'scale', label: '缩放' }, { id: 'typewriter', label: '打字显现／擦除' },
@@ -52,6 +57,12 @@ export interface ResolvedTextStyle {
   strikeThickness: number;
   strikeStartSec: number;
   strikeDurationSec: number;
+  highlightAnimated: boolean;
+  highlightColor: string;
+  highlightOpacity: number;
+  highlightHeightPct: number;
+  highlightStartSec: number;
+  highlightDurationSec: number;
 }
 
 export interface TextStylePreset {
@@ -68,6 +79,7 @@ export const TEXT_STYLE_PRESETS: readonly TextStylePreset[] = [
   { id: 'archival-tag', label: '深色词条卡', patch: { fontFamily: 'sans-serif', fontWeight: 700, color: '#fff8ee', strokeWidth: 0, shadowEnabled: true, shadowColor: '#000000', shadowOpacity: 42, shadowBlur: 20, shadowOffsetX: 0, shadowOffsetY: 8, backgroundColor: '#1c1816', backgroundOpacity: 88, backgroundPadding: 16, backgroundPaddingX: 22, backgroundPaddingY: 12, backgroundRadius: 6, accentBarPosition: 'left', accentBarColor: '#d4af37', accentBarWidth: 4 } },
   { id: 'archival-top-tag', label: '顶部色条卡', patch: { fontFamily: 'sans-serif', fontWeight: 700, color: '#1c1816', strokeWidth: 0, shadowEnabled: true, shadowColor: '#000000', shadowOpacity: 30, shadowBlur: 18, shadowOffsetX: 0, shadowOffsetY: 6, backgroundColor: '#f4ecda', backgroundOpacity: 94, backgroundPadding: 18, backgroundPaddingX: 24, backgroundPaddingY: 14, backgroundRadius: 8, accentBarPosition: 'top', accentBarColor: '#a62121', accentBarWidth: 4 } },
   { id: 'refute-strike', label: '动态划线批驳', patch: { fontWeight: 800, strikeAnimated: true, strikeColor: '#c83228', strikeThickness: 7, strikeStartSec: 0.4, strikeDurationSec: 0.35 } },
+  { id: 'highlighter-mark', label: '荧光条高亮', patch: { fontWeight: 700, highlightAnimated: true, highlightColor: '#f5d547', highlightOpacity: 62, highlightHeightPct: 44, highlightStartSec: 0.15, highlightDurationSec: 0.4 } },
 ];
 
 const presetById = new Map(TEXT_STYLE_PRESETS.map((preset) => [preset.id, preset]));
@@ -194,6 +206,12 @@ export function resolveTextStyle(props: Record<string, unknown> = {}): ResolvedT
     strikeThickness: number(merged.strikeThickness, 6, 2, 24),
     strikeStartSec: number(merged.strikeStartSec, 0.4, 0, 60),
     strikeDurationSec: number(merged.strikeDurationSec, 0.35, 0.08, 5),
+    highlightAnimated: merged.highlightAnimated === true,
+    highlightColor: string(merged.highlightColor, '#f5d547'),
+    highlightOpacity: normalizeOpacityPercent(merged.highlightOpacity, 62),
+    highlightHeightPct: number(merged.highlightHeightPct, 44, 15, 100),
+    highlightStartSec: number(merged.highlightStartSec, 0.15, 0, 60),
+    highlightDurationSec: number(merged.highlightDurationSec, 0.4, 0.08, 5),
     fontSize: number(merged.fontSize, 96, 24, 300),
     fontWeight: number(merged.fontWeight, 700, 100, 900),
     color: string(merged.color, '#ffffff'),
@@ -216,6 +234,9 @@ export function prepareTextPropPatch(
   }
   if (typeof next.shadowOpacity === 'number' && Number.isFinite(next.shadowOpacity) && next.shadowOpacity > 0 && next.shadowOpacity < 1) {
     next.shadowOpacity = normalizeOpacityPercent(next.shadowOpacity, 55);
+  }
+  if (typeof next.highlightOpacity === 'number' && Number.isFinite(next.highlightOpacity) && next.highlightOpacity > 0 && next.highlightOpacity < 1) {
+    next.highlightOpacity = normalizeOpacityPercent(next.highlightOpacity, 62);
   }
   if (typeof next.backgroundColor === 'string' && next.backgroundOpacity === undefined) {
     const trimmed = next.backgroundColor.trim();
@@ -245,6 +266,10 @@ function colorWithOpacity(color: string, opacityPercent: number): string {
     return `rgba(${r},${g},${b},${Number(alpha.toFixed(3))})`;
   }
   return trimmed;
+}
+
+export function textColorWithOpacity(color: string, opacityPercent: number): string {
+  return colorWithOpacity(color, opacityPercent);
 }
 
 export function textShadowValue(style: Pick<ResolvedTextStyle, 'shadowEnabled' | 'shadowColor' | 'shadowOpacity' | 'shadowBlur' | 'shadowOffsetX' | 'shadowOffsetY'>): string | undefined {
@@ -315,12 +340,18 @@ export function titleAnimationStyle(kind: TextEntrance, progress: number, letter
   if (kind === 'slide-down') return { transform: `translateY(${(p - 1) * 100}%)` };
   if (kind === 'slide-left') return { transform: `translateX(${(1 - p) * 100}%)` };
   if (kind === 'slide-right') return { transform: `translateX(${(p - 1) * 100}%)` };
+  if (kind === 'highlighter' && p < 1) return { opacity: Math.min(1, p * 1.4) };
   return {};
 }
 
 /** Keep grapheme clusters intact and the full text in layout while revealing. */
 export function titleGraphemes(text: string): string[] {
   return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (entry) => entry.segment);
+}
+
+/** Segment text into word-level tokens (preserving whitespace/newlines). */
+export function titleWords(text: string): string[] {
+  return Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), (entry) => entry.segment);
 }
 
 export function textStylePreset(id: string): Partial<ResolvedTextStyle> | undefined {
@@ -373,6 +404,13 @@ export const ALLOWED_TEXT_PROP_KEYS = new Set<string>([
   'strikeThickness',
   'strikeStartSec',
   'strikeDurationSec',
+  'highlightAnimated',
+  'highlightColor',
+  'highlightOpacity',
+  'highlightHeightPct',
+  'highlightStartSec',
+  'highlightDurationSec',
+  ...LAYER_STYLING_PROP_KEYS,
 ]);
 
 const TEXT_FIELD_HINTS: Record<string, string> = {
@@ -422,11 +460,19 @@ export function validateTextClipProps(props: Record<string, unknown>): string | 
     const raw = String(props.fontFamily).trim();
     if (!raw) return 'text fontFamily cannot be empty';
   }
+  const layerErr = validateLayerStylingProps(props);
+  if (layerErr) return layerErr;
+  for (const boolKey of ['strikeAnimated', 'highlightAnimated'] as const) {
+    if (props[boolKey] !== undefined && typeof props[boolKey] !== 'boolean') {
+      return `text prop "${boolKey}" must be a boolean`;
+    }
+  }
   for (const numKey of [
     'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'strokeWidth',
     'shadowOpacity', 'shadowBlur', 'shadowOffsetX', 'shadowOffsetY',
     'backgroundOpacity', 'backgroundPadding', 'backgroundPaddingX', 'backgroundPaddingY', 'backgroundRadius',
     'accentBarWidth', 'entranceFrames', 'exitFrames', 'strikeThickness', 'strikeStartSec', 'strikeDurationSec',
+    'highlightOpacity', 'highlightHeightPct', 'highlightStartSec', 'highlightDurationSec',
   ] as const) {
     if (props[numKey] !== undefined && (typeof props[numKey] !== 'number' || !Number.isFinite(props[numKey]))) {
       return `text prop "${numKey}" must be a finite number`;

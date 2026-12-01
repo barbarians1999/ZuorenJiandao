@@ -12,6 +12,7 @@ import { isUnresolvedExportRecovery } from './project-store-export-recovery.ts';
 import { resolveUploadFile, uploadDir } from '../media-dir.ts';
 import { setUploadsDirProvider } from './export-rendering.ts';
 import {
+  registerProjectRenderFramesRoute,
   registerRenderClipRoute,
   registerRenderStillRoute,
 } from './export-render-routes.ts';
@@ -42,6 +43,7 @@ export function exportPlugin(): Plugin {
       setUploadsDirProvider(uploadDir);
 
       registerRenderStillRoute(server);
+      registerProjectRenderFramesRoute(server);
       registerRenderClipRoute(server);
       registerExportJobRoute(server);
       registerExportRoute(server);

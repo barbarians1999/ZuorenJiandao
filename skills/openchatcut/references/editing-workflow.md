@@ -39,7 +39,24 @@ argument.
 - Re-read the project after a failed mutation or when the timeline may be
   stale.
 - Use `view_timeline_frames`, `inspect_color`, or the verification skill after
-  visual edits.
+  visual edits (supports `format: "png"`, `fullResolution: true`, `outputDir`, up to 16 frames).
+- Use the stateless control tool `export_preview_frames` (or `npm run render:frames`)
+  to render PNG/JPG preview frames directly to disk when the desktop window is closed.
+
+### Universal Visual & Camera Capabilities (`edit_item`)
+
+- **Masks (`mask` + `maskX/Y/Width/Height/Feather` keyframes)**: `rectangle`, `ellipse`,
+  `circle`, `polygon` (`points`, `cornerRadius`), or B&W/alpha `image` (`maskSrc`/`maskAssetId`/`maskChannel`), with `feather` and `invert`.
+- **3D Layer Styling & Blend Modes**: `props.layerShadow*` (`Enabled`, `Color`, `Opacity`,
+  `Blur`, `OffsetX`, `OffsetY`), `props.layerOutline*` (`Enabled`, `Style: "solid" | "torn-paper"`,
+  `Color`, `Width`, `Opacity`), and `transform.blendMode` (`normal`, `multiply`, `screen`, `overlay`, etc.).
+- **Keyframe Easings & Text Entrances**: `expoOut`, `cubicIn`, `quartInOut`, `cubicOut`, `springOut`,
+  or `[x1, y1, x2, y2]` tuples; text `entrance: "baseline-up" | "stagger-up" | "word-stagger" | "highlighter"`
+  and `textStylePreset: "highlighter-mark"` (`highlightAnimated`, `highlightStartSec`, `highlightDurationSec`).
+- **Virtual Camera & 2.5D Parallax**: add `type: "camera"` (`cameraPreset`: `gallery-pan` |
+  `slow-push` | `slow-pull` | `pan-left` | `pan-right` | `static`, `cameraScope`: `all-below` | `bound`)
+  and set `transform.parentId` + `transform.parallax` (`0` = locked HUD, `0.8` = distant background,
+  `1.0` = mid, `1.2` = foreground) on child layers.
 - Keep generation and other immediate side effects outside a proposal unless
   the exposed tool explicitly supports the draft session.
 

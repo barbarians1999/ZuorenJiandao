@@ -1,3 +1,5 @@
+import { LAYER_STYLING_PROP_KEYS, validateLayerStylingProps } from './layerStyling';
+
 export type VectorShapeKind = 'line' | 'rect' | 'arrow';
 export type VectorDashPattern = 'solid' | 'dashed' | 'dotted';
 
@@ -85,6 +87,7 @@ const ALLOWED_VECTOR_SHAPE_KEYS = new Set([
   'fillOpacity',
   'arrowHeadSize',
   'bidirectional',
+  ...LAYER_STYLING_PROP_KEYS,
 ]);
 
 const clamp = (value: unknown, fallback: number, min: number, max: number): number => {
@@ -166,6 +169,8 @@ export function validateVectorShapeProps(props: Record<string, unknown>): string
       return `unsupported shape prop "${key}". Supported: ${[...ALLOWED_VECTOR_SHAPE_KEYS].join(', ')}`;
     }
   }
+  const layerErr = validateLayerStylingProps(props);
+  if (layerErr) return layerErr;
   for (const unitKey of ['x1', 'y1', 'x2', 'y2', 'x', 'y', 'width', 'height'] as const) {
     if (props[unitKey] !== undefined) {
       const n = props[unitKey];

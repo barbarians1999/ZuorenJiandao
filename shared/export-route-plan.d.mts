@@ -67,6 +67,8 @@ export interface OverlayHybridPlanResult {
   _rebuildForExtraCompat?: (extraRawCompatSpans: readonly unknown[]) => OverlayHybridPlanResult;
 }
 
+export function collectActiveCameraControllers(state: unknown, item: unknown): unknown[];
+
 export function planOverlayHybridExport(options?: {
   state?: unknown;
   project?: unknown;

@@ -11,6 +11,7 @@ import type {
   ClipTransform,
   KeyframeEasing,
   KeyframeProp,
+  MediaAsset,
   TimelineItem,
   TransitionItem,
   TransitionType,
@@ -54,6 +55,8 @@ export interface InspectorPanelProps {
   onCaptionUpdate?: (patch: Partial<CaptionsData>) => void;
   selectedIds: readonly string[];
   selectedItems: readonly TimelineItem[];
+  timelineItems?: readonly TimelineItem[];
+  projectAssets?: readonly MediaAsset[];
   fps: number;
   canvasWidth: number;
   canvasHeight: number;

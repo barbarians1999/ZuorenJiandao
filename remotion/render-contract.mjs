@@ -10,11 +10,13 @@ const RENDER_MEDIA_FIELD = /(?:^|_)(?:src|url|path|cube|lut)$/i;
 const RENDER_MEDIA_FIELD_SUFFIX = /(?:Src|Url|Path)$/;
 
 /** Thumbnail callers keep their payload budget; visual audits opt into native pixels. */
-export function timelineStillOptions({ width, frameCount, fullResolution = false }) {
+export function timelineStillOptions({ width, frameCount, fullResolution = false, imageFormat = 'jpeg' }) {
   if (typeof fullResolution !== 'boolean') throw new TypeError('fullResolution must be a boolean');
   if (!Number.isFinite(width) || width <= 0) throw new TypeError('Still composition width must be positive');
+  const scale = fullResolution ? 1 : (frameCount > 6 ? 480 : 640) / width;
+  if (imageFormat === 'png') return { scale };
   return {
-    scale: fullResolution ? 1 : (frameCount > 6 ? 480 : 640) / width,
+    scale,
     jpegQuality: fullResolution ? 95 : 72,
   };
 }

@@ -1,5 +1,6 @@
 import type { ClipFilters, ClipTransform } from '../../editor/types';
 import { FLEX_CROP_EDGES, flexCropAxisSize, flexCropPxToFraction, type FlexCropEdge } from '../../editor/flexCrop';
+import { isValidClipBlendMode } from '../../editor/layerStyling';
 
 const finiteNum = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -125,6 +126,23 @@ export function parseTransformArg(
     if (n === undefined || n < 0) return { error: 'transform.borderRadius must be ≥ 0 (composition px)' };
     out.borderRadius = Math.round(n * 10) / 10;
   }
+  if (src.blendMode !== undefined) {
+    if (!isValidClipBlendMode(src.blendMode)) {
+      return { error: `transform.blendMode must be one of normal/multiply/screen/overlay/soft-light/hard-light/darken/lighten/color-dodge/color-burn/difference/luminosity (got "${String(src.blendMode)}")` };
+    }
+    out.blendMode = src.blendMode;
+  }
+  if (src.parentId !== undefined) {
+    if (src.parentId !== null && typeof src.parentId !== 'string') {
+      return { error: 'transform.parentId must be a clip id string or null' };
+    }
+    out.parentId = src.parentId ? src.parentId.trim() : '';
+  }
+  if (src.parallax !== undefined) {
+    const n = finiteNum(src.parallax);
+    if (n === undefined || n < 0 || n > 3) return { error: 'transform.parallax must be a finite number in 0..3 (default 1)' };
+    out.parallax = Math.round(n * 1000) / 1000;
+  }
   if (cropField.raw !== undefined) {
     const parsed = parseCropArg(cropField.raw, canvas);
     if (parsed.error) return { error: parsed.error };
@@ -132,7 +150,7 @@ export function parseTransformArg(
     else out.crop = parsed.crop;
   }
   if (!Object.keys(out).length && !cropClear) {
-    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/opacity/borderRadius/crop/flexCrop' };
+    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/opacity/borderRadius/blendMode/parentId/parallax/crop/flexCrop' };
   }
   return { transform: out, cropClear };
 }

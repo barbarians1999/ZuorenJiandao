@@ -31,6 +31,7 @@ export interface EffectsBrowserProps {
   onAddTemplate?: (tpl: Tpl) => void;
   onAddSolid?: (preset?: { name?: string; color?: string; props?: Record<string, unknown> }) => void;
   onAddShape?: (shape: 'rectangle' | 'ellipse') => void;
+  onAddCamera?: (preset?: string) => void;
   onAddMosaic?: () => void;
   onApplyFx?: (assetId: string) => void;
   onApplyTransition?: (type: TransitionType, custom?: { frag: string; uniforms: Record<string, number>; label: string }) => void;
@@ -61,6 +62,7 @@ export function EffectsBrowser({
   onAddTemplate,
   onAddSolid,
   onAddShape,
+  onAddCamera,
   onAddMosaic,
   onApplyFx,
   onApplyTransition,
@@ -217,6 +219,36 @@ export function EffectsBrowser({
     : [];
 
   const blurCards: EffectCardSpec[] = [
+    ...(onAddCamera ? [
+      {
+        id: 'virtual-camera-gallery',
+        label: t('🎥 虚拟镜头 · 画廊横移'),
+        hint: t('一键让下方多图层平滑推拉/横移，配合视差产生立体景深'),
+        onClick: () => onAddCamera('gallery-pan'),
+        preview: (
+          <div style={{
+            width: 54, height: 36, borderRadius: 8,
+            border: `1.5px dashed ${theme.accent}`,
+            background: themeAlpha.accent(0.1),
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16,
+          }}>🎥</div>
+        ),
+      },
+      {
+        id: 'virtual-camera-push',
+        label: t('🎥 虚拟镜头 · 电影稳推'),
+        hint: t('先快后慢丝滑推近多图层场景'),
+        onClick: () => onAddCamera('slow-push'),
+        preview: (
+          <div style={{
+            width: 54, height: 36, borderRadius: 8,
+            border: `1.5px solid ${theme.accent}`,
+            background: themeAlpha.accent(0.14),
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16,
+          }}>🔍</div>
+        ),
+      },
+    ] : []),
     ...(onAddMosaic ? [{
       id: 'gaussian-mosaic',
       label: t('高斯模糊（马赛克）'),

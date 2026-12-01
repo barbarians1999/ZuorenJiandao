@@ -15,6 +15,7 @@ import { sourceFramesToTimelineFrames } from './sourceLimit';
 import { mainTrackId } from './magneticTimeline';
 import { DEFAULT_COMPOSITION_MOSAIC } from './compositionMosaic';
 import { resolveMediaSourceRange } from './mediaSourceRange';
+import { createVirtualCameraItem, isVirtualCameraItem } from './virtualCamera';
 import type { EditorCommands } from './storeCommands';
 import { buildMediaPoolCommands } from './storeMediaPoolCommands';
 import {
@@ -27,6 +28,7 @@ import {
   isEffectTrack,
   isTextTrack,
   resolveTrackId,
+  selectedIdsOf,
   timelineTrackIds,
   trackKind,
 } from './types';
@@ -246,6 +248,63 @@ export function buildCommands(
           },
         }, 'Add shape');
         return id;
+      },
+      addCameraItem: (opts) => {
+        const state = activeTimeline(getDoc());
+        const startFrame = Math.max(0, Math.round(opts?.startFrame ?? 0));
+        const durationInFrames = Math.max(1, Math.round(opts?.durationInFrames ?? state.fps * 5));
+        const track = pickEffectOverlayTrack(state, '虚拟镜头', startFrame, durationInFrames);
+        const id = uid('item');
+        const camItem = createVirtualCameraItem({
+          id,
+          track,
+          startFrame,
+          durationInFrames,
+          scope: opts?.scope ?? 'all-below',
+          preset: opts?.preset ?? 'gallery-pan',
+          name: opts?.name,
+        });
+        const { startFrame: resolvedStart, ...camRest } = camItem;
+        dispatchWithTracks({ type: 'add', startFrame: resolvedStart, item: camRest }, 'Add virtual camera');
+        selectionDispatch({ type: 'select', id });
+        return id;
+      },
+      bindSelectionToCamera: (opts) => {
+        const state = activeTimeline(getDoc());
+        const picked = selectedIdsOf(state);
+        const targets = state.items.filter((entry) => (
+          picked.includes(entry.id) && entry.kind !== 'audio' && !isVirtualCameraItem(entry)
+        ));
+        if (!targets.length) return null;
+        const minStart = Math.min(...targets.map((entry) => entry.startFrame));
+        const maxEnd = Math.max(...targets.map((entry) => entry.startFrame + entry.durationInFrames));
+        const durationInFrames = Math.max(1, maxEnd - minStart);
+        const existingCam = opts?.cameraId
+          ? state.items.find((entry) => entry.id === opts.cameraId && isVirtualCameraItem(entry))
+          : undefined;
+        const cameraId = existingCam?.id ?? uid('item');
+        const actions: AtomicAction[] = [];
+        if (!existingCam) {
+          const track = pickEffectOverlayTrack(state, '虚拟镜头', minStart, durationInFrames);
+          const trackCreates = takePendingTrackCreates();
+          actions.push(...trackCreates);
+          const camItem = createVirtualCameraItem({
+            id: cameraId,
+            track,
+            startFrame: minStart,
+            durationInFrames,
+            scope: 'bound',
+            preset: opts?.preset ?? 'gallery-pan',
+          });
+          const { startFrame: resolvedStart, ...camRest } = camItem;
+          actions.push({ type: 'add', startFrame: resolvedStart, item: camRest });
+        }
+        for (const target of targets) {
+          actions.push({ type: 'setTransform', id: target.id, patch: { parentId: cameraId } });
+        }
+        dispatch(actions.length > 1 ? { type: 'batch', label: 'Bind selection to virtual camera', actions } : actions[0]!);
+        selectionDispatch({ type: 'select', id: cameraId });
+        return cameraId;
       },
       addCompositionMosaic: (at) => {
         const state = activeTimeline(getDoc());

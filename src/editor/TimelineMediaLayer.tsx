@@ -16,8 +16,11 @@ import { volumeAtFrame } from './keyframes';
 import { sourceFrameAt } from './sourceLimit';
 import { audioCrossfadeAutomation } from './audioCrossfade';
 import type { AspectFit, MediaAsset, TimelineItem, TransitionItem } from './types';
-import { clampVisualBorderRadius, objectFitInsideVisualFrame, visibleVisualFrameRect } from './visualFrameGeometry';
+import { clampVisualBorderRadius, objectFitInsideVisualFrame, resolveVisualSourceDimensions, visibleVisualFrameRect } from './visualFrameGeometry';
 import { ClipMaskSurface } from './ClipMaskSurface';
+import { LayerEffectsSurface } from './LayerEffectsSurface';
+import { hasActiveLayerEffects } from './layerStyling';
+import { CameraRigBlendHandledContext, CameraRiggedSurface } from './CameraRiggedSurface';
 import { sharedVisualFrame, sharedAudioVolume } from './transitionAudio';
 import { pictureAnimationAt } from './clipAnimation';
 import { RuntimeVideo, usesSeparatePlainMediaAudio } from './RuntimeVideo';
@@ -91,21 +94,21 @@ function MixedRuntimeAudio({ item, browserRenderer, videoAudio, volume, ...props
   );
 }
 
-export function VisualClipSurface({ item, fit, canvasW, canvasH, borderRadius, children }: {
+export function VisualClipSurface({ item, assets, fit, canvasW, canvasH, borderRadius, children }: {
   item: TimelineItem;
+  assets?: readonly MediaAsset[];
   fit: AspectFit;
   canvasW: number;
   canvasH: number;
   borderRadius: number;
   children: React.ReactNode;
 }) {
-  const sourceWidth = item.kind === 'solid' ? canvasW : item.width ?? canvasW;
-  const sourceHeight = item.kind === 'solid' ? canvasH : item.height ?? canvasH;
+  const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
   const frame = item.kind === 'solid'
     ? { x: 0, y: 0, width: canvasW, height: canvasH }
     : visibleVisualFrameRect(
       { width: canvasW, height: canvasH },
-      { width: sourceWidth, height: sourceHeight },
+      { width: source.width, height: source.height },
       fit,
     );
   const resolvedRadius = clampVisualBorderRadius(borderRadius, frame);
@@ -232,7 +235,7 @@ export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, prem
   );
 }
 
-export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountFor, postmountFor, browserRenderer }: {
+export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountFor, postmountFor, browserRenderer, assets }: {
   group: TimelineItem[];
   fit: AspectFit;
   muted: boolean;
@@ -241,8 +244,10 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
   premountFor: number;
   postmountFor: number;
   browserRenderer: boolean;
+  assets?: readonly MediaAsset[];
 }) {
   const frame = useCurrentFrame();
+  const blendHandledByRig = useContext(CameraRigBlendHandledContext);
   const first = group[0];
   const last = group.at(-1);
   if (!first || !last || !first.src) return null;
@@ -250,18 +255,17 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
   const { item, localFrame } = sharedVisualFrame(group, frame)!;
   const clampedLocalFrame = Math.max(0, Math.min(Math.max(0, item.durationInFrames - 1), localFrame));
   const appearance = appearanceAt(item, clampedLocalFrame, item.pictureDisabled === true, { width: canvasW, height: canvasH });
-  const sourceWidth = item.width ?? canvasW;
-  const sourceHeight = item.height ?? canvasH;
+  const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
   const rect = visibleVisualFrameRect(
     { width: canvasW, height: canvasH },
-    { width: sourceWidth, height: sourceHeight },
+    { width: source.width, height: source.height },
     fit,
   );
   const resolvedRadius = clampVisualBorderRadius(appearance.borderRadius, rect);
   const style: CSSProperties = {
     width: '100%',
     height: '100%',
-    objectFit: objectFitInsideVisualFrame(fit),
+    objectFit: objectFitInsideVisualFrame(fit, source.known),
   };
   let visual = (
     <RuntimeVideo browserRenderer={browserRenderer} src={first.src} trimBefore={first.srcInFrame ?? 0}
@@ -276,35 +280,47 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
     );
   }
   const isPlayer = getRemotionEnvironment().isPlayer;
+  const maskedVisual = (
+    <AbsoluteFill style={{ clipPath: appearance.maskClipPath }}>
+      <ClipMaskSurface mask={appearance.mask} width={canvasW} height={canvasH}>
+        <div style={{
+          position: 'absolute',
+          left: rect.x,
+          top: rect.y,
+          width: rect.width,
+          height: rect.height,
+          overflow: resolvedRadius ? 'hidden' : undefined,
+          borderRadius: resolvedRadius,
+        }}>
+          {visual}
+        </div>
+      </ClipMaskSurface>
+    </AbsoluteFill>
+  );
+  const decoratedVisual = hasActiveLayerEffects(item)
+    ? <LayerEffectsSurface item={item} width={canvasW} height={canvasH}>{maskedVisual}</LayerEffectsSurface>
+    : maskedVisual;
+  const blendMode = !blendHandledByRig && item.transform?.blendMode && item.transform.blendMode !== 'normal'
+    ? item.transform.blendMode
+    : undefined;
   return (
     <Sequence from={first.startFrame} durationInFrames={duration} premountFor={premountFor} postmountFor={postmountFor}
       styleWhilePremounted={isPlayer ? { opacity: 0 } : undefined}
       styleWhilePostmounted={isPlayer ? { opacity: 0, pointerEvents: 'none' } : undefined}
       name={`${first.name}:visual`}>
-      <AbsoluteFill style={{
-        opacity: appearance.opacity,
-        transform: appearance.foregroundStyle.transform,
-        transformOrigin: appearance.foregroundStyle.transformOrigin,
-        transformBox: appearance.foregroundStyle.transformBox,
-        filter: appearance.foregroundStyle.filter,
-        clipPath: appearance.foregroundStyle.clipPath,
-      }}>
-        <AbsoluteFill style={{ clipPath: appearance.maskClipPath }}>
-          <ClipMaskSurface mask={appearance.mask} width={canvasW} height={canvasH}>
-            <div style={{
-              position: 'absolute',
-              left: rect.x,
-              top: rect.y,
-              width: rect.width,
-              height: rect.height,
-              overflow: resolvedRadius ? 'hidden' : undefined,
-              borderRadius: resolvedRadius,
-            }}>
-              {visual}
-            </div>
-          </ClipMaskSurface>
+      <CameraRiggedSurface item={item} sequenceFrom={first.startFrame}>
+        <AbsoluteFill style={{
+          opacity: appearance.opacity,
+          transform: appearance.foregroundStyle.transform,
+          transformOrigin: appearance.foregroundStyle.transformOrigin,
+          transformBox: appearance.foregroundStyle.transformBox,
+          filter: appearance.foregroundStyle.filter,
+          clipPath: appearance.foregroundStyle.clipPath,
+          ...(blendMode ? { mixBlendMode: blendMode } : {}),
+        }}>
+          {decoratedVisual}
         </AbsoluteFill>
-      </AbsoluteFill>
+      </CameraRiggedSurface>
     </Sequence>
   );
 }
@@ -352,6 +368,7 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
 
 interface MediaFillProps {
   item: TimelineItem;
+  assets?: readonly MediaAsset[];
   frameOffset: number;
   fit: AspectFit;
   muted: boolean;
@@ -372,7 +389,7 @@ function StyledMediaContent({ item, children }: { item: TimelineItem; children: 
   if (item.kind !== 'image' && item.kind !== 'video' && item.kind !== 'svg' && item.kind !== 'gif') return <>{children}</>;
   const styling = resolveImageStyling(item.props);
   const maskStyle = buildImageMaskStyle(styling);
-  const innerStyle = buildImageInnerStyle(styling);
+  const innerStyle = buildImageInnerStyle(styling, { suppressDropShadow: Boolean(item.mask) });
   if (!maskStyle && !innerStyle) return <>{children}</>;
   const inner = innerStyle
     ? <div style={{ width: '100%', height: '100%', ...innerStyle }}>{children}</div>
@@ -387,19 +404,20 @@ function EffectMediaFill({ props, trimBefore, volume }: {
   trimBefore: number;
   volume: MediaVolume;
 }) {
-  const { item, fit, canvasW, canvasH, borderRadius, frameOffset, onPreviewStatus, groupedAudio, browserRenderer, muted } = props;
+  const { item, assets, fit, canvasW, canvasH, borderRadius, frameOffset, onPreviewStatus, groupedAudio, browserRenderer, muted } = props;
   usePreviewSourceSilent(item.src);
+  const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
   const frame = visibleVisualFrameRect(
     { width: canvasW, height: canvasH },
-    { width: item.width ?? canvasW, height: item.height ?? canvasH },
+    { width: source.width, height: source.height },
     fit,
   );
   const mountSeparateAudio = item.kind !== 'image' && shouldMountPlayerSeparateAudio(item, groupedAudio, muted, getRemotionEnvironment().isPlayer) && props.audioWindowActive !== false;
   return (
     <>
-      <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
+      <VisualClipSurface item={item} assets={assets} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
         <StyledMediaContent item={item}>
-          <ClipFx item={item} fit={fit === 'contain' ? 'cover' : fit} width={Math.max(1, Math.round(frame.width))}
+          <ClipFx item={item} fit={fit === 'contain' ? (source.known ? 'cover' : 'contain') : fit} width={Math.max(1, Math.round(frame.width))}
             height={Math.max(1, Math.round(frame.height))} frameOffset={frameOffset} onPreviewStatus={onPreviewStatus} />
         </StyledMediaContent>
       </VisualClipSurface>
@@ -414,9 +432,10 @@ function PlainMediaFill({ props, trimBefore, volume }: {
   trimBefore: number;
   volume: MediaVolume;
 }) {
-  const { item, fit, canvasW, canvasH, borderRadius, groupedAudio, browserRenderer, muted } = props;
+  const { item, assets, fit, canvasW, canvasH, borderRadius, groupedAudio, browserRenderer, muted } = props;
   usePreviewSourceSilent(item.src);
-  const style: CSSProperties = { width: '100%', height: '100%', objectFit: objectFitInsideVisualFrame(fit) };
+  const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
+  const style: CSSProperties = { width: '100%', height: '100%', objectFit: objectFitInsideVisualFrame(fit, source.known) };
   const still = item.kind === 'image' || item.kind === 'svg';
   const isPlayer = getRemotionEnvironment().isPlayer;
   // `@remotion/media` <Video> in Player sets HTMLMediaElement.playbackRate without preservesPitch;
@@ -424,7 +443,7 @@ function PlainMediaFill({ props, trimBefore, volume }: {
   const separateAudio = item.kind !== 'gif' && usesSeparatePlainMediaAudio(item.kind, item.denoisedSrc, isPlayer);
   const mountSeparateAudio = shouldMountPlayerSeparateAudio(item, groupedAudio, muted, isPlayer) && props.audioWindowActive !== false;
   return (
-    <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
+    <VisualClipSurface item={item} assets={assets} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
       <StyledMediaContent item={item}>
         {still
           ? <Img src={item.src!} style={style} />

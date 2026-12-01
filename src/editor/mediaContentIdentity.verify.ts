@@ -165,5 +165,66 @@ assert.equal(deduped.timelines[0]?.items[0]?.transcript?.[0]?.id, 'word_existing
 assert.equal(deduped.timelines[0]?.items[0]?.transcriptGenerationId, 'generation_existing');
 assert.equal(deduped.timelines[0]?.items[0]?.durationInFrames, 120, 'dedupe preserves timeline trims');
 assert.equal(deduped.timelines[0]?.items[0]?.name, 'User-trimmed duplicate', 'dedupe preserves clip labels');
+assert.equal('width' in (deduped.timelines[0]?.items[0] ?? {}), false, 'canonical without dimensions does not inject width: undefined');
+assert.equal('height' in (deduped.timelines[0]?.items[0] ?? {}), false, 'canonical without dimensions does not inject height: undefined');
+
+const portraitCanonical: MediaAsset = {
+  ...poolCanonical,
+  id: 'asset_portrait_canonical',
+  name: 'Portrait.mov',
+  sourceFilename: 'Portrait.mov',
+  width: 1080,
+  height: 1920,
+};
+const portraitPlaceholder: MediaAsset = {
+  ...renamedPlaceholder,
+  id: 'asset_portrait_placeholder',
+  name: 'Portrait copy.mov',
+  sourceFilename: 'Portrait copy.mov',
+};
+const portraitDoc: ProjectDoc = {
+  ...docWithDuplicate,
+  assets: [portraitCanonical, portraitPlaceholder],
+  timelines: [{
+    ...docWithDuplicate.timelines[0]!,
+    items: [
+      {
+        id: 'item_missing_dims',
+        track: 'track_identity_video',
+        startFrame: 0,
+        durationInFrames: 90,
+        name: 'Missing dims clip',
+        kind: 'video',
+        sourceAssetId: portraitPlaceholder.id,
+        src: portraitPlaceholder.src,
+        sourceRevision: sourceRevisionOf(portraitPlaceholder),
+      },
+      {
+        id: 'item_stale_dims',
+        track: 'track_identity_video',
+        startFrame: 90,
+        durationInFrames: 60,
+        name: 'Stale dims clip',
+        kind: 'video',
+        sourceAssetId: portraitPlaceholder.id,
+        src: portraitPlaceholder.src,
+        sourceRevision: sourceRevisionOf(portraitPlaceholder),
+        width: 1920,
+        height: 1080,
+      },
+    ],
+  }],
+};
+const dedupedPortrait = projectReduce(portraitDoc, {
+  type: 'pool.canonicalizeAsset',
+  duplicateId: portraitPlaceholder.id,
+  canonicalId: portraitCanonical.id,
+});
+assert.equal(dedupedPortrait.timelines[0]?.items[0]?.width, 1080, 'canonical fills missing width on deduped clip');
+assert.equal(dedupedPortrait.timelines[0]?.items[0]?.height, 1920, 'canonical fills missing height on deduped clip');
+assert.equal(dedupedPortrait.timelines[0]?.items[0]?.durationInFrames, 90, 'portrait dedupe preserves duration');
+assert.equal(dedupedPortrait.timelines[0]?.items[0]?.name, 'Missing dims clip', 'portrait dedupe preserves clip name');
+assert.equal(dedupedPortrait.timelines[0]?.items[1]?.width, 1080, 'canonical overwrites stale width on deduped clip');
+assert.equal(dedupedPortrait.timelines[0]?.items[1]?.height, 1920, 'canonical overwrites stale height on deduped clip');
 
 console.log('mediaContentIdentity.verify: SHA-256 identity canonicalization and precedence OK');

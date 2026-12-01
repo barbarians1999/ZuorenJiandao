@@ -1,0 +1,53 @@
+import { createContext, useContext, type ReactNode } from 'react';
+import { AbsoluteFill, useCurrentFrame } from 'remotion';
+import type { TimelineItem, TimelineState } from './types';
+import { resolveItemCameraRigAt } from './virtualCamera';
+
+export type CameraRigStateSnapshot = Pick<TimelineState, 'items' | 'tracks' | 'trackOrder'>;
+
+export const CameraRigStateContext = createContext<CameraRigStateSnapshot | null>(null);
+export const CameraRigBlendHandledContext = createContext<boolean>(false);
+
+/**
+ * Outer transform wrapper that applies parent-layer / virtual-camera rigging
+ * with 2.5D parallax depth while preserving CSS mix-blend-mode compositing
+ * against lower scene layers.
+ */
+export function CameraRiggedSurface({
+  item,
+  sequenceFrom,
+  state,
+  children,
+}: {
+  item: TimelineItem;
+  sequenceFrom: number;
+  state?: CameraRigStateSnapshot | null;
+  children: ReactNode;
+}) {
+  const sequenceFrame = useCurrentFrame();
+  const contextState = useContext(CameraRigStateContext);
+  const resolvedState = state ?? contextState;
+  const globalFrame = sequenceFrom + sequenceFrame;
+  const rig = resolveItemCameraRigAt(resolvedState, item, globalFrame);
+  if (!rig.cssTransform) return <>{children}</>;
+
+  const blendMode = item.transform?.blendMode && item.transform.blendMode !== 'normal'
+    ? item.transform.blendMode
+    : undefined;
+
+  return (
+    <CameraRigBlendHandledContext.Provider value={Boolean(blendMode)}>
+      <AbsoluteFill
+        style={{
+          transform: rig.cssTransform,
+          transformOrigin: '50% 50%',
+          transformBox: 'border-box',
+          ...(blendMode ? { mixBlendMode: blendMode } : {}),
+          willChange: 'transform',
+        }}
+      >
+        {children}
+      </AbsoluteFill>
+    </CameraRigBlendHandledContext.Provider>
+  );
+}

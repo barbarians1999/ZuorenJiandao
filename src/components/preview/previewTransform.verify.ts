@@ -82,9 +82,13 @@ const stateOf = (patch: Partial<TimelineState> = {}): TimelineState => ({
 }
 
 {
-  const { objectFitInsideVisualFrame } = previewTransformModule;
+  const { objectFitInsideVisualFrame } = previewTransformModule as unknown as {
+    objectFitInsideVisualFrame: (fit: 'contain' | 'cover', knownSourceDimensions?: boolean) => 'cover' | 'fill' | 'contain';
+  };
   assert.equal(objectFitInsideVisualFrame('contain'), 'fill', 'contain box is already fitted; fill avoids a second letterbox');
+  assert.equal(objectFitInsideVisualFrame('contain', false), 'contain', 'unknown source dimensions stay contain instead of stretching into canvas aspect');
   assert.equal(objectFitInsideVisualFrame('cover'), 'cover');
+  assert.equal(objectFitInsideVisualFrame('cover', false), 'cover');
 }
 
 // A wrong paint-order mirror would select the background instead of the card.
@@ -508,6 +512,37 @@ assert.match(
   assert.equal(shouldSelectedItemPreemptCaptions(state, byId('scaled-v1')), true, '缩放/移位后的画中画视频选中后应优先响应自身拖拽');
   assert.equal(shouldSelectedItemPreemptCaptions(state, byId('pip-v2')), true, '上轨视频选中后应优先响应自身拖拽');
   assert.equal(shouldSelectedItemPreemptCaptions(state, byId('mosaic-v1')), true, '选中马赛克后即使与字幕位置重叠也必须优先拖拽马赛克');
+}
+
+// Clip lacking item.width/height must fall back to its linked portrait pool asset instead of defaulting to 16:9 canvas aspect.
+{
+  const unprobedPortraitClip: TimelineItem = {
+    id: 'portrait-fallback',
+    track: 'V1',
+    startFrame: 0,
+    durationInFrames: 90,
+    kind: 'image',
+    name: 'Portrait Note',
+    src: '/media/portrait-note.png',
+    sourceAssetId: 'asset-portrait-note',
+  };
+  const landscapeState = stateOf({
+    width: 1920,
+    height: 1080,
+    fit: 'contain',
+    assets: [{
+      id: 'asset-portrait-note',
+      name: 'Portrait Note',
+      kind: 'image',
+      src: '/media/portrait-note.png',
+      durationInFrames: 90,
+      width: 1080,
+      height: 1920,
+    }],
+    items: [unprobedPortraitClip],
+  });
+  const geo = previewCandidateGeometry(landscapeState, visiblePreviewCandidates(landscapeState, 0)[0]!);
+  assert.deepEqual(geo.baseRect, { x: 656, y: 0, width: 608, height: 1080 }, 'missing clip dimensions recover portrait 9:16 rect from linked pool asset');
 }
 
 console.log('previewTransform.verify: ok (候选/画框/关键帧/命中/循环/移动/缩放/旋转/方向键微移)');

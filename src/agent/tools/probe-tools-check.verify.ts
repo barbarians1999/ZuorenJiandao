@@ -46,6 +46,34 @@ assert.equal(parseProbe({ streams: [{ codec_type: 'video', r_frame_rate: '0/0', 
 // ── duration on the stream when format lacks it ──
 assert.equal(parseProbe({ streams: [{ codec_type: 'audio', duration: '12.5' }] }).durationSeconds, 12.5, 'stream-level duration');
 
+// ── rotation metadata swaps display width/height for ±90°/270° portrait video ──
+const rotatedDisplayMatrix = parseProbe({
+  streams: [{ codec_type: 'video', width: 1920, height: 1080, side_data_list: [{ side_data_type: 'Display Matrix', rotation: -90 }] }],
+});
+assert.deepEqual([rotatedDisplayMatrix.width, rotatedDisplayMatrix.height], [1080, 1920], 'side_data_list rotation -90 swaps dimensions');
+
+const rotatedTag = parseProbe({
+  streams: [{ codec_type: 'video', width: 1920, height: 1080, tags: { rotate: '90' } }],
+});
+assert.deepEqual([rotatedTag.width, rotatedTag.height], [1080, 1920], 'tags.rotate 90 swaps dimensions');
+
+const rotatedDirect = parseProbe({
+  streams: [{ codec_type: 'video', width: 1920, height: 1080, rotation: 270 }],
+});
+assert.deepEqual([rotatedDirect.width, rotatedDirect.height], [1080, 1920], 'stream.rotation 270 swaps dimensions');
+
+const rotated180 = parseProbe({
+  streams: [{ codec_type: 'video', width: 1920, height: 1080, rotation: 180 }],
+});
+assert.deepEqual([rotated180.width, rotated180.height], [1920, 1080], '180 degree rotation keeps dimensions');
+
+for (const badSideData of ['not-an-array', [null, undefined, 42, { rotation: 'abc' }, { rotation: Number.NaN }]]) {
+  const safe = parseProbe({
+    streams: [{ codec_type: 'video', width: 1920, height: 1080, side_data_list: badSideData }],
+  });
+  assert.deepEqual([safe.width, safe.height], [1920, 1080], 'malformed side_data_list never throws');
+}
+
 // ── malformed input never throws; everything absent ──
 for (const bad of [null, undefined, {}, { streams: 'nope' }, { streams: [] }, 42, 'x']) {
   const r = parseProbe(bad);

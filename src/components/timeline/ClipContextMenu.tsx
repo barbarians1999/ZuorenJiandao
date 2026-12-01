@@ -12,6 +12,7 @@ import { ALL_FX, LUT_EFFECTS } from '../../gl/fx/effects';
 import { Icon, type IconName } from '../icons';
 import { useT } from '../../i18n/locale';
 import { canSplitTimelineItemAtFrame } from '../../editor/splitEligibility';
+import { isVirtualCameraItem } from '../../editor/virtualCamera';
 import { sceneDetectionUnavailable } from '../../scene-detection/apply';
 import { detachAudio, detachAudioUnavailable } from '../../editor/detachAudio';
 import { canAdjustItemSpeed, fillToNextFailureMessage, planFillToNextTrackClip } from '../../editor/speedDuration';
@@ -336,6 +337,23 @@ export function ClipContextMenu({ item, transitions, x, y, playhead, commands, t
         const result = commands.createSubdraft(batchIds);
         if (!result.ok) window.alert(t(result.error));
       })} />
+      {isVisual && !isVirtualCameraItem(item) && commands.bindSelectionToCamera && (
+        <Item
+          label={batchN > 1 ? t('编组绑定到新建虚拟镜头（{n} 个图层）', { n: batchN }) : t('绑定到新建虚拟镜头')}
+          icon="film"
+          onClick={run(() => commands.bindSelectionToCamera?.())}
+        />
+      )}
+      {isVisual && item.transform?.parentId && (
+        <Item
+          label={t('解除虚拟镜头 / 父级绑定')}
+          icon="unlock"
+          onClick={run(() => commands.batch(
+            batchIds.map((id) => ({ type: 'setTransform' as const, id, patch: { parentId: undefined } })),
+            'Unbind camera rig',
+          ))}
+        />
+      )}
       {item.kind === 'sequence' && item.timelineId && <Item label={t('进入复合片段编辑（或双击）')} icon="film" onClick={run(() => commands.switchTimeline(item.timelineId!))} />}
       {item.kind === 'sequence' && <>
         <Item label={t('制作独立副本（只修改这一处）')} icon="copy"

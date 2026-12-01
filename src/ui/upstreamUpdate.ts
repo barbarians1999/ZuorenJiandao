@@ -4,7 +4,7 @@ import type {
 } from '../../shared/desktop-update';
 import { PROJECT_LATEST_RELEASE_ROUTE, PROJECT_LATEST_RELEASE_URL } from '../../shared/project-repository';
 
-export const AUTOMATIC_UPDATE_CHECK_ENABLED = false;
+export const AUTOMATIC_UPDATE_CHECK_ENABLED = true;
 
 export const CURRENT_APP_VERSION =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
@@ -210,7 +210,7 @@ async function requestWebUpdateCheck(source: CheckSource): Promise<void> {
   const controller = new AbortController();
   activeController = controller;
   publish({ phase: 'checking', source, visible: false });
-  const timeout = globalThis.setTimeout(() => controller.abort(), 6_000);
+  const timeout = globalThis.setTimeout(() => controller.abort(), 10_000);
 
   try {
     const result = await queryLatestUpstreamRelease(CURRENT_APP_VERSION, fetch, controller.signal);

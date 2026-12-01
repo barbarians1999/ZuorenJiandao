@@ -20,6 +20,7 @@ import { compositionBackground } from './compositionBackground';
 import { hasPrivacyMosaic } from './mosaic';
 import { ItemLayer, SolidLayer, TextLayer, WatermarkLayer } from './TimelineGraphicLayers';
 import { TimelineMosaicBarrier } from './CompositionMosaicSurface';
+import { CameraRiggedSurface, CameraRigStateContext } from './CameraRiggedSurface';
 
 function NestedSequenceLayer({ item, project, parentWidth, parentHeight, fit, frameOffset, browserRenderer, sequenceLimits, muted }: {
   item: TimelineItem;
@@ -308,10 +309,11 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
     pictureLayers,
   } = plan;
 
+  const visualAssets = state.assets ?? project?.assets;
   const renderVisualLayer = (group: TimelineItem[], retainedFor?: number, audioWindowActive = true) => {
         const item = group[0]!;
         if (group.length > 1) return <SharedVideoVisualGroup
-          key={`sv:${item.id}`} group={group} fit={fit} muted={isMuted(item.track)}
+          key={`sv:${item.id}`} group={group} assets={visualAssets} fit={fit} muted={isMuted(item.track)}
           canvasW={state.width} canvasH={state.height}
           premountFor={retainedFor ?? premountFrames} postmountFor={retainedFor ?? postmountFrames}
           browserRenderer={browserRenderer}
@@ -321,26 +323,28 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
         const entrance = entranceOf.get(item.id);
         const fillBackground = isBackgroundFillActive(state, item);
         const foreground = (
-          <ClipWrapper item={item} frameOffset={-eb}>
-            {(borderRadius) => item.kind === 'sequence'
-              ? <VisualClipSurface item={item} fit={fit} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius}>
-                  <NestedSequenceLayer item={item} project={project} parentWidth={state.width} parentHeight={state.height} fit={fit} frameOffset={-eb} browserRenderer={browserRenderer} sequenceLimits={sequenceLimits} muted={isMuted(item.track)} />
-                </VisualClipSurface>
-              : item.kind === 'motion-graphic'
-              ? <ItemLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} borderRadius={borderRadius} frameOffset={-eb} />
-              : item.kind === 'text'
-              ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} frameOffset={-eb} />
-              : item.kind === 'solid'
-              ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
-              : <MediaFill item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
-                  muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
-                  audioWindowActive={audioWindowActive}
-                  gainAt={(frame) => gainAt(item.track, frame)} canvasW={state.width} canvasH={state.height}
-                  borderRadius={borderRadius} browserRenderer={browserRenderer}
-                  exactEffects={!environment.isPlayer || item.id === selectedItemId || hasPrivacyMosaic(item)}
-                  onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
-                    ? onSelectedPreviewStatus : undefined} />}
-          </ClipWrapper>
+          <CameraRiggedSurface item={item} sequenceFrom={item.startFrame - eb} state={state}>
+            <ClipWrapper item={item} frameOffset={-eb}>
+              {(borderRadius) => item.kind === 'sequence'
+                ? <VisualClipSurface item={item} assets={visualAssets} fit={fit} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius}>
+                    <NestedSequenceLayer item={item} project={project} parentWidth={state.width} parentHeight={state.height} fit={fit} frameOffset={-eb} browserRenderer={browserRenderer} sequenceLimits={sequenceLimits} muted={isMuted(item.track)} />
+                  </VisualClipSurface>
+                : item.kind === 'motion-graphic'
+                ? <ItemLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} borderRadius={borderRadius} frameOffset={-eb} />
+                : item.kind === 'text'
+                ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} frameOffset={-eb} />
+                : item.kind === 'solid'
+                ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
+                : <MediaFill item={item} assets={visualAssets} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
+                    muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
+                    audioWindowActive={audioWindowActive}
+                    gainAt={(frame) => gainAt(item.track, frame)} canvasW={state.width} canvasH={state.height}
+                    borderRadius={borderRadius} browserRenderer={browserRenderer}
+                    exactEffects={!environment.isPlayer || item.id === selectedItemId || hasPrivacyMosaic(item)}
+                    onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
+                      ? onSelectedPreviewStatus : undefined} />}
+            </ClipWrapper>
+          </CameraRiggedSurface>
         );
         const content = (
           <>
@@ -397,7 +401,8 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
   const mountAudio = audioEnabled && !transparent && !disableAudio;
 
   return (
-    <AbsoluteFill style={{ background: compositionBackground(!!transparent, environment.isRendering || browserRenderer) }}>
+    <CameraRigStateContext.Provider value={state}>
+      <AbsoluteFill style={{ background: compositionBackground(!!transparent, environment.isRendering || browserRenderer) }}>
       {staticPreviewStatuses.map((status) => (
         <SelectedPreviewStatusReporter
           key={`${status.kind}:${status.targetId}`}
@@ -464,7 +469,8 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
       )))}
       {state.watermark?.enabled && state.watermark.text
         && <WatermarkLayer watermark={state.watermark} canvasH={state.height} />}
-    </AbsoluteFill>
+      </AbsoluteFill>
+    </CameraRigStateContext.Provider>
   );
 }
 

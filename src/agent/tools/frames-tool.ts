@@ -21,7 +21,7 @@ import { resolveTimeline } from './timeline-target';
 
 type Args = Record<string, unknown>;
 
-const MAX_FRAMES = 8;
+const MAX_FRAMES = 16;
 /** Default sample count for a broad media scan. */
 const DEFAULT_ASSET_SCAN = 6;
 const DEFAULT_TIMELINE_SCAN = 4;
@@ -230,6 +230,7 @@ async function renderStills(
   note: string,
   project?: ProjectDoc,
   timelineId?: string,
+  options?: { format?: 'jpeg' | 'png'; fullResolution?: boolean },
 ): Promise<ImagePayload | { error: string }> {
   let prepared: Awaited<ReturnType<typeof prepareBrowserRenderSnapshots>> | undefined;
   try {
@@ -242,6 +243,8 @@ async function renderStills(
         frames,
         grid: true,
         fps: prepared.state.fps,
+        ...(options?.format ? { format: options.format } : {}),
+        ...(options?.fullResolution === true ? { fullResolution: true } : {}),
         ...(prepared.project && timelineId ? { project: prepared.project, timelineId } : {}),
       }),
     });
@@ -378,7 +381,10 @@ async function viewTimelineFrames(args: Args, ctx: AgentContext): Promise<unknow
   }
   const frames = pickFrames(args, total, state.fps, DEFAULT_TIMELINE_SCAN);
   const note = `时间线「${state.name}」${frames.length} 帧（绝对时间线坐标 f${frames.join(', f')}，共 ${total} @${state.fps}fps）——目标时间线草稿合成画面（含未提交编辑）`;
-  const rendered = await renderStills(state, frames, note, project, state.id);
+  const rendered = await renderStills(state, frames, note, project, state.id, {
+    format: args.format === 'png' ? 'png' : undefined,
+    fullResolution: args.fullResolution === true,
+  });
   return 'error' in rendered
     ? rendered
     : { ...rendered, coordinateSpace: 'timeline', timelineId: state.id };

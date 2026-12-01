@@ -443,6 +443,7 @@
       "desktop/update-service.verify.ts",
       "desktop/update-packaging.verify.ts",
       "scripts/package-windows.verify.mjs",
+      "server/plugins/project-release.verify.ts",
       "src/ui/upstreamUpdate.verify.ts",
       "src/ui/upstreamUpdateDesktop.verify.ts",
       "src/ui/upstream-update-notice.verify.tsx",
@@ -832,6 +833,7 @@
       "src/editor/keyframes.verify.ts",
       "src/editor/flexCrop.verify.ts",
       "src/editor/clipMask.verify.ts",
+      "src/editor/creativeStudioUpgrades.verify.ts",
       "src/editor/multiSelect.verify.ts",
       "src/editor/professionalTimeline.verify.ts",
       "src/editor/proposal.verify.ts",
@@ -983,7 +985,8 @@
       "src/library/template-category-sticky.verify.ts",
       "src/components/chat/message-groups-check.verify.ts",
       "src/components/chat/widget-parse-check.verify.ts",
-      "src/library/sequenceOptions.verify.ts"
+      "src/library/sequenceOptions.verify.ts",
+      "src/liquidGlassEngine.verify.ts"
     ],
     "verify:media-persist": [
       "src/media/add-solid-canvas-card.verify.tsx",
@@ -4426,6 +4429,13 @@
       "timeoutMs": 120000
     },
     {
+      "id": "src/editor/creativeStudioUpgrades.verify.ts",
+      "file": "src/editor/creativeStudioUpgrades.verify.ts",
+      "command": "tsx src/editor/creativeStudioUpgrades.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
       "id": "src/editor/compositionBackground.verify.ts",
       "file": "src/editor/compositionBackground.verify.ts",
       "command": "tsx src/editor/compositionBackground.verify.ts",
@@ -6171,6 +6181,20 @@
       "id": "src/editor/trackConsolidationAndSeparation.verify.ts",
       "file": "src/editor/trackConsolidationAndSeparation.verify.ts",
       "command": "tsx --tsconfig tsconfig.app.json src/editor/trackConsolidationAndSeparation.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/plugins/project-release.verify.ts",
+      "file": "server/plugins/project-release.verify.ts",
+      "command": "tsx server/plugins/project-release.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/liquidGlassEngine.verify.ts",
+      "file": "src/liquidGlassEngine.verify.ts",
+      "command": "tsx src/liquidGlassEngine.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     }

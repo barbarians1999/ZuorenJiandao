@@ -3,10 +3,11 @@ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 import { getCompiledTemplate } from '../template-host';
 import type { AspectFit, TimelineItem, Watermark } from './types';
 import { VisualClipSurface } from './TimelineMediaLayer';
-import { resolveTextStyle, TEXT_ANCHOR_MARGIN_X, TEXT_ANCHOR_MARGIN_Y, textBackgroundColor, textShadowValue, titleAnimationStyle, titleGraphemes } from './textStyles';
+import { resolveTextStyle, TEXT_ANCHOR_MARGIN_X, TEXT_ANCHOR_MARGIN_Y, textBackgroundColor, textColorWithOpacity, textShadowValue, titleAnimationStyle, titleGraphemes, titleWords } from './textStyles';
 import { animationProgress } from './clipAnimation';
 import { getPaperGrainDataUrl, resolvePaperBackground } from './paperBackgrounds';
 import { resolveVectorShape, type ResolvedVectorShape } from './vectorShapes';
+import { isVirtualCameraItem } from './virtualCamera';
 import { TextStrokeFilterDefs } from './TextStrokeFilterDefs';
 import { composeTextFilterCss, sanitizeSvgId, type TextStrokeSpec } from './textStroke';
 
@@ -91,6 +92,7 @@ export function SolidLayer({ item, canvasW, canvasH, borderRadius }: {
   canvasH: number;
   borderRadius: number;
 }) {
+  if (isVirtualCameraItem(item)) return null;
   const shape = resolveVectorShape(item.props);
   if (shape) {
     return (
@@ -197,10 +199,94 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
     ? Math.max(0, Math.min(1, (localFrame - strikeStartFrame) / strikeSpanFrames))
     : 0;
   const strikeP = 1 - Math.pow(1 - rawStrikeP, 3);
+  const hlStartFrame = Math.max(0, style.highlightStartSec * fps);
+  const hlSpanFrames = Math.max(1, style.highlightDurationSec * fps);
+  const rawHlP = style.highlightAnimated
+    ? Math.max(0, Math.min(1, (localFrame - hlStartFrame) / hlSpanFrames))
+    : 1;
+  const hlTimedP = style.highlightAnimated ? 1 - Math.pow(1 - rawHlP, 4) : 1;
+  const hlEntranceP = style.entrance === 'highlighter' ? 1 - Math.pow(1 - progress.entrance, 4) : 1;
+  const showHighlight = style.highlightAnimated || style.entrance === 'highlighter';
+  const hlScaleX = showHighlight ? hlEntranceP * hlTimedP : 0;
   const entranceStyle = titleAnimationStyle(style.entrance, progress.entrance, style.letterSpacing);
   const exitStyle = titleAnimationStyle(style.exit, progress.exit, style.letterSpacing);
   const typingProgress = Math.min(style.entrance === 'typewriter' ? progress.entrance : 1, style.exit === 'typewriter' ? progress.exit : 1);
+  const baselineProgress = Math.min(style.entrance === 'baseline-up' ? progress.entrance : 1, style.exit === 'baseline-up' ? progress.exit : 1);
+  const staggerMode = (style.entrance === 'word-stagger' || style.exit === 'word-stagger')
+    ? 'word'
+    : (style.entrance === 'stagger-up' || style.exit === 'stagger-up')
+      ? 'char'
+      : null;
+  const staggerProgress = Math.min(
+    (style.entrance === 'stagger-up' || style.entrance === 'word-stagger') ? progress.entrance : 1,
+    (style.exit === 'stagger-up' || style.exit === 'word-stagger') ? progress.exit : 1,
+  );
   const graphemes = typingProgress < 1 ? titleGraphemes(style.text) : [];
+  const renderTextBody = () => {
+    if (typingProgress < 1) {
+      return graphemes.map((glyph, index) => (
+        <span key={index} style={{ visibility: index < Math.floor(graphemes.length * typingProgress) ? 'visible' : 'hidden' }}>
+          {glyph}
+        </span>
+      ));
+    }
+    if (baselineProgress < 1) {
+      const lines = style.text.split('\n');
+      const totalStagger = Math.min(0.45, Math.max(0, lines.length - 1) * 0.14);
+      const step = lines.length > 1 ? totalStagger / (lines.length - 1) : 0;
+      const win = Math.max(0.25, 1 - totalStagger);
+      return lines.map((line, lineIdx) => {
+        const lp = Math.max(0, Math.min(1, (baselineProgress - lineIdx * step) / win));
+        const eased = 1 - Math.pow(1 - lp, 4);
+        return (
+          <span
+            key={lineIdx}
+            aria-hidden="true"
+            style={{
+              display: 'block',
+              overflow: 'hidden',
+              clipPath: 'inset(-16% -8% 0% -8%)',
+              paddingTop: '0.08em',
+              marginTop: '-0.08em',
+            }}
+          >
+            <span style={{ display: 'inline-block', transform: `translateY(${((1 - eased) * 116).toFixed(3)}%)` }}>
+              {line || '\u00A0'}
+            </span>
+          </span>
+        );
+      });
+    }
+    if (staggerMode && staggerProgress < 1) {
+      const units = staggerMode === 'word' ? titleWords(style.text) : titleGraphemes(style.text);
+      const visibleCount = units.filter((u) => !/^\s+$/.test(u)).length;
+      let seen = 0;
+      const win = 0.45;
+      return units.map((unit, idx) => {
+        if (unit === '\n') return <br key={idx} />;
+        if (/^\s+$/.test(unit)) return <span key={idx} aria-hidden="true">{unit}</span>;
+        const start = visibleCount > 1 ? (seen / (visibleCount - 1)) * (1 - win) : 0;
+        seen += 1;
+        const lp = Math.max(0, Math.min(1, (staggerProgress - start) / win));
+        const eased = 1 - Math.pow(1 - lp, 4);
+        return (
+          <span
+            key={idx}
+            aria-hidden="true"
+            style={{
+              display: 'inline-block',
+              whiteSpace: 'pre',
+              opacity: eased,
+              transform: `translateY(${((1 - eased) * 42).toFixed(2)}%)`,
+            }}
+          >
+            {unit}
+          </span>
+        );
+      });
+    }
+    return style.text;
+  };
   const align = style.align;
   const isLeftAnchored = style.anchor === 'top-left' || style.anchor === 'middle-left';
   const justify = isLeftAnchored ? 'flex-start' : (align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center');
@@ -258,8 +344,29 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
               }}
             />
           )}
+          {showHighlight && hlScaleX > 0 && (
+            <span
+              aria-hidden
+              style={{
+                position: 'absolute',
+                left: '-0.12em',
+                right: '-0.12em',
+                bottom: '0.06em',
+                height: `${style.highlightHeightPct}%`,
+                background: textColorWithOpacity(style.highlightColor, style.highlightOpacity),
+                borderRadius: 4,
+                transform: `scaleX(${hlScaleX})`,
+                transformOrigin: 'left center',
+                zIndex: 0,
+                pointerEvents: 'none',
+              }}
+            />
+          )}
           <span
+            aria-label={style.text}
             style={{
+              position: 'relative',
+              zIndex: 1,
               display: 'inline-block',
               maxWidth: '100%',
               textDecoration: style.textDecoration,
@@ -267,7 +374,7 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
               textShadow: !strokeSpec && !cardBg ? shadowCss : undefined,
             }}
           >
-            {typingProgress === 1 ? style.text : graphemes.map((glyph, index) => <span key={index} style={{ visibility: index < Math.floor(graphemes.length * typingProgress) ? 'visible' : 'hidden' }}>{glyph}</span>)}
+            {renderTextBody()}
           </span>
           {style.strikeAnimated && strikeP > 0 && (
             <span

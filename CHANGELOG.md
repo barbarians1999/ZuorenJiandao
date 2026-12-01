@@ -6,6 +6,25 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.2] - 2026-12-01
+
+### 修复与体验优化
+- **竖屏素材导入宽高与画布回退修复（`src/editor/mediaContentIdentity.ts`、`shared/media-probe.ts`、`src/editor/visualFrameGeometry.ts`、`src/components/preview/previewTransform.ts`、`src/editor/TimelineMediaLayer.tsx`、`src/editor/TimelineComposition.tsx`）**：
+  - 修复重复导入相同文件触发字节去重归并时，漏掉将素材库已解析的真实宽高回填到时间线占位片段的问题，避免初次读取失败的手机录屏（HEVC）或图片（HEIC）一直停留在 `16:9` 占位框导致上下被裁；
+  - 为 `parseProbe` 补齐视频流 `rotation` / `tags.rotate` / `side_data_list` 显示矩阵旋转角度解析，对 `±90°` 与 `270°` 竖屏视频自动对调显示宽高，统一通过链接或工具导入时的竖屏比例识别；
+  - 在画布渲染与预览选框中补齐素材库尺寸回退（`resolveVisualSourceDimensions`），当片段自身缺失宽高时自动回读关联素材库真实尺寸，未知尺寸在留边模式下保持 `contain` 不被横向拉伸或特效裁切。
+- **时间轴顶部栏防挤出遮挡修复（`src/components/timeline/TimelineTabs.tsx`、`src/editor/editor-ui-polish.css`）**：
+  - 移除草稿标签栏外层会撑爆宽度的 `flex-shrink: 0` 并改为自适应收缩（`flex: 1 1 0; min-width: 0`），支持鼠标滚轮横向滚动与当前草稿自动滚入视野，超长草稿名自动省略并保留悬浮完整名称提示，彻底避免右侧时间码、缩放滑块、画幅比例/适配按钮（`16:9 · 留边/裁切`）与字幕开关被顶出屏幕右侧。
+- **五项通用视觉与自动化能力升级（`src/editor/clipMask.ts`、`src/editor/layerStyling.ts`、`src/editor/keyframes.ts`、`src/editor/textStyles.ts`、`src/editor/virtualCamera.ts`、`server/headless-frame-export.ts`、`desktop/headless-cli.ts`）**：
+  - **任意形状与图像遮罩**：新增圆角矩形、正圆、自由多边形/斜切窗（3～16 顶点画布拖拽与圆角）及黑白/透明图遮罩（`luminance` / `alpha` 与撕纸/复古电视窗等预设），全形状支持羽化、反选与遮罩关键帧动画；
+  - **通用立体阴影、外描边与图层混合模式**：所有视觉图层支持投影、平滑相纸白边 / SVG 撕纸毛边外描边及 12 种 `mixBlendMode` 混合模式；
+  - **顺滑关键帧变速曲线与文字遮罩入场**：内置 `expoOut`、`cubicIn`、`quartInOut`、`springOut` 及自定义贝塞尔曲线；文字新增底线裁切滑出（`baseline-up`）、逐字错峰（`stagger-up` / `word-stagger`）及荧光条横扫（`highlighter` / `highlighter-mark`）；
+  - **多图层父子联动与 2.5D 景深视差**：新增虚拟镜头容器与任意图层 `parentId` / `parallax` 视差联动，打通画布预览框几何与混合导出流水线；
+  - **免开窗口后台静默抽帧质检**：支持 `npm run render:frames`、桌面端 `--render-frames` / `--background`、`POST /api/projects/render-frames` 与 MCP 增强抽帧导出全分辨率无损 PNG/JPG 及拼版。
+- **液态玻璃光学引擎与版本更新提示优化（`src/liquidGlassEngine.ts`、`src/skin-themes.css`、`src/ui/UpstreamUpdateNotice.tsx`、`src/ui/UpstreamUpdateNoticeView.tsx`、`server/plugins/project-release.ts`）**：
+  - 为“液态玻璃”皮肤新增基于 Snell 折射与高光边缘的光学表面引擎与样式精修；
+  - 优化启动自动检查更新弹窗的标题分层、交互按钮与 GitHub 发行标签检测兜底逻辑。
+
 ## [0.6.1] - 2026-12-01
 
 ### 体验优化与修复

@@ -274,11 +274,67 @@ export function sampleClipZoomAt(z, f, dur) {
   return { magnification: 1 + (mag - 1) * env, focalX, focalY };
 }
 
+/** Collect parent/virtual-camera controllers overlapping `item` (matches src/editor/virtualCamera.ts). */
+export function collectActiveCameraControllers(state, item) {
+  if (!state || !item) return [];
+  const items = Array.isArray(state.items) ? state.items : [];
+  const tracks = state.tracks ?? {};
+  const byId = new Map(items.map((entry) => [entry.id, entry]));
+  const visited = new Set([item.id]);
+  const chainInnerFirst = [];
+  const itemEnd = item.startFrame + item.durationInFrames;
+
+  const isCtrlActiveOverlapping = (ctrl) => (
+    ctrl
+    && ctrl.pictureDisabled !== true
+    && !tracks[ctrl.track]?.hidden
+    && ctrl.startFrame < itemEnd
+    && ctrl.startFrame + ctrl.durationInFrames > item.startFrame
+  );
+
+  let current = item;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const pid = typeof current?.transform?.parentId === 'string' ? current.transform.parentId.trim() : '';
+    if (!pid || visited.has(pid)) break;
+    visited.add(pid);
+    const parent = byId.get(pid);
+    if (!parent) break;
+    if (isCtrlActiveOverlapping(parent)) chainInnerFirst.push(parent);
+    current = parent;
+  }
+
+  const ordered = chainInnerFirst.reverse();
+  if (item.props?.cameraRig === true) return ordered;
+
+  const order = timelineTrackIds(state);
+  const rootItem = ordered[0] ?? item;
+  const rootIdx = order.indexOf(rootItem.track);
+  if (rootIdx > 0) {
+    const broadcast = items
+      .filter((cand) => (
+        cand
+        && cand.kind === 'solid'
+        && cand.props?.cameraRig === true
+        && cand.props?.cameraScope === 'all-below'
+        && !visited.has(cand.id)
+        && isCtrlActiveOverlapping(cand)
+      ))
+      .map((cam) => ({ cam, idx: order.indexOf(cam.track) }))
+      .filter((e) => e.idx >= 0 && e.idx < rootIdx)
+      .sort((a, b) => a.idx - b.idx)
+      .map((e) => e.cam);
+    return [...broadcast, ...ordered];
+  }
+  return ordered;
+}
+
 function resolveFullCanvasOpaqueIntervals(item, tracks, transitionItemIds, width, height, rangeStart, rangeEnd) {
   if (!item || item.kind !== 'solid') return [];
   if (tracks[item.track]?.hidden || item.pictureDisabled === true) return [];
   if (!integer(item.startFrame) || !integer(item.durationInFrames, 1)) return [];
+  if (item.props?.cameraRig === true) return [];
   if (item.props?.shapeKind && item.props.shapeKind !== 'none') return [];
+  if (item.props?.layerShadowEnabled === true || item.props?.layerOutlineEnabled === true) return [];
   if (item.props?.paperPreset === 'none' || !item.props?.paperPreset) {
     if (!isOpaqueCssColor(item.props?.color ?? '#1a1a1a')) return [];
   }
@@ -301,6 +357,8 @@ function resolveFullCanvasOpaqueIntervals(item, tracks, transitionItemIds, width
       || (t.scaleX ?? t.scale ?? 1) < 1
       || (t.scaleY ?? t.scale ?? 1) < 1
       || (t.opacity ?? 1) < 0.999
+      || (t.blendMode && t.blendMode !== 'normal')
+      || t.parentId
       || resolveFlexCrop(t.crop, width, height)
     ) {
       return [];
@@ -622,6 +680,9 @@ export function resolveStaticCompositionMosaic(item, width, height) {
 
 export function resolveBaseTransform(transform, canvasW, canvasH) {
   if (!transform || typeof transform !== 'object') return null;
+  if (transform.blendMode && transform.blendMode !== 'normal') {
+    return { unsupported: 'blend-mode' };
+  }
   const rotation = Number(transform.rotation ?? 0);
   const borderRadius = Math.max(0, Number(transform.borderRadius ?? 0));
   const scaleX = Number(transform.scaleX ?? transform.scale ?? 1);
@@ -868,6 +929,8 @@ export function resolveVideoDropShadow(props, transform, clipMask) {
     || Number(props.singleSideFade) > 0
     || Number(props.edgeFade) > 0
     || props.archivalCard === true
+    || props.layerShadowEnabled === true
+    || props.layerOutlineEnabled === true
   ) {
     return { unsupported: true };
   }
@@ -950,7 +1013,9 @@ export function resolveBaseVisualFade(item, stripProps = stripHandledVideoShadow
     : null;
 }
 
-const VALID_KEYFRAME_EASINGS = new Set(['linear', 'easeIn', 'easeOut', 'easeInOut', 'cubicOut', 'springOut']);
+const VALID_KEYFRAME_EASINGS = new Set([
+  'linear', 'easeIn', 'easeOut', 'easeInOut', 'cubicOut', 'cubicIn', 'expoOut', 'quartInOut', 'springOut',
+]);
 const SPATIAL_SPRITE_KF_KEYS = new Set(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation']);
 const TEXT_ANCHOR_MARGIN_X = 96;
 const TEXT_ANCHOR_MARGIN_Y = 96;
@@ -1002,6 +1067,9 @@ function evalKeyframeCurveAt(pts, fallback, frame) {
           : a.easing === 'easeOut' ? [0, 0, 0.58, 1]
           : a.easing === 'easeInOut' ? [0.42, 0, 0.58, 1]
           : a.easing === 'cubicOut' ? [0.22, 1, 0.36, 1]
+          : a.easing === 'cubicIn' ? [0.32, 0, 0.67, 0]
+          : a.easing === 'expoOut' ? [0.16, 1, 0.3, 1]
+          : a.easing === 'quartInOut' ? [0.76, 0, 0.24, 1]
           : a.easing === 'springOut' ? [0.34, 1.36, 0.64, 1]
           : null;
       if (!cp) return a.value + (b.value - a.value) * p;
@@ -1114,6 +1182,9 @@ function resolveSpriteEligibility(item, width, height) {
   if ((item.kind === 'image' || item.kind === 'svg') && (typeof item.src !== 'string' || !item.src)) return null;
   if (!integer(item.startFrame, 0) || !integer(item.durationInFrames, 1)) return null;
   if ((item.effects?.length ?? 0) > 0 || hasOwnKeys(item.mask) || item.backgroundFill) return null;
+  if (item.transform?.blendMode && item.transform.blendMode !== 'normal') return null;
+  if (item.transform?.parentId) return null;
+  if (item.props?.layerShadowEnabled === true || item.props?.layerOutlineEnabled === true || item.props?.cameraRig === true) return null;
   const filters = resolveBaseFilters(item.filters);
   if (filters?.unsupported) return null;
 
@@ -1123,6 +1194,7 @@ function resolveSpriteEligibility(item, width, height) {
     const ex = item.props?.exit ?? (isLowerThird ? 'fade' : 'none');
     if (ent !== 'none' || ex !== 'none') return null;
     if (item.props?.strikeAnimated === true || item.props?.textStylePreset === 'refute-strike') return null;
+    if (item.props?.highlightAnimated === true || item.props?.textStylePreset === 'highlighter-mark') return null;
   }
 
   const crop = resolveFlexCrop(item.transform?.crop, width, height);
@@ -2207,6 +2279,8 @@ export function planOverlayHybridExport({
         let videoCompatReason = null;
         const hasBgFill = item.backgroundFill === true && Boolean(item.src) && (item.track === mainVideoTrackId || tracks[item.track]?.sequenceMainTrack === true);
         if (!item.src || !finiteNonNegative(item.srcInFrame ?? 0)) videoCompatReason = 'video-source';
+        else if (collectActiveCameraControllers(state, item).length > 0) videoCompatReason = 'virtual-camera';
+        else if (item.transform?.blendMode && item.transform.blendMode !== 'normal') videoCompatReason = 'video-clip-effects';
         else if ((hasBgFill && (item.effects?.length ?? 0) > 0) || item.mosaic) {
           videoCompatReason = 'video-clip-effects';
         }
@@ -2302,6 +2376,19 @@ export function planOverlayHybridExport({
       }
       audioItems.push({ ...item, _volumeKeyframes: Array.isArray(volKeyframes) ? volKeyframes : null });
     } else if (OVERLAY_KINDS.has(item.kind)) {
+      if (item.transform?.blendMode && item.transform.blendMode !== 'normal') {
+        const hasBelowVideoOrMosaic = state.items.some((other) => {
+          if (!other || other.id === item.id || other.pictureDisabled === true || tracks[other.track]?.hidden) return false;
+          if (other.kind !== 'video' && other.kind !== 'mosaic') return false;
+          return other.startFrame < item.startFrame + item.durationInFrames
+            && other.startFrame + other.durationInFrames > item.startFrame;
+        });
+        if (hasBelowVideoOrMosaic) {
+          if (!allowCompatSpans) return refusal('blend-mode');
+          markCompat(item.startFrame, item.durationInFrames, 'blend-mode', false, item.name);
+          continue;
+        }
+      }
       visibleOverlayItems.push(item);
     } else {
       if (!allowCompatSpans) return refusal(`unsupported-kind:${item.kind}`);
@@ -2326,11 +2413,17 @@ export function planOverlayHybridExport({
     return true;
   };
 
+  const referencedParentIds = new Set(
+    (state.items ?? [])
+      .map((entry) => (typeof entry?.transform?.parentId === 'string' ? entry.transform.parentId.trim() : ''))
+      .filter(Boolean),
+  );
   const pendingPromotions = [];
   if (allowImageSprites !== false) {
     for (const item of visibleOverlayItems) {
       if (!isVisualOverlayItemVisible(state, item)) continue;
       if (item.startFrame >= rangeEnd || item.startFrame + item.durationInFrames <= rangeStart) continue;
+      if (referencedParentIds.has(item.id) || collectActiveCameraControllers(state, item).length > 0) continue;
       const split = splitAnimatedOverlaySprite(item, state.width, state.height, transitionItemIds);
       if (!split || !split.sprites.length) continue;
       pendingPromotions.push({
@@ -2346,6 +2439,7 @@ export function planOverlayHybridExport({
     if (item.kind !== 'gif') continue;
     if (!isVisualOverlayItemVisible(state, item)) continue;
     if (item.startFrame >= rangeEnd || item.startFrame + item.durationInFrames <= rangeStart) continue;
+    if (referencedParentIds.has(item.id) || collectActiveCameraControllers(state, item).length > 0) continue;
     const gifEntry = resolveEligibleGifOverlay(item, state.width, state.height);
     if (!gifEntry) continue;
     pendingPromotions.push({

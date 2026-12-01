@@ -943,7 +943,7 @@
 }
 
 .cc-editor-shell .cc-timeline-tabs {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   border-radius: 0;
   border-top: 0 !important;
@@ -951,7 +951,12 @@
   padding: 0 !important;
   gap: 5px !important;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.cc-editor-shell .cc-timeline-tabs:hover {
+  scrollbar-color: var(--cc-border-light) transparent;
 }
 
 .cc-editor-shell .cc-timeline-tabs button,

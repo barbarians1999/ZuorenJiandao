@@ -74,6 +74,7 @@ import {
 import { runDesktopSmokeProbe } from './smoke-probe.ts';
 import { exitSmoke, installSmokeWatchdog } from './smoke-lifecycle.ts';
 import { packagedWhisperCliPath, probePackagedWhisper, runtimeSelfTestRequested } from './runtime-self-test.ts';
+import { parseDesktopHeadlessCli } from './headless-cli.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
 import {
   applyWindowsGpuCrashFallback,
@@ -94,6 +95,7 @@ const PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'preload.cjs'
 const SMOKE = process.env.CC_SMOKE === '1';
 const SMOKE_RENDER = process.env.CC_SMOKE_RENDER === '1';
 const RUNTIME_SELF_TEST = runtimeSelfTestRequested(process.argv);
+const HEADLESS_CLI = parseDesktopHeadlessCli(process.argv);
 const SMOKE_TIMEOUT_MS = SMOKE_RENDER ? 240_000 : 90_000;
 let mainWindow: BrowserWindow | null = null;
 
@@ -417,6 +419,22 @@ async function boot(): Promise<void> {
   app.once('will-quit', () => desktopInference.dispose());
   console.log(`[desktop] ${devOrigin ? 'live source' : 'embedded server'} at ${origin}`);
 
+  if (HEADLESS_CLI.mode === 'render-frames') {
+    const response = await fetch(`${origin}/api/projects/render-frames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(HEADLESS_CLI.request),
+    });
+    const text = await response.text();
+    process.stdout.write(`${text}\n`);
+    exitSmoke(response.ok ? 0 : 1);
+    return;
+  }
+  if (HEADLESS_CLI.mode === 'background') {
+    console.log(`HEADLESS-SERVER-READY ${origin}`);
+    return;
+  }
+
   // A UI_SCALE saved before the shipped base changed is rebased once, so the window
   // keeps its size after the update (window-scale.ts explains the base).
   try {
@@ -466,12 +484,14 @@ async function boot(): Promise<void> {
   }
 }
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  if (HEADLESS_CLI.mode === 'none') app.quit();
+});
 app.on('activate', () => {
   if (process.platform === 'darwin' && mainWindow) focusExistingWindow(mainWindow);
 });
 
-const hasSingleInstanceLock = RUNTIME_SELF_TEST
+const hasSingleInstanceLock = RUNTIME_SELF_TEST || HEADLESS_CLI.mode === 'render-frames'
   ? true
   : requestProfileScopedSingleInstanceLock(app, runtimeProfile());
 if (!hasSingleInstanceLock) {
@@ -492,7 +512,7 @@ if (hasSingleInstanceLock) {
   boot().catch((err) => {
     const detail = err instanceof Error ? err.message : String(err);
     console.error('[desktop] boot failed:', err instanceof Error ? err.stack ?? err.message : err);
-    if (SMOKE || RUNTIME_SELF_TEST) exitSmoke(1);
+    if (SMOKE || RUNTIME_SELF_TEST || HEADLESS_CLI.mode !== 'none') exitSmoke(1);
     else {
       // A packaged double-click has no console: without this the process just
       // disappears and the user has nothing to report (issue #140).

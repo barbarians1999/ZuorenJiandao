@@ -1,5 +1,5 @@
 import type { AgentContext } from '../context';
-import type { ClipEffect, TimelineItem, TransitionType, ZoomEffect } from '../../editor/types';
+import type { ClipEffect, ClipMask, ClipTransform, KeyframeProp, TimelineItem, TransitionType, ZoomEffect } from '../../editor/types';
 import { applyGeneric } from './edit-item-generic';
 import { transitionAssetId } from './library-catalog';
 import { describeClip, findItem, type OpResult } from './edit-item-shared';
@@ -183,6 +183,12 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   if (plan.props && typeof plan.props === 'object') {
     ctx.commands.updateItemProps(itemId, plan.props as Record<string, unknown>);
   }
+  if (plan.transform && typeof plan.transform === 'object') {
+    ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+  }
+  if (plan.mask && typeof plan.mask === 'object') {
+    ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+  }
   return {
     ok: true,
     kind: plan.kind,
@@ -216,6 +222,12 @@ function commitTextPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): OpR
   if (plan.props && typeof plan.props === 'object') {
     ctx.commands.updateItemProps(itemId, plan.props as Record<string, unknown>);
   }
+  if (plan.transform && typeof plan.transform === 'object') {
+    ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+  }
+  if (plan.mask && typeof plan.mask === 'object') {
+    ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+  }
   const placedTrack = ctx.getState().items.find((i) => i.id === itemId)?.track ?? plan.track;
   return {
     ok: true,
@@ -243,8 +255,20 @@ function commitSolidPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): Op
     color: plan.color as string | undefined,
     name: plan.name as string | undefined,
     props: plan.props as Record<string, unknown> | undefined,
+    mask: plan.mask as ClipMask | undefined,
     ripple,
   });
+  if (plan.transform && typeof plan.transform === 'object') {
+    ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+  }
+  if (plan.keyframes && typeof plan.keyframes === 'object') {
+    for (const [prop, entries] of Object.entries(plan.keyframes as Record<string, Array<{ frame: number; value: number; easing?: TimelineItem['keyframes'] extends Record<string, Array<infer K>> ? K extends { easing?: infer E } ? E : never : never }>>)) {
+      if (!Array.isArray(entries)) continue;
+      for (const kf of entries) {
+        ctx.commands.setItemKeyframe(itemId, prop as KeyframeProp, kf.frame, kf.value, kf.easing as never);
+      }
+    }
+  }
   const placedTrack = ctx.getState().items.find((i) => i.id === itemId)?.track ?? plan.track;
   return {
     ok: true,

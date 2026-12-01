@@ -1,9 +1,15 @@
-import { type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import './InspectorVisualControls.css';
 import './clip-region-controls.css';
 import { theme } from '../../theme';
-import type { ClipEffect, ClipEffectValue, ClipFilters, ClipMask, TimelineItem } from '../../editor/types';
-import { DEFAULT_CLIP_MASK } from '../../editor/clipMask';
+import type { ClipEffect, ClipEffectValue, ClipFilters, ClipMask, MediaAsset, TimelineItem } from '../../editor/types';
+import {
+  CLIP_MASK_PRESETS,
+  createClipMaskPreset,
+  DEFAULT_CLIP_MASK,
+  TORN_PAPER_MASK_DATA_URL,
+  type MaskPresetId,
+} from '../../editor/clipMask';
 import { isMosaicEffect } from '../../editor/mosaic';
 import {
   ALL_FX as FX_EFFECTS,
@@ -137,16 +143,18 @@ export function FilterControl({ item, mixed, onChange, autoGrade }: {
   );
 }
 
-/** Rectangle/ellipse mask. Geometry is normalized to the composition and can
- * use the same local-frame keyframe rail as ordinary transform channels. */
-export function MaskControl({ item, mixed, onChange, onReset, kf }: {
+/** Arbitrary shape / image mask. Geometry is normalized to the composition and
+ * can use the same local-frame keyframe rail as ordinary transform channels. */
+export function MaskControl({ item, assets, mixed, onChange, onReset, kf }: {
   item: TimelineItem;
-  mixed?: Partial<Record<'type' | 'x' | 'y' | 'width' | 'height' | 'feather', boolean>>;
+  assets?: readonly MediaAsset[];
+  mixed?: Partial<Record<'type' | 'x' | 'y' | 'width' | 'height' | 'feather' | 'cornerRadius' | 'invert', boolean>>;
   onChange: (mask: ClipMask | null) => void;
   onReset: (props: readonly ('maskX' | 'maskY' | 'maskWidth' | 'maskHeight' | 'maskFeather')[]) => void;
   kf: KfApi;
 }) {
   const t = useT();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const active = item.mask ?? DEFAULT_CLIP_MASK;
   const update = (patch: Partial<ClipMask>) => onChange({
     ...(mixed?.type || !item.mask ? DEFAULT_CLIP_MASK : item.mask),
@@ -192,20 +200,184 @@ export function MaskControl({ item, mixed, onChange, onReset, kf }: {
       </div>
     );
   };
+  const isPresetActive = (presetId: MaskPresetId): boolean => {
+    if (mixed?.type || !item.mask) return false;
+    if (presetId === 'rectangle') return item.mask.type === 'rectangle' && !(item.mask.cornerRadius && item.mask.cornerRadius > 0);
+    if (presetId === 'rounded') return item.mask.type === 'rectangle' && (item.mask.cornerRadius ?? 0) > 0;
+    if (presetId === 'circle' || presetId === 'ellipse') return item.mask.type === presetId;
+    if (presetId === 'torn-paper') return item.mask.type === 'image' && item.mask.maskSrc === TORN_PAPER_MASK_DATA_URL;
+    if (presetId === 'tv-window') return Boolean(item.mask.type === 'image' && item.mask.maskSrc !== TORN_PAPER_MASK_DATA_URL && item.mask.maskSrc?.includes('svg'));
+    return false;
+  };
+  const imageAssets = (assets ?? []).filter((a) => a.kind === 'image' && a.src);
+  const addPolygonVertex = () => {
+    if (!item.mask || item.mask.type !== 'polygon' || !item.mask.points || item.mask.points.length >= 12) return;
+    const pts = item.mask.points;
+    let bestIndex = 0;
+    let bestDist = -1;
+    for (let i = 0; i < pts.length; i += 1) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (d > bestDist) { bestDist = d; bestIndex = i; }
+    }
+    const p1 = pts[bestIndex]!;
+    const p2 = pts[(bestIndex + 1) % pts.length]!;
+    const mid: [number, number] = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    const nextPoints = [...pts.slice(0, bestIndex + 1), mid, ...pts.slice(bestIndex + 1)];
+    update({ points: nextPoints });
+  };
+  const onPickMaskImageFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      onChange({
+        ...(item.mask ? { x: item.mask.x, y: item.mask.y, width: item.mask.width, height: item.mask.height, feather: item.mask.feather, invert: item.mask.invert } : { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }),
+        type: 'image',
+        maskSrc: reader.result,
+        maskChannel: item.mask?.maskChannel ?? 'luminance',
+      });
+    };
+    reader.readAsDataURL(file);
+  };
   return (
     <div className="cc-clip-region-control">
       <div className="cc-region-presets" aria-label={t('蒙版形状')}>
-        {(['none', 'rectangle', 'ellipse'] as const).map((type) => <button key={type} type="button"
-          aria-pressed={!mixed?.type && (item.mask?.type ?? 'none') === type}
-          onClick={() => type === 'none' ? onChange(null) : onChange({
-            ...(mixed?.type || !item.mask ? { ...DEFAULT_CLIP_MASK, x: .2, y: .2, width: .6, height: .6 } : item.mask), type,
-          })}>
-          <span className={`cc-region-sample mask-${type}`} aria-hidden="true" />
-          {t({ none: '无', rectangle: '矩形', ellipse: '椭圆' }[type])}
-        </button>)}
+        <button
+          type="button"
+          aria-pressed={!mixed?.type && !item.mask}
+          onClick={() => onChange(null)}
+        >
+          <span className="cc-region-sample mask-none" aria-hidden="true" />
+          {t('无')}
+        </button>
+        {CLIP_MASK_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            aria-pressed={isPresetActive(preset.id)}
+            onClick={() => onChange(createClipMaskPreset(preset.id, mixed?.type ? null : item.mask))}
+          >
+            <span className={`cc-region-sample mask-${preset.id}`} aria-hidden="true" />
+            {t(preset.label)}
+          </button>
+        ))}
       </div>
       {mixed?.type && <p className="cc-region-note">{t('所选片段的蒙版不同，点击形状统一应用。')}</p>}
-      {item.mask && rows.map(row)}
+      {item.mask && (
+        <>
+          <label className="cc-switch-row">
+            <span>{t('反选遮罩（挖空内部）')}</span>
+            <input
+              className="cc-switch"
+              type="checkbox"
+              role="switch"
+              checked={item.mask.invert === true}
+              onChange={(e) => update({ invert: e.target.checked ? true : undefined })}
+            />
+          </label>
+          {(item.mask.type === 'rectangle' || item.mask.type === 'polygon') && (
+            <SliderRow
+              label={t('圆角弧度')}
+              val={item.mask.cornerRadius ?? 0}
+              min={0}
+              max={0.5}
+              step={0.01}
+              fmt={`${Math.round((item.mask.cornerRadius ?? 0) * 100)}%`}
+              inputScale={100}
+              mixed={mixed?.cornerRadius}
+              onReset={() => update({ cornerRadius: 0 })}
+              resetDisabled={!mixed?.cornerRadius && !(item.mask.cornerRadius && item.mask.cornerRadius > 0)}
+              onChange={(next) => update({ cornerRadius: next > 0 ? next : undefined })}
+            />
+          )}
+          {item.mask.type === 'polygon' && (
+            <div className="cc-insp-row">
+              <span className="cc-insp-label">{t('多边形顶点')}</span>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="cc-insp-btn"
+                  disabled={(item.mask.points?.length ?? 4) >= 12}
+                  onClick={addPolygonVertex}
+                >
+                  {t('+ 增加顶点')} ({item.mask.points?.length ?? 4})
+                </button>
+                <button
+                  type="button"
+                  className="cc-insp-btn"
+                  onClick={() => onChange(createClipMaskPreset('free-quad', item.mask))}
+                >
+                  {t('重置四角')}
+                </button>
+              </div>
+            </div>
+          )}
+          {item.mask.type === 'image' && (
+            <div className="cc-insp-stack">
+              <div className="cc-insp-row">
+                <span className="cc-insp-label">{t('蒙版识别')}</span>
+                <div className="cc-insp-segmented" role="group" aria-label={t('蒙版识别')}>
+                  {([
+                    ['luminance', '黑白亮度（白显黑隐）'],
+                    ['alpha', '透明通道（PNG 抠图）'],
+                  ] as const).map(([channel, label]) => (
+                    <button
+                      key={channel}
+                      type="button"
+                      aria-pressed={(item.mask?.maskChannel ?? 'luminance') === channel}
+                      onClick={() => update({ maskChannel: channel })}
+                    >
+                      {t(label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="cc-insp-row">
+                <span className="cc-insp-label">{t('自定义图')}</span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      onPickMaskImageFile(e.target.files?.[0]);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="cc-insp-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {t('导入黑白/镂空图…')}
+                  </button>
+                  {imageAssets.length > 0 && (
+                    <select
+                      className="cc-insp-select"
+                      aria-label={t('从素材库选择蒙版图')}
+                      value={item.mask.maskAssetId ?? ''}
+                      onChange={(e) => {
+                        const asset = imageAssets.find((a) => a.id === e.target.value);
+                        if (!asset) return;
+                        update({ maskSrc: asset.src, maskAssetId: asset.id });
+                      }}
+                    >
+                      <option value="">{t('或从素材库选用…')}</option>
+                      {imageAssets.map((asset) => (
+                        <option key={asset.id} value={asset.id}>{asset.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {rows.map(row)}
+        </>
+      )}
     </div>
   );
 }

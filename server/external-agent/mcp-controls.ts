@@ -58,6 +58,29 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: 'export_preview_frames',
+    description: 'Headless windowless still frame export (PNG/JPG) without opening any editor window or edit session. Renders specified seconds/frames from a stored projectId, projectFile JSON, or latest project and returns saved image file paths.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Stored project id (defaults to session bound project if omitted).' },
+        projectFile: { type: 'string', description: 'Optional local JSON file path containing a ProjectDoc or TimelineState.' },
+        latest: { type: 'boolean', description: 'When true and projectId/projectFile omitted, exports from the most recently updated project.' },
+        timelineId: { type: 'string' },
+        frames: { type: 'array', items: { type: 'number' }, description: 'Exact timeline frame indices to export.' },
+        seconds: { type: 'array', items: { type: 'number' }, description: 'Exact timeline timestamps in seconds to export.' },
+        fromSeconds: { type: 'number' },
+        toSeconds: { type: 'number' },
+        count: { type: 'number', description: 'Evenly sampled frame count when frames/seconds omitted (default 6).' },
+        format: { type: 'string', enum: ['png', 'jpg', 'jpeg'], description: 'Output image format (default png).' },
+        fullResolution: { type: 'boolean', description: 'Render at full canvas resolution (default true).' },
+        grid: { type: 'boolean', description: 'Also write contact-sheet.jpg when exporting >= 2 frames.' },
+        outputDir: { type: 'string', description: 'Directory to save exported image files (uses temp directory if omitted).' },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 export const MCP_CONTROL_TOOL_NAMES: Record<string, true> = Object.fromEntries(

@@ -101,6 +101,8 @@ export interface EditorCommands {
     ripple?: boolean;
   }) => string;
   addShapeItem: (shape: 'rectangle' | 'ellipse', at?: { track?: TrackId; startFrame?: number; durationInFrames?: number }) => string;
+  addCameraItem?: (opts?: { preset?: string; scope?: 'bound' | 'all-below'; startFrame?: number; durationInFrames?: number; name?: string }) => string;
+  bindSelectionToCamera?: (opts?: { cameraId?: string; preset?: string }) => string | null;
   addCompositionMosaic: (at?: { track?: TrackId; startFrame?: number; durationInFrames?: number }) => string;
   setCompositionMosaic: (id: string, patch: Partial<CompositionMosaic>) => void;
   /** Authored text clip. Returns the new item id. */

@@ -20,8 +20,25 @@ import { CompositionMosaicControl } from './CompositionMosaicControl';
 import { PreviewFidelityStatus } from './PreviewFidelityStatus';
 import { hasPrivacyMosaic } from '../../editor/mosaic';
 import { resolveImageStyling, type ArchivalBorderStyle, type FadeSide } from '../../editor/imageStyling';
+import {
+  CLIP_BLEND_MODES,
+  LAYER_SHADOW_PRESETS,
+  resolveLayerStyling,
+  type LayerOutlineStyle,
+  type LayerShadowPresetId,
+} from '../../editor/layerStyling';
+import type { ClipBlendMode, ClipTransform, KeyframeEasing, KeyframeProp } from '../../editor/types';
+import { toColorPickerHex } from '../../editor/textStyles';
 import { PAPER_BACKGROUND_PRESETS, resolvePaperBackground, type PaperPresetId } from '../../editor/paperBackgrounds';
 import { resolveVectorShape, VECTOR_SHAPE_DEFAULTS, VECTOR_SHAPE_KINDS, type VectorDashPattern, type VectorShapeKind } from '../../editor/vectorShapes';
+import {
+  CAMERA_PRESETS,
+  CAMERA_PRESET_ORDER,
+  clampParallax,
+  isVirtualCameraItem,
+  resolveCameraScope,
+  type CameraScope,
+} from '../../editor/virtualCamera';
 
 export type InspectorTab = 'basic' | 'video' | 'audio' | 'speed' | 'animation' | 'mask' | 'effects' | 'mosaic';
 
@@ -147,6 +164,7 @@ function InspectorTabContent(props: InspectorContentProps) {
 
 function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps) {
   const t = useT();
+  const isCamera = isVirtualCameraItem(item) && panel.selectedItems.every((entry) => isVirtualCameraItem(entry));
   const transformProps = KEYFRAME_PROPS.filter((prop) => !prop.startsWith('mask') && prop !== 'volume'
     && (item.kind !== 'mosaic' || ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'opacity'].includes(prop))
     && getKeyframePropertyDefinition(prop).supports(item));
@@ -168,6 +186,14 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
           </details>
         </>
       )}
+      {isCamera && (
+        <VirtualCameraControl
+          item={item}
+          onPropChange={panel.onItemPropChange}
+          onResetKeyframes={panel.onResetItemKeyframes}
+          onSetKeyframe={panel.onSetItemKeyframe}
+        />
+      )}
       {item.kind === 'text' && panel.selectedItems.every((entry) => entry.kind === 'text') && <><SectionLabel>{t('文字')}</SectionLabel><TextControl item={item} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onPropChange={panel.onItemPropChange} /></>}
       {item.kind === 'motion-graphic' && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId === item.templateId) && (
         <>
@@ -175,8 +201,8 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
           <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} />
         </>
       )}
-      {item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <SolidColorField item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} />}
-      {panel.selectedItems.every((entry) => entry.kind !== 'audio') && <><SectionLabel onReset={() => panel.onResetItemKeyframes(transformProps)} resetDisabled={resetDisabled && !transformProps.some((prop) => isMixed(panel, (entry) => getKeyframePropertyDefinition(prop).getBaseValue(entry))) && !isMixed(panel, (entry) => entry.transform?.crop)}>{t('变换')}</SectionLabel><TransformControl item={item} allowCrop={item.kind !== 'mosaic'} mixed={(prop) => {
+      {!isCamera && item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <SolidColorField item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} />}
+      {panel.selectedItems.every((entry) => entry.kind !== 'audio') && <><SectionLabel onReset={() => panel.onResetItemKeyframes(transformProps)} resetDisabled={resetDisabled && !transformProps.some((prop) => isMixed(panel, (entry) => getKeyframePropertyDefinition(prop).getBaseValue(entry))) && !isMixed(panel, (entry) => entry.transform?.crop)}>{t('变换')}</SectionLabel><TransformControl item={item} allowCrop={item.kind !== 'mosaic' && !isCamera} mixed={(prop) => {
         const definition = getKeyframePropertyDefinition(prop);
         return isMixed(panel, (entry) => entry.keyframes?.[prop] ?? definition.getBaseValue(entry));
       }} mixedCrop={(edge: FlexCropEdge) => isMixed(panel, (entry) => entry.transform?.crop?.[edge] ?? 0)} onChange={panel.onItemTransformChange} onCropChange={panel.onItemCropChange} canvasWidth={panel.canvasWidth} canvasHeight={panel.canvasHeight} onReset={panel.onResetItemKeyframes} kf={{
@@ -191,6 +217,24 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
           mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])}
           onChange={panel.onItemPropChange}
         />
+      )}
+      {!isCamera && panel.selectedItems.every((entry) => entry.kind !== 'audio' && entry.kind !== 'mosaic') && (
+        <>
+          <LayerAppearanceControl
+            item={item}
+            blendMixed={isMixed(panel, (entry) => entry.transform?.blendMode ?? 'normal')}
+            propMixed={(key) => isMixed(panel, (entry) => entry.props?.[key])}
+            onTransformChange={panel.onItemTransformChange}
+            onPropChange={panel.onItemPropChange}
+          />
+          <CameraBindingControl
+            item={item}
+            timelineItems={panel.timelineItems ?? []}
+            parentMixed={isMixed(panel, (entry) => entry.transform?.parentId ?? '')}
+            parallaxMixed={isMixed(panel, (entry) => clampParallax(entry.transform?.parallax))}
+            onTransformChange={panel.onItemTransformChange}
+          />
+        </>
       )}
     </>
   );
@@ -234,13 +278,15 @@ function MaskTab({ panel, item, playheadLocal }: InspectorContentProps) {
   return <>
       {panel.selectedItems.length > 1 && <p className="cc-region-note">{t('预览画面拖动蒙版请只选中一个片段；右侧参数仍可批量调整。')}</p>}
       <SectionLabel onReset={() => panel.onItemMaskChange(null)} resetDisabled={!item.mask && !isMixed(panel, (entry) => entry.mask?.type ?? 'none')}>{t('蒙版')}</SectionLabel>
-      <MaskControl item={item} mixed={{
+      <MaskControl item={item} assets={panel.projectAssets} mixed={{
         type: isMixed(panel, (entry) => entry.mask?.type ?? 'none'),
         x: isMixed(panel, (entry) => entry.mask?.x ?? 0),
         y: isMixed(panel, (entry) => entry.mask?.y ?? 0),
         width: isMixed(panel, (entry) => entry.mask?.width ?? 1),
         height: isMixed(panel, (entry) => entry.mask?.height ?? 1),
         feather: isMixed(panel, (entry) => entry.mask?.feather ?? 0),
+        cornerRadius: isMixed(panel, (entry) => entry.mask?.cornerRadius ?? 0),
+        invert: isMixed(panel, (entry) => entry.mask?.invert ?? false),
       }} onChange={panel.onItemMaskChange} onReset={panel.onResetItemKeyframes} kf={{
         ...playheadLocal,
         set: panel.onSetItemKeyframe,
@@ -355,6 +401,373 @@ function ClipFades({ panel, item }: Pick<InspectorContentProps, 'panel' | 'item'
       <SectionLabel onReset={() => panel.onItemFadeChange({ fadeInFrames: 0, fadeOutFrames: 0 })} resetDisabled={(item.fadeInFrames ?? 0) === 0 && (item.fadeOutFrames ?? 0) === 0 && !isMixed(panel, (entry) => [entry.fadeInFrames ?? 0, entry.fadeOutFrames ?? 0])}>{t('淡入淡出')}</SectionLabel>
       <FadeControl item={item} mixed={{ fadeInFrames: isMixed(panel, (entry) => entry.fadeInFrames ?? 0), fadeOutFrames: isMixed(panel, (entry) => entry.fadeOutFrames ?? 0) }} fps={panel.fps} onChange={panel.onItemFadeChange} />
     </>;
+}
+
+function LayerAppearanceControl({
+  item,
+  blendMixed,
+  propMixed,
+  onTransformChange,
+  onPropChange,
+}: {
+  item: TimelineItem;
+  blendMixed: boolean;
+  propMixed: (key: string) => boolean;
+  onTransformChange: (patch: { blendMode?: ClipBlendMode }) => void;
+  onPropChange: (key: string, value: unknown) => void;
+}) {
+  const t = useT();
+  const styling = resolveLayerStyling(item);
+  const blendMode = item.transform?.blendMode ?? 'normal';
+  const applyShadowPreset = (presetId: LayerShadowPresetId) => {
+    for (const [key, value] of Object.entries(LAYER_SHADOW_PRESETS[presetId].patch)) {
+      onPropChange(key, value);
+    }
+  };
+  return (
+    <>
+      <SectionLabel
+        onReset={() => {
+          onTransformChange({ blendMode: 'normal' });
+          onPropChange('layerShadowEnabled', false);
+          onPropChange('layerOutlineEnabled', false);
+        }}
+        resetDisabled={blendMode === 'normal' && !styling.shadow.enabled && !styling.outline.enabled && !blendMixed}
+      >
+        {t('混合模式、立体阴影与外描边')}
+      </SectionLabel>
+      <div className="cc-insp-stack">
+        <label className="cc-insp-row">
+          <span className="cc-insp-label">{t('混合模式')}</span>
+          <select
+            className="cc-insp-select"
+            value={blendMixed ? '' : blendMode}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              onTransformChange({ blendMode: e.target.value as ClipBlendMode });
+            }}
+          >
+            {blendMixed && <option value="">{t('混合（不同）')}</option>}
+            {CLIP_BLEND_MODES.map((mode) => (
+              <option key={mode.id} value={mode.id}>{t(mode.label)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="cc-switch-row">
+          <span>{t('立体柔和投影')}</span>
+          <input
+            className="cc-switch"
+            type="checkbox"
+            role="switch"
+            checked={styling.shadow.enabled}
+            onChange={(e) => onPropChange('layerShadowEnabled', e.target.checked)}
+          />
+        </label>
+        {styling.shadow.enabled && (
+          <div className="cc-insp-stack">
+            <div className="cc-insp-row">
+              <span className="cc-insp-label">{t('阴影预设')}</span>
+              <div className="cc-insp-segmented" role="group" aria-label={t('阴影预设')}>
+                {(Object.keys(LAYER_SHADOW_PRESETS) as LayerShadowPresetId[]).map((pid) => (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => applyShadowPreset(pid)}
+                  >
+                    {t(LAYER_SHADOW_PRESETS[pid].label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="cc-insp-row">
+              <span className="cc-insp-label">{t('阴影颜色')}</span>
+              <label className="cc-insp-color-chip">
+                <span>{t('颜色')}</span>
+                <input
+                  type="color"
+                  value={toColorPickerHex(styling.shadow.color, '#000000')}
+                  onChange={(e) => onPropChange('layerShadowColor', e.target.value)}
+                />
+              </label>
+            </div>
+            <SliderRow
+              label={t('阴影透明')}
+              val={styling.shadow.opacity}
+              min={0}
+              max={100}
+              step={1}
+              fmt={`${Math.round(styling.shadow.opacity)}%`}
+              mixed={propMixed('layerShadowOpacity')}
+              onReset={() => onPropChange('layerShadowOpacity', 42)}
+              resetDisabled={Math.abs(styling.shadow.opacity - 42) < 1e-6}
+              onChange={(v) => onPropChange('layerShadowOpacity', v)}
+            />
+            <SliderRow
+              label={t('阴影模糊')}
+              val={styling.shadow.blur}
+              min={0}
+              max={100}
+              step={1}
+              fmt={`${Math.round(styling.shadow.blur)}px`}
+              mixed={propMixed('layerShadowBlur')}
+              onReset={() => onPropChange('layerShadowBlur', 24)}
+              resetDisabled={Math.abs(styling.shadow.blur - 24) < 1e-6}
+              onChange={(v) => onPropChange('layerShadowBlur', v)}
+            />
+            <SliderRow
+              label={t('横向偏移')}
+              val={styling.shadow.offsetX}
+              min={-80}
+              max={80}
+              step={1}
+              fmt={`${Math.round(styling.shadow.offsetX)}px`}
+              mixed={propMixed('layerShadowOffsetX')}
+              onReset={() => onPropChange('layerShadowOffsetX', 0)}
+              resetDisabled={Math.abs(styling.shadow.offsetX) < 1e-6}
+              onChange={(v) => onPropChange('layerShadowOffsetX', v)}
+            />
+            <SliderRow
+              label={t('纵向偏移')}
+              val={styling.shadow.offsetY}
+              min={-80}
+              max={80}
+              step={1}
+              fmt={`${Math.round(styling.shadow.offsetY)}px`}
+              mixed={propMixed('layerShadowOffsetY')}
+              onReset={() => onPropChange('layerShadowOffsetY', 12)}
+              resetDisabled={Math.abs(styling.shadow.offsetY - 12) < 1e-6}
+              onChange={(v) => onPropChange('layerShadowOffsetY', v)}
+            />
+          </div>
+        )}
+        <label className="cc-switch-row">
+          <span>{t('外描边（白边／撕纸边）')}</span>
+          <input
+            className="cc-switch"
+            type="checkbox"
+            role="switch"
+            checked={styling.outline.enabled}
+            onChange={(e) => onPropChange('layerOutlineEnabled', e.target.checked)}
+          />
+        </label>
+        {styling.outline.enabled && (
+          <div className="cc-insp-stack">
+            <div className="cc-insp-row">
+              <span className="cc-insp-label">{t('描边质感')}</span>
+              <div className="cc-insp-segmented" role="group" aria-label={t('描边质感')}>
+                {([
+                  ['solid', '平滑相纸边'],
+                  ['torn-paper', '撕纸毛边'],
+                ] as ReadonlyArray<readonly [LayerOutlineStyle, string]>).map(([styleId, label]) => (
+                  <button
+                    key={styleId}
+                    type="button"
+                    aria-pressed={!propMixed('layerOutlineStyle') && styling.outline.style === styleId}
+                    onClick={() => onPropChange('layerOutlineStyle', styleId)}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="cc-insp-row">
+              <span className="cc-insp-label">{t('描边颜色')}</span>
+              <label className="cc-insp-color-chip">
+                <span>{t('颜色')}</span>
+                <input
+                  type="color"
+                  value={toColorPickerHex(styling.outline.color, '#f8f5ee')}
+                  onChange={(e) => onPropChange('layerOutlineColor', e.target.value)}
+                />
+              </label>
+            </div>
+            <SliderRow
+              label={t('描边宽度')}
+              val={styling.outline.width}
+              min={1}
+              max={40}
+              step={1}
+              fmt={`${Math.round(styling.outline.width)}px`}
+              mixed={propMixed('layerOutlineWidth')}
+              onReset={() => onPropChange('layerOutlineWidth', 8)}
+              resetDisabled={Math.abs(styling.outline.width - 8) < 1e-6}
+              onChange={(v) => onPropChange('layerOutlineWidth', v)}
+            />
+            <SliderRow
+              label={t('描边透明')}
+              val={styling.outline.opacity}
+              min={0}
+              max={100}
+              step={1}
+              fmt={`${Math.round(styling.outline.opacity)}%`}
+              mixed={propMixed('layerOutlineOpacity')}
+              onReset={() => onPropChange('layerOutlineOpacity', 100)}
+              resetDisabled={Math.abs(styling.outline.opacity - 100) < 1e-6}
+              onChange={(v) => onPropChange('layerOutlineOpacity', v)}
+            />
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function VirtualCameraControl({
+  item,
+  onPropChange,
+  onResetKeyframes,
+  onSetKeyframe,
+}: {
+  item: TimelineItem;
+  onPropChange: (key: string, value: unknown) => void;
+  onResetKeyframes: (props: KeyframeProp[]) => void;
+  onSetKeyframe: (prop: KeyframeProp, frame: number, value: number, easing?: KeyframeEasing) => void;
+}) {
+  const t = useT();
+  const scope = resolveCameraScope(item);
+  const currentPreset = typeof item.props?.cameraPreset === 'string' ? item.props.cameraPreset : 'static';
+  const applyPreset = (presetId: string) => {
+    const def = CAMERA_PRESETS[presetId];
+    if (!def) return;
+    onResetKeyframes(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation']);
+    const kfs = def.buildKeyframes(item.durationInFrames);
+    for (const [prop, entries] of Object.entries(kfs)) {
+      if (!Array.isArray(entries)) continue;
+      for (const kf of entries) {
+        onSetKeyframe(prop as KeyframeProp, kf.frame, kf.value, kf.easing);
+      }
+    }
+    onPropChange('cameraPreset', presetId);
+  };
+  return (
+    <>
+      <SectionLabel>{t('虚拟镜头（多图层联动）')}</SectionLabel>
+      <div className="cc-insp-stack">
+        <div className="cc-insp-row">
+          <span className="cc-insp-label">{t('作用范围')}</span>
+          <div className="cc-insp-segmented" role="group" aria-label={t('作用范围')}>
+            {([
+              ['all-below', '下方所有图层'],
+              ['bound', '仅已绑定图层'],
+            ] as ReadonlyArray<readonly [CameraScope, string]>).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={scope === mode}
+                onClick={() => onPropChange('cameraScope', mode)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="cc-insp-row">
+          <span className="cc-insp-label">{t('运镜预设')}</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {CAMERA_PRESET_ORDER.map((presetId) => {
+              const def = CAMERA_PRESETS[presetId]!;
+              return (
+                <button
+                  key={presetId}
+                  type="button"
+                  className="cc-insp-kf-btn"
+                  aria-pressed={currentPreset === presetId}
+                  title={t(def.description)}
+                  onClick={() => applyPreset(presetId)}
+                >
+                  {t(def.label)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function CameraBindingControl({
+  item,
+  timelineItems,
+  parentMixed,
+  parallaxMixed,
+  onTransformChange,
+}: {
+  item: TimelineItem;
+  timelineItems: readonly TimelineItem[];
+  parentMixed?: boolean;
+  parallaxMixed?: boolean;
+  onTransformChange: (patch: ClipTransform) => void;
+}) {
+  const t = useT();
+  const parentId = item.transform?.parentId ?? '';
+  const parallax = clampParallax(item.transform?.parallax);
+  const candidates = timelineItems.filter((entry) => (
+    entry.id !== item.id && entry.kind !== 'audio' && entry.kind !== 'mosaic'
+  ));
+  const sortedCandidates = [...candidates].sort((a, b) => (
+    Number(isVirtualCameraItem(b)) - Number(isVirtualCameraItem(a))
+  ));
+  return (
+    <>
+      <SectionLabel
+        onReset={() => onTransformChange({ parentId: undefined, parallax: 1 })}
+        resetDisabled={!parentId && Math.abs(parallax - 1) < 1e-6}
+      >
+        {t('多图层联动与 2.5D 景深')}
+      </SectionLabel>
+      <div className="cc-insp-stack">
+        <label className="cc-insp-row">
+          <span className="cc-insp-label">{t('绑定父级')}</span>
+          <select
+            className="cc-insp-select"
+            value={parentMixed ? '' : parentId}
+            onChange={(e) => onTransformChange({ parentId: e.target.value || undefined })}
+          >
+            <option value="">{parentMixed ? t('多个值') : t('未绑定（仅受下方全局镜头影响）')}</option>
+            {sortedCandidates.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {isVirtualCameraItem(candidate) ? `🎥 ${candidate.name}` : candidate.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <SliderRow
+          label={t('视差深度')}
+          val={parallax}
+          min={0}
+          max={2}
+          step={0.05}
+          fmt={`${parallax.toFixed(2)}×`}
+          mixed={parallaxMixed}
+          onReset={() => onTransformChange({ parallax: 1 })}
+          resetDisabled={Math.abs(parallax - 1) < 1e-6}
+          onChange={(v) => onTransformChange({ parallax: v })}
+        />
+        <div className="cc-insp-row">
+          <span className="cc-insp-label">{t('景深档位')}</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {([
+              [0, '0 锁定HUD'],
+              [0.8, '0.8 远景'],
+              [1, '1.0 中景'],
+              [1.2, '1.2 前景'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className="cc-insp-kf-btn"
+                aria-pressed={!parallaxMixed && Math.abs(parallax - val) < 1e-4}
+                onClick={() => onTransformChange({ parallax: val })}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function ImageStyleControl({ item, mixed, onChange }: {

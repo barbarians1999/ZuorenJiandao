@@ -27,7 +27,7 @@ const OFFLINE_TOOL_DESCRIPTIONS: Record<string, string> = {
   begin_edit_session: 'Start an offline server draft. approvalMode must be auto; open the editor URL for manual approval.',
   review_edit_session: 'Atomically commit the complete offline draft and return terminal status applied, or write nothing.',
   edit_captions: 'Edit built-in caption template, style, layout, text, manual cues (cue_add/cue_update/cue_remove), import_srt, paste_transcript, source, and language data, with optional skipAvoidance on enable/source_*. preset_* actions require the browser editor.',
-  edit_item: 'Add pool media clips (video/audio/image/gif/svg/motion-graphic), authored text/solid clips (including paperPreset backgrounds and strikeAnimated/refute-strike), builtin transitions (builtin:tr-* including ink-bleed and archival-line-wipe), local explainer templates (library:motion-graphic:zuoren-explainer-*), or run generic clip updates (including sequence, cubicOut/springOut keyframes, and cutout/archivalCard image props)/deletes/slip/pool replacement offline. GL effect, custom tr:* transition, and cloud library motion-graphic/SFX operations require the browser editor.',
+  edit_item: 'Add pool media clips (video/audio/image/gif/svg/motion-graphic), authored text/solid/shape/camera clips (masks: rectangle/ellipse/circle/polygon/image + invert/feather, universal layerShadow*/layerOutline* and transform.blendMode, expoOut/cubicIn/quartInOut/cubicOut/springOut/bezier keyframes, baseline-up/stagger-up/word-stagger/highlighter text entrances, camera rig presets & transform.parentId/parallax), builtin transitions, local explainer templates, or run generic updates/deletes/slip/pool replacement offline.',
 };
 
 const OFFLINE_SESSION_TOOL_NAMES = new Set([

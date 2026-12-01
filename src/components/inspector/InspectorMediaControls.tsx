@@ -9,7 +9,7 @@ import { Icon } from '../icons';
 import { SliderRow } from './InspectorKeyframeControls';
 import type { FadePatch } from './InspectorTypes';
 import { PreviewFidelityStatus } from './PreviewFidelityStatus';
-import { resolveTextStyle, TEXT_STYLE_PRESETS, toColorPickerHex, type TextAnchor } from '../../editor/textStyles';
+import { resolveTextStyle, TEXT_STYLE_PRESETS, TITLE_ANIMATIONS, toColorPickerHex, type TextAnchor } from '../../editor/textStyles';
 import {
   canAdjustItemSpeed,
   fillToNextFailureMessage,
@@ -534,6 +534,41 @@ export function TextControl({ item, mixed, onPropChange }: { item: TimelineItem;
           {range(t('开始时间'), 'strikeStartSec', Number(style.strikeStartSec.toFixed(2)), 0, 15, 0.05, 's', 0.4)}
           {range(t('划过时长'), 'strikeDurationSec', Number(style.strikeDurationSec.toFixed(2)), 0.1, 3, 0.05, 's', 0.35)}
           {range(t('线条粗细'), 'strikeThickness', style.strikeThickness, 2, 24, 1, 'px', 6)}
+        </div>}
+      </div>
+      <div className="cc-insp-collapsible-group">
+        <div className="cc-insp-section">{t('入场遮罩与荧光条高亮')}</div>
+        <label className="cc-insp-row">
+          <span className="cc-insp-label">{t('文字入场')}</span>
+          <select
+            className="cc-insp-select"
+            value={mixed?.('entrance') ? '' : style.entrance}
+            onChange={(e) => onPropChange('entrance', e.target.value)}
+          >
+            {mixed?.('entrance') && <option value="">{t('混合（不同）')}</option>}
+            {TITLE_ANIMATIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {t(opt.label.split('／')[0] ?? opt.label)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cc-switch-row">
+          <span>{t('荧光条横扫高亮')}</span>
+          <input className="cc-switch" type="checkbox" role="switch" checked={style.highlightAnimated} onChange={(e) => onPropChange('highlightAnimated', e.target.checked)} />
+        </label>
+        {style.highlightAnimated && <div className="cc-insp-stack">
+          <div className="cc-insp-row">
+            <span className="cc-insp-label">{t('荧光条色')}</span>
+            <label className="cc-insp-color-chip">
+              <span>{t('高亮色')}</span>
+              <input type="color" value={toColorPickerHex(style.highlightColor, '#f5d547')} onChange={(e) => onPropChange('highlightColor', e.target.value)} />
+            </label>
+          </div>
+          {range(t('透明浓度'), 'highlightOpacity', style.highlightOpacity, 0, 100, 1, '%', 62)}
+          {range(t('条带高度'), 'highlightHeightPct', style.highlightHeightPct, 15, 100, 1, '%', 44)}
+          {range(t('开始时间'), 'highlightStartSec', Number(style.highlightStartSec.toFixed(2)), 0, 15, 0.05, 's', 0.15)}
+          {range(t('横扫时长'), 'highlightDurationSec', Number(style.highlightDurationSec.toFixed(2)), 0.1, 3, 0.05, 's', 0.4)}
         </div>}
       </div>
       <div className="cc-insp-collapsible-group">

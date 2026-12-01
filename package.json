@@ -1,7 +1,7 @@
 {
   "name": "openchatcut",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Local-first video editor with external MCP control for Codex.",
   "license": "AGPL-3.0-or-later",
   "author": "OpenChatCut Contributors",
@@ -75,6 +75,7 @@
     "verify:production-contracts": "node scripts/run-standard-verification.mjs --suite=verify:production-contracts",
     "lint": "oxlint -c config/.oxlintrc.json --ignore-pattern public/mediapipe/** --ignore-pattern public/models/**",
     "preview": "vite preview --config config/vite.config.ts",
+    "render:frames": "tsx scripts/render-frames.mts",
     "desktop:build:main": "esbuild desktop/bootstrap.ts --bundle --platform=node --format=esm --packages=external --external:./app-main.mjs --sourcemap --outfile=desktop-dist/main.mjs && esbuild desktop/main.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=desktop-dist/app-main.mjs && esbuild desktop/native-asr-worker.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=desktop-dist/native-asr-worker.mjs && esbuild desktop/native-semantic-worker.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=desktop-dist/native-semantic-worker.mjs && esbuild desktop/native-clap-worker.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=desktop-dist/native-clap-worker.mjs && esbuild desktop/native-rhythm-worker.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=desktop-dist/native-rhythm-worker.mjs && esbuild desktop/preload.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=desktop-dist/preload.cjs",
     "desktop:dev": "node scripts/dev-profile.mjs --exec npm run desktop:dev:shared",
     "desktop:dev:shared": "npm run desktop:build:main && electron desktop-dist/main.mjs",

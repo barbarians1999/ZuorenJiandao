@@ -1,5 +1,6 @@
 import type {
   ClipFilters,
+  ClipMask,
   ClipTransform,
   ItemKeyframes,
   Keyframe,
@@ -21,6 +22,7 @@ export interface GenericCommands {
   setItemKeyframe: (id: string, prop: KeyframeProp, frame: number, value: number, easing?: Keyframe['easing']) => void;
   setItemFilters: (id: string, patch: ClipFilters) => void;
   setItemTransform: (id: string, patch: ClipTransform) => void;
+  setItemMask?: (id: string, mask: ClipMask | null) => void;
   setItemBackgroundFill: (id: string, enabled: boolean, strength?: number) => void;
   setItemSpeed: (id: string, rate: number) => void;
   setItemDisabled: (id: string, disabled: boolean) => void;
@@ -56,6 +58,7 @@ export function applyGeneric(plan: OpResult, commands: GenericCommands): OpResul
     }
     if (plan.filters !== undefined) commands.setItemFilters(id, plan.filters as ClipFilters);
     if (plan.transform !== undefined) commands.setItemTransform(id, plan.transform as ClipTransform);
+    if ('mask' in plan && commands.setItemMask) commands.setItemMask(id, plan.mask as ClipMask | null);
     if (plan.backgroundFill !== undefined) {
       commands.setItemBackgroundFill(
         id,

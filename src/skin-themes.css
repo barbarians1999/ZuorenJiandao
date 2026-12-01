@@ -57,7 +57,40 @@ html[data-cc-skin-mode='light'] .cc-preview-canvas-status {
   box-shadow: 0 3px 10px rgba(var(--cc-shadow-rgb), 0.14);
 }
 
-/* ── 1. 液态玻璃 (Apple Liquid Glass: quiet graphite/silver panels + frosted floating controls + refractive inspector) ── */
+/* ── 1. 液态玻璃 (iOS 26 / Glisse-inspired Liquid Glass: Snell bezel refraction, diagonal specular rims, interactive spotlight & elastic press) ── */
+html[data-cc-skin-family='liquid-glass'] {
+  --cc-lg-blur: 20px;
+  --cc-lg-clear-blur: 2px;
+  --cc-lg-saturate: 1.75;
+  --cc-lg-gain: 1.07;
+  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel-alt) 68%, transparent);
+  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel-alt) 82%, transparent);
+  --cc-lg-clear-bg: rgba(24, 26, 32, 0.42);
+  --cc-lg-field-bg: rgba(110, 114, 124, 0.24);
+  --cc-lg-field-bg-hover: rgba(136, 140, 152, 0.34);
+  --cc-lg-press-glow: rgba(255, 255, 255, 0.20);
+  --cc-lg-press-glow-mid: rgba(255, 255, 255, 0.06);
+  --cc-lg-drop-shadow: 0 14px 36px rgba(var(--cc-shadow-rgb), 0.38), 0 2px 8px rgba(var(--cc-shadow-rgb), 0.22);
+  --cc-lg-pill-shadow: 0 1px 4px rgba(var(--cc-shadow-rgb), 0.24);
+}
+
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] {
+  --cc-lg-blur: 20px;
+  --cc-lg-clear-blur: 2px;
+  --cc-lg-saturate: 1.92;
+  --cc-lg-gain: 1.02;
+  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel) 66%, transparent);
+  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel) 84%, transparent);
+  --cc-lg-clear-bg: rgba(255, 255, 255, 0.56);
+  --cc-lg-field-bg: rgba(252, 252, 254, 0.68);
+  --cc-lg-field-bg-hover: rgba(255, 255, 255, 0.88);
+  --cc-lg-press-glow: rgba(255, 255, 255, 0.58);
+  --cc-lg-press-glow-mid: rgba(255, 255, 255, 0.20);
+  --cc-lg-drop-shadow: 0 14px 36px rgba(var(--cc-shadow-rgb), 0.14), 0 2px 8px rgba(var(--cc-shadow-rgb), 0.08);
+  --cc-lg-pill-shadow: 0 1px 4px rgba(var(--cc-shadow-rgb), 0.08);
+}
+
+/* Workspace containers (no backdrop-filter on shell/topbar/tool-group to preserve fixed-popover & clip stacking invariants) */
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
   .cc-library-rail,
   .cc-library-content,
@@ -66,15 +99,18 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
 ),
 html[data-cc-skin-family='liquid-glass'] .cc-dashboard :is(.cc-dashboard-primary-actions button, .cc-storage-migration-banner) {
   border-radius: 16px;
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.10);
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.11),
+    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.13),
     0 8px 24px rgba(var(--cc-shadow-rgb), 0.22);
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-storage-migration-banner {
-  background: color-mix(in srgb, var(--cc-panel-alt) 82%, transparent) !important;
-  backdrop-filter: blur(18px) saturate(165%);
+  background-color: var(--cc-lg-popover-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 34%, transparent 68%, rgba(255, 255, 255, 0.06) 100%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
+  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate));
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-storage-migration-primary {
@@ -98,7 +134,7 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-right-panel-shell 
   border-radius: 16px;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.12);
   background:
-    linear-gradient(180deg, rgba(var(--cc-ink-rgb), 0.055) 0%, transparent 28%),
+    linear-gradient(145deg, rgba(var(--cc-ink-rgb), 0.06) 0%, transparent 28%, transparent 74%, rgba(var(--cc-ink-rgb), 0.03) 100%),
     color-mix(in srgb, var(--cc-panel) 94%, transparent);
   box-shadow:
     inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.16),
@@ -121,7 +157,7 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
   .cc-insp-segmented,
   .cc-caption-workspace-tabs
 ) {
-  background: rgba(var(--cc-shadow-rgb), 0.32);
+  background: rgba(var(--cc-shadow-rgb), 0.30);
   border: 1px solid rgba(var(--cc-ink-rgb), 0.10);
   box-shadow:
     inset 0 1px 2px rgba(var(--cc-shadow-rgb), 0.24),
@@ -137,14 +173,14 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
 ) {
   background: linear-gradient(
     180deg,
-    rgba(var(--cc-ink-rgb), 0.19) 0%,
+    rgba(var(--cc-ink-rgb), 0.20) 0%,
     rgba(var(--cc-ink-rgb), 0.11) 100%
   ) !important;
   color: var(--cc-text-strong) !important;
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.17) !important;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.18) !important;
   box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.28),
-    0 2px 6px rgba(var(--cc-shadow-rgb), 0.28) !important;
+    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.30),
+    0 2px 6px rgba(var(--cc-shadow-rgb), 0.26) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
@@ -214,15 +250,14 @@ html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-header-acti
   .cc-skin-picker-trigger,
   .cc-topbar-icon-button
 ) {
-  background: linear-gradient(
-    180deg,
-    rgba(var(--cc-ink-rgb), 0.085) 0%,
-    rgba(var(--cc-ink-rgb), 0.03) 100%
-  ) !important;
+  background-color: var(--cc-lg-field-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, transparent 45%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.13) !important;
   box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.20),
-    0 1px 4px rgba(var(--cc-shadow-rgb), 0.20) !important;
+    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.22),
+    var(--cc-lg-pill-shadow) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-utility-cluster {
@@ -231,7 +266,8 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-utility-clu
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-utility-cluster :is(.cc-utilities-trigger, .cc-topbar-icon-button) {
-  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
@@ -242,9 +278,8 @@ html[data-cc-skin-family='liquid-glass'] :is(.cc-editor-shell, .cc-dashboard) :i
   .cc-topbar-icon-button,
   .cc-skin-picker-trigger
 ):hover:not(:disabled) {
-  background: rgba(var(--cc-ink-rgb), 0.13) !important;
-  border-color: rgba(var(--cc-ink-rgb), 0.20) !important;
-  box-shadow: inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.24) !important;
+  background-color: var(--cc-lg-field-bg-hover) !important;
+  border-color: rgba(var(--cc-ink-rgb), 0.22) !important;
   color: var(--cc-text-strong) !important;
 }
 
@@ -296,16 +331,15 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
   .cc-timeline-play-button,
   .cc-preview-play-button
 ) {
-  background: linear-gradient(
-    180deg,
-    rgba(var(--cc-ink-rgb), 0.16) 0%,
-    rgba(var(--cc-ink-rgb), 0.08) 100%
-  ) !important;
+  background-color: var(--cc-lg-field-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, transparent 50%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.18) !important;
   color: var(--cc-text-strong) !important;
   box-shadow:
     inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.28),
-    0 2px 8px rgba(var(--cc-shadow-rgb), 0.26) !important;
+    0 2px 8px rgba(var(--cc-shadow-rgb), 0.24) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-timeline-clip.is-selected {
@@ -336,6 +370,82 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-preview-monitor-ba
   box-shadow: none;
 }
 
+/* Regular frosted + Snell-refracted floating menus, popovers, tooltips & toasts */
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-utilities-popover,
+  .cc-skin-picker-popover,
+  .cc-track-create-menu,
+  .cc-media-popover,
+  .cc-clip-context-menu,
+  .cc-caption-cue-menu,
+  .cc-caption-style-menu,
+  [popover].cc-popover-menu,
+  .cc-tooltip-layer,
+  .cc-app-toast,
+  .cc-semantic-panel,
+  .cc-music-analysis-popover
+) {
+  background-color: var(--cc-lg-popover-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 32%, transparent 68%, rgba(255, 255, 255, 0.08) 100%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
+  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.18),
+    var(--cc-lg-drop-shadow) !important;
+}
+
+/* Form-dense dialogs keep slightly higher opacity for legibility while retaining bezel refraction & diagonal specular rim */
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-modal,
+  .cc-settings-readable,
+  .cc-export-panel,
+  .cc-shortcuts-dialog > div,
+  .cc-window-close-dialog,
+  .cc-scene-dialog,
+  .cc-tracking-dialog,
+  .cc-font-dialog
+) {
+  background-color: var(--cc-lg-dialog-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 30%, transparent 70%, rgba(255, 255, 255, 0.07) 100%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
+  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.15) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.16),
+    var(--cc-lg-drop-shadow) !important;
+}
+
+/* Clear refractive glass over live preview video */
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-preview-canvas-status,
+  .cc-preview-shuttle-badge,
+  .cc-preview-transform-hud,
+  .cc-preview-source-pill
+) {
+  background-color: var(--cc-lg-clear-bg) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0%, transparent 40%, transparent 65%, rgba(255, 255, 255, 0.14) 100%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
+  backdrop-filter: blur(var(--cc-lg-clear-blur)) var(--cc-lg-filter, brightness(1)) saturate(1.85) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 999px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 4px 14px rgba(var(--cc-shadow-rgb), 0.26) !important;
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-preview-canvas-status.is-offline {
+  border-radius: 12px !important;
+}
+
+/* When the canvas-drawn diagonal or along specular rim map is active, avoid double borders */
+html[data-cc-skin-family='liquid-glass'] [data-cc-lg-rim='1']:not(.cc-topbar-export):not(.cc-timeline-tool-button[aria-pressed='true']) {
+  border-color: transparent !important;
+}
+
 html[data-cc-skin-family='liquid-glass'] :is(
   .cc-utilities-popover,
   .cc-skin-picker-popover,
@@ -356,18 +466,61 @@ html[data-cc-skin-family='liquid-glass'] :is(
   .cc-window-close-dialog,
   .cc-scene-dialog,
   .cc-tracking-dialog,
-  .cc-font-dialog
-) {
-  background: color-mix(in srgb, var(--cc-panel-alt) 84%, transparent) !important;
-  backdrop-filter: blur(28px) saturate(175%);
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.16) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.18),
-    0 14px 36px rgba(var(--cc-shadow-rgb), 0.28) !important;
+  .cc-font-dialog,
+  .cc-storage-migration-banner,
+  .cc-preview-canvas-status,
+  .cc-preview-shuttle-badge,
+  .cc-preview-transform-hud,
+  .cc-preview-source-pill
+)[data-cc-lg-rim='1'] {
+  box-shadow: var(--cc-lg-drop-shadow) !important;
+}
+
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-topbar-home,
+  .cc-utilities-trigger,
+  .cc-skin-picker-trigger,
+  .cc-timeline-play-button,
+  .cc-preview-play-button,
+  .cc-dashboard-primary-actions button,
+  .cc-storage-migration-primary
+)[data-cc-lg-rim='1'] {
+  box-shadow: var(--cc-lg-pill-shadow) !important;
+}
+
+/* Skin picker popover inner glass calibration */
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-popover {
+  border-radius: 18px !important;
+  padding: 10px;
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-mode-group {
+  background: rgba(var(--cc-shadow-rgb), 0.22);
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.10);
+  box-shadow: inset 0 1px 2px rgba(var(--cc-shadow-rgb), 0.18);
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-mode-btn.is-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.12));
+  color: var(--cc-text-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 4px rgba(var(--cc-shadow-rgb), 0.22);
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-option {
+  border-radius: 12px;
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-option:hover {
+  background: rgba(var(--cc-ink-rgb), 0.08);
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-option.is-active {
+  background: rgba(var(--cc-accent-rgb), 0.16);
+  box-shadow: inset 0 0 0 1px rgba(var(--cc-accent-rgb), 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-tooltip-layer {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-app-toast {
@@ -381,46 +534,134 @@ html[data-cc-skin-family='liquid-glass'] :is(
   .cc-tracking-dialog,
   .cc-font-dialog
 ) {
-  border-radius: 18px !important;
+  border-radius: 20px !important;
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-export {
   border-radius: 999px !important;
-  background: color-mix(in srgb, var(--cc-heading-bg) 90%, var(--cc-panel)) !important;
+  background-color: color-mix(in srgb, var(--cc-heading-bg) 90%, var(--cc-panel)) !important;
+  background-image: var(--cc-lg-rim, linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, transparent 55%)) !important;
+  background-size: 100% 100% !important;
+  background-origin: border-box !important;
   color: var(--cc-heading-ink) !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.22) !important;
   box-shadow:
     inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.34),
-    0 2px 8px rgba(var(--cc-shadow-rgb), 0.32) !important;
+    0 2px 10px rgba(var(--cc-accent-rgb), 0.32) !important;
 }
 
+/* Interactive pointer-tracking spotlight & elastic press feel (uses ::before so .cc-tip::after stays intact) */
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-topbar-home,
+  .cc-utilities-trigger,
+  .cc-skin-picker-trigger,
+  .cc-topbar-export,
+  .cc-editor-settings-entry .cc-topbar-icon-button,
+  .cc-dashboard-header-actions .cc-topbar-icon-button,
+  .cc-timeline-play-button,
+  .cc-preview-play-button,
+  .cc-right-panel-tabs button,
+  .cc-insp-tabs button,
+  .cc-insp-segmented button,
+  .cc-caption-workspace-tabs button,
+  .cc-timeline-tabs > div,
+  .cc-library-tool,
+  .cc-dashboard-primary-actions button,
+  .cc-storage-migration-primary
+) {
+  position: relative;
+  scale: var(--cc-lg-sx, 1) var(--cc-lg-sy, 1);
+  translate: var(--cc-lg-tx, 0px) var(--cc-lg-ty, 0px);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 140ms ease,
+    box-shadow 160ms ease,
+    scale 300ms cubic-bezier(0.22, 1.4, 0.36, 1),
+    translate 300ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+html[data-cc-skin-family='liquid-glass'] :is(
+  .cc-topbar-home,
+  .cc-utilities-trigger,
+  .cc-skin-picker-trigger,
+  .cc-topbar-export,
+  .cc-editor-settings-entry .cc-topbar-icon-button,
+  .cc-dashboard-header-actions .cc-topbar-icon-button,
+  .cc-timeline-play-button,
+  .cc-preview-play-button,
+  .cc-right-panel-tabs button,
+  .cc-insp-tabs button,
+  .cc-insp-segmented button,
+  .cc-caption-workspace-tabs button,
+  .cc-timeline-tabs > div,
+  .cc-library-tool,
+  .cc-dashboard-primary-actions button,
+  .cc-storage-migration-primary
+)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle 140px at var(--cc-lg-x, 50%) var(--cc-lg-y, 50%),
+    var(--cc-lg-press-glow),
+    var(--cc-lg-press-glow-mid) 52%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+html[data-cc-skin-family='liquid-glass'] [data-cc-lg-pressed='1'] {
+  transition-duration: 0ms, 0ms, 0ms, 0ms, 45ms, 45ms !important;
+}
+
+html[data-cc-skin-family='liquid-glass'] [data-cc-lg-pressed='1']::before {
+  opacity: 1;
+  transition-duration: 0ms !important;
+}
+
+/* Switches & sliders: luminous capsule thumbs */
 html[data-cc-skin-family='liquid-glass'] .cc-switch {
   border: 1px solid rgba(var(--cc-ink-rgb), 0.14);
   box-shadow: inset 0 1px 2px rgba(var(--cc-shadow-rgb), 0.16);
 }
 
+html[data-cc-skin-family='liquid-glass'] .cc-switch::after {
+  background: linear-gradient(180deg, #ffffff 0%, #eaedf3 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1.5px 4px rgba(var(--cc-shadow-rgb), 0.36);
+}
+
+html[data-cc-skin-family='liquid-glass'] .cc-switch:checked::after {
+  background: linear-gradient(180deg, #ffffff 0%, #f2f6fc 100%);
+}
+
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(.cc-insp-range, .cc-timeline-zoom)::-webkit-slider-thumb {
-  width: 20px;
-  height: 12px;
-  margin-top: -4px;
+  width: 22px;
+  height: 13px;
+  margin-top: -4.5px;
   border-radius: 999px;
   background: linear-gradient(
     180deg,
-    var(--cc-text-strong),
-    color-mix(in srgb, var(--cc-text-strong) 84%, var(--cc-panel))
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(232, 238, 248, 0.86) 100%
   );
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.38);
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.34);
   box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.45),
-    0 2px 6px rgba(var(--cc-shadow-rgb), 0.35);
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 6px rgba(var(--cc-shadow-rgb), 0.34);
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(.cc-insp-range, .cc-timeline-zoom)::-moz-range-thumb {
-  width: 20px;
-  height: 12px;
+  width: 22px;
+  height: 13px;
   border-radius: 999px;
-  background: var(--cc-text-strong);
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.38);
+  background: #ffffff;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.34);
 }
 
 /* Liquid Glass · Light Mode specular rim & luminous frost */
@@ -433,17 +674,17 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-dashboard :is(.cc-dashboard-primary-actions button, .cc-project-grid, .cc-storage-migration-banner) {
   border-color: rgba(var(--cc-ink-rgb), 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
     0 4px 16px rgba(var(--cc-shadow-rgb), 0.08);
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell .cc-right-panel-shell {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.35) 36%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.36) 34%, transparent 72%),
     color-mix(in srgb, var(--cc-panel) 84%, transparent);
   border-color: rgba(var(--cc-ink-rgb), 0.10);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 8px 24px rgba(var(--cc-shadow-rgb), 0.09);
 }
 
@@ -466,15 +707,11 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-dashboar
   .cc-skin-picker-trigger,
   .cc-topbar-icon-button
 ) {
-  background: linear-gradient(
-    180deg,
-    rgba(var(--cc-ink-rgb), 0.045) 0%,
-    rgba(var(--cc-ink-rgb), 0.02) 100%
-  ) !important;
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.11) !important;
+  background-color: var(--cc-lg-field-bg) !important;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.10) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 1px 3px rgba(var(--cc-shadow-rgb), 0.06) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    var(--cc-lg-pill-shadow) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] :is(.cc-editor-shell, .cc-dashboard) :is(
@@ -483,18 +720,16 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] :is(.cc-edit
   .cc-topbar-icon-button,
   .cc-skin-picker-trigger
 ):hover:not(:disabled) {
-  background: rgba(var(--cc-ink-rgb), 0.075) !important;
+  background-color: var(--cc-lg-field-bg-hover) !important;
   border-color: rgba(var(--cc-ink-rgb), 0.16) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 2px 6px rgba(var(--cc-shadow-rgb), 0.10) !important;
+  color: var(--cc-text-strong) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell .cc-topbar-export {
-  border-color: rgba(255, 255, 255, 0.35) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 2px 8px rgba(var(--cc-accent-rgb), 0.24) !important;
+    0 2px 10px rgba(var(--cc-accent-rgb), 0.24) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(
@@ -503,7 +738,7 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
   .cc-timeline-play-button,
   .cc-preview-play-button
 ) {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 248, 252, 0.88)) !important;
+  background-color: rgba(255, 255, 255, 0.90) !important;
   color: var(--cc-text-strong) !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.10) !important;
   box-shadow:
@@ -598,39 +833,102 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
     0 3px 10px rgba(var(--cc-shadow-rgb), 0.07);
 }
 
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-skin-picker-mode-group {
+  background: rgba(118, 118, 128, 0.12);
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.05);
+}
+
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-skin-picker-mode-btn.is-active {
+  background: #ffffff;
+  color: var(--cc-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-skin-picker-option:hover {
+  background: rgba(0, 0, 0, 0.045);
+}
+
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-skin-picker-option.is-active {
+  background: rgba(var(--cc-accent-rgb), 0.10);
+  box-shadow: inset 0 0 0 1px rgba(var(--cc-accent-rgb), 0.55) !important;
+}
+
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] :is(
-  .cc-utilities-popover,
-  .cc-skin-picker-popover,
-  .cc-track-create-menu,
-  .cc-media-popover,
-  .cc-clip-context-menu,
-  .cc-caption-cue-menu,
-  .cc-caption-style-menu,
-  [popover].cc-popover-menu,
-  .cc-tooltip-layer,
-  .cc-app-toast,
-  .cc-semantic-panel,
-  .cc-music-analysis-popover,
-  .cc-modal,
-  .cc-settings-readable,
-  .cc-export-panel,
-  .cc-shortcuts-dialog > div,
-  .cc-window-close-dialog,
-  .cc-scene-dialog,
-  .cc-tracking-dialog,
-  .cc-font-dialog
+  .cc-preview-canvas-status,
+  .cc-preview-shuttle-badge,
+  .cc-preview-transform-hud,
+  .cc-preview-source-pill
 ) {
-  background: color-mix(in srgb, var(--cc-panel) 88%, transparent) !important;
-  border-color: rgba(var(--cc-ink-rgb), 0.12) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 12px 32px rgba(var(--cc-shadow-rgb), 0.12) !important;
+  border-color: rgba(var(--cc-ink-rgb), 0.14) !important;
+  color: var(--cc-text-strong) !important;
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(.cc-insp-range, .cc-timeline-zoom)::-webkit-slider-thumb {
   background: #ffffff;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.22);
   box-shadow: 0 1px 4px rgba(var(--cc-shadow-rgb), 0.24);
+}
+
+/* Accessibility fallbacks for Liquid Glass */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-cc-skin-family='liquid-glass'] :is(
+    .cc-utilities-popover,
+    .cc-skin-picker-popover,
+    .cc-track-create-menu,
+    .cc-media-popover,
+    .cc-clip-context-menu,
+    .cc-caption-cue-menu,
+    .cc-caption-style-menu,
+    [popover].cc-popover-menu,
+    .cc-tooltip-layer,
+    .cc-app-toast,
+    .cc-semantic-panel,
+    .cc-music-analysis-popover,
+    .cc-modal,
+    .cc-settings-readable,
+    .cc-export-panel,
+    .cc-shortcuts-dialog > div,
+    .cc-window-close-dialog,
+    .cc-scene-dialog,
+    .cc-tracking-dialog,
+    .cc-font-dialog,
+    .cc-storage-migration-banner,
+    .cc-preview-canvas-status,
+    .cc-preview-shuttle-badge,
+    .cc-preview-transform-hud,
+    .cc-preview-source-pill
+  ) {
+    background-color: var(--cc-panel-alt) !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    border-color: var(--cc-border-light) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-cc-skin-family='liquid-glass'] :is(
+    .cc-topbar-home,
+    .cc-utilities-trigger,
+    .cc-skin-picker-trigger,
+    .cc-topbar-export,
+    .cc-editor-settings-entry .cc-topbar-icon-button,
+    .cc-dashboard-header-actions .cc-topbar-icon-button,
+    .cc-timeline-play-button,
+    .cc-preview-play-button,
+    .cc-right-panel-tabs button,
+    .cc-insp-tabs button,
+    .cc-insp-segmented button,
+    .cc-caption-workspace-tabs button,
+    .cc-timeline-tabs > div,
+    .cc-library-tool,
+    .cc-dashboard-primary-actions button,
+    .cc-storage-migration-primary
+  ) {
+    scale: 1 1 !important;
+    translate: 0px 0px !important;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+  }
 }
 
 /* ── 2. 构成主义 (Constructivism: strict 0px planar geometry, bold structural rules, zero shadows, 90° block sliders) ── */
