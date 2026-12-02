@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   deleteStoredEntry,
   getStoredEntry,
-  readStore,
   setStoredEntry,
 } from '../plugins/project-store.ts';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
@@ -57,8 +56,8 @@ function emptyProject(args: Record<string, unknown>): unknown {
 }
 
 export async function listExternalProjects(includeDeleted = false): Promise<ExternalProjectMeta[]> {
-  const store = await readStore();
-  return projectMetas(store.entries.projects)
+  const entry = await getStoredEntry('projects');
+  return projectMetas(entry.found ? entry.value : [])
     .filter((project) => includeDeleted || !project.deletedAt)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }

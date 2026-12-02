@@ -39,6 +39,16 @@ export interface SQLiteMigrationStatus {
 }
 
 let database: DatabaseSync | null = null;
+type KvStatements = {
+  read: ReturnType<DatabaseSync['prepare']>;
+  has: ReturnType<DatabaseSync['prepare']>;
+  write: ReturnType<DatabaseSync['prepare']>;
+  del: ReturnType<DatabaseSync['prepare']>;
+  allKeys: ReturnType<DatabaseSync['prepare']>;
+  keysByRange: ReturnType<DatabaseSync['prepare']>;
+  entriesByRange: ReturnType<DatabaseSync['prepare']>;
+};
+let kvStatements: KvStatements | null = null;
 let databaseHadKvTableAtOpen = false;
 let migrationTail: Promise<void> = Promise.resolve();
 let processPhase: SQLiteMigrationPhase = 'legacy';
@@ -78,6 +88,8 @@ function openDatabase(): DatabaseSync {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA cache_size = -32000;
+    PRAGMA temp_store = MEMORY;
     CREATE TABLE IF NOT EXISTS kv (
       k TEXT PRIMARY KEY,
       v TEXT NOT NULL
@@ -85,6 +97,25 @@ function openDatabase(): DatabaseSync {
   `);
   database = db;
   return db;
+}
+
+function statements(): KvStatements {
+  const db = openDatabase();
+  if (kvStatements) return kvStatements;
+  kvStatements = {
+    read: db.prepare('SELECT v FROM kv WHERE k = ?'),
+    has: db.prepare('SELECT 1 FROM kv WHERE k = ? LIMIT 1'),
+    write: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
+    del: db.prepare('DELETE FROM kv WHERE k = ?'),
+    allKeys: db.prepare('SELECT k FROM kv'),
+    keysByRange: db.prepare('SELECT k FROM kv WHERE k >= ? AND k < ?'),
+    entriesByRange: db.prepare('SELECT k, v FROM kv WHERE k >= ? AND k < ?'),
+  };
+  return kvStatements;
+}
+
+function prefixUpperBound(prefix: string): string {
+  return prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
 }
 
 function authoritativeReceipt(): ImportReceipt | null {
@@ -297,6 +328,7 @@ export function sqliteMigrationStatus(): SQLiteMigrationStatus {
 
 /** Close the connection and reset process state (verifier/profile isolation). */
 export function resetSqliteStoreForTests(): void {
+  kvStatements = null;
   database?.close();
   database = null;
   databaseHadKvTableAtOpen = false;
@@ -356,9 +388,29 @@ export async function sqliteReadAll(): Promise<Record<string, unknown>> {
   return entries;
 }
 
+/** Key-only scan (never reads `v` blobs or parses JSON). */
+export async function sqliteListKeys(prefix?: string): Promise<string[]> {
+  const s = statements();
+  const rows = (prefix
+    ? s.keysByRange.all(prefix, prefixUpperBound(prefix))
+    : s.allKeys.all()) as Array<{ k: string }>;
+  return rows.map((row) => row.k);
+}
+
+/** Prefix-filtered read using PRIMARY KEY range scan on `k`. */
+export async function sqliteReadByPrefix(prefix: string): Promise<Record<string, unknown>> {
+  const rows = statements().entriesByRange.all(prefix, prefixUpperBound(prefix)) as Array<{
+    k: string;
+    v: string;
+  }>;
+  const entries: Record<string, unknown> = {};
+  for (const row of rows) entries[row.k] = decode(row.v);
+  return entries;
+}
+
 /** Single key read (equivalent of readEntryFile). */
 export async function sqliteReadEntry(key: string): Promise<StoredEntryValue> {
-  const row = openDatabase().prepare('SELECT v FROM kv WHERE k = ?').get(key) as
+  const row = statements().read.get(key) as
     | { v: string }
     | undefined;
   return row ? { found: true, value: decode(row.v) } : { found: false };
@@ -366,12 +418,12 @@ export async function sqliteReadEntry(key: string): Promise<StoredEntryValue> {
 
 /** Lightweight existence check without JSON.parse. */
 export function sqliteHasEntry(key: string): boolean {
-  return openDatabase().prepare('SELECT 1 FROM kv WHERE k = ? LIMIT 1').get(key) !== undefined;
+  return statements().has.get(key) !== undefined;
 }
 
 /** Raw JSON string read without JSON.parse (for hash/cache checks). */
 export function sqliteReadRawEntry(key: string): string | null {
-  const row = openDatabase().prepare('SELECT v FROM kv WHERE k = ?').get(key) as
+  const row = statements().read.get(key) as
     | { v: string }
     | undefined;
   return row ? row.v : null;
@@ -379,9 +431,7 @@ export function sqliteReadRawEntry(key: string): string | null {
 
 /** Single key write (equivalent of writeStoredEntry). */
 export async function sqliteWriteEntry(key: string, value: unknown): Promise<void> {
-  openDatabase()
-    .prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
-    .run(key, encode(value));
+  statements().write.run(key, encode(value));
 }
 
 /** Full replace in one transaction (equivalent of writeEntries). */
@@ -402,7 +452,7 @@ export async function sqliteWriteAll(entries: Record<string, unknown>): Promise<
 
 /** Single key delete (equivalent of durableRemove(entryPath)). */
 export async function sqliteDeleteEntry(key: string): Promise<void> {
-  openDatabase().prepare('DELETE FROM kv WHERE k = ?').run(key);
+  statements().del.run(key);
 }
 
 /** Remove every key whose parsed owning project id matches exactly. */

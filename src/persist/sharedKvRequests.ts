@@ -23,6 +23,21 @@ export async function requestSnapshot(): Promise<StoreSnapshot> {
   return value;
 }
 
+export async function requestKeys(prefix?: string): Promise<string[] | null> {
+  const value = await requestProjectStore(prefix ? { operation: 'keys', prefix } : { operation: 'keys' });
+  if (!isRecord(value) || !('keys' in value)) return null;
+  const candidate = value.keys;
+  if (!Array.isArray(candidate) || !candidate.every((k): k is string => typeof k === 'string')) {
+    return null;
+  }
+  return candidate;
+}
+
+export async function requestEntriesByPrefix(prefix: string): Promise<StoreSnapshot | null> {
+  const value = await requestProjectStore({ operation: 'entries-by-prefix', prefix });
+  return validSnapshot(value) ? value : null;
+}
+
 export async function requestMerge(
   entries: Record<string, unknown>, documentKeys: readonly string[] = [],
 ): Promise<StoreSnapshot> {

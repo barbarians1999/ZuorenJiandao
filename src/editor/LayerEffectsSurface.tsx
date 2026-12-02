@@ -2,6 +2,8 @@ import { useId, type ReactNode } from 'react';
 import { AbsoluteFill } from 'remotion';
 import type { TimelineItem } from './types';
 import { layerColorWithOpacity, resolveLayerStyling } from './layerStyling';
+import { buildTextStrokeFilterModel } from './textStroke';
+import { CircularDilationPrimitives } from './TextStrokeFilterDefs';
 
 /**
  * Outer compositing surface applied AFTER clipping masks so that soft 3D drop
@@ -41,10 +43,17 @@ export function LayerEffectsSurface({ item, width, height, children }: {
 
   const tornEdge = styling.outline.style === 'torn-paper';
   const outlineAlpha = Number((styling.outline.opacity / 100).toFixed(3));
+  const outlineModel = styling.outline.enabled
+    ? buildTextStrokeFilterModel({
+        widthPx: styling.outline.width,
+        color: styling.outline.color,
+        opacity: outlineAlpha,
+      })
+    : null;
 
   return (
     <>
-      {styling.outline.enabled && (
+      {outlineModel && (
         <svg aria-hidden width={0} height={0} style={{ position: 'absolute', pointerEvents: 'none' }}>
           <defs>
             <filter
@@ -56,12 +65,7 @@ export function LayerEffectsSurface({ item, width, height, children }: {
               height={canvasHeight + pad * 2}
               colorInterpolationFilters="sRGB"
             >
-              <feMorphology
-                in="SourceAlpha"
-                operator="dilate"
-                radius={styling.outline.width}
-                result="dilated"
-              />
+              <CircularDilationPrimitives model={outlineModel} resultName="dilated" />
               {tornEdge && (
                 <>
                   <feTurbulence

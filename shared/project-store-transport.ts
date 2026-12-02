@@ -35,6 +35,8 @@ export interface ProjectDocumentMutationResponse extends ProjectStoreMutationRes
 
 export type ProjectStoreRequest =
   | { operation: 'snapshot' }
+  | { operation: 'keys'; prefix?: string }
+  | { operation: 'entries-by-prefix'; prefix: string }
   | { operation: 'entry'; key: string }
   | { operation: 'merge'; entries: Record<string, unknown> }
   | { operation: 'set'; key: string; value: unknown }
@@ -118,6 +120,7 @@ export type ProjectStoreRequest =
 
 export type ProjectStoreResponse =
   | { version: 1; entries: Record<string, unknown> }
+  | { keys: string[] }
   | { found: boolean; value?: unknown }
   | { ok: true }
   | ProjectStoreMutationResponse

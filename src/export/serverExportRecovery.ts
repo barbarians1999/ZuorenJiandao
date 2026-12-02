@@ -353,11 +353,19 @@ function legacyDeletePending(record: PersistedServerExportJob): boolean {
 async function readRemoteRecoverySnapshot(): Promise<RemoteRecoverySnapshot> {
   if (!projectStoreRemoteAvailable()) return { active: new Map(), known: new Set(), reachable: false };
   try {
-    const response = await requestProjectStore({ operation: 'snapshot' });
+    let response = await requestProjectStore({ operation: 'entries-by-prefix', prefix: REMOTE_PREFIX });
+    const hasEntries = response
+      && typeof response === 'object'
+      && 'entries' in response
+      && response.entries !== null
+      && typeof response.entries === 'object';
+    if (!hasEntries) {
+      response = await requestProjectStore({ operation: 'snapshot' });
+    }
     const snapshot = response as { version: 1; entries: Record<string, unknown> };
     const active = new Map<string, PersistedServerExportJob>();
     const known = new Set<string>();
-    for (const [key, value] of Object.entries(snapshot.entries)) {
+    for (const [key, value] of Object.entries(snapshot.entries ?? {})) {
       if (!key.startsWith(REMOTE_PREFIX)) continue;
       const renderId = key.slice(REMOTE_PREFIX.length);
       known.add(renderId);

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isProjectStoreEntries,
   isProjectStoreKey,
+  isProjectStoreKeyPrefix,
   isProjectStoreRequest,
 } from '../shared/project-store-validation.ts';
 import type {
@@ -25,6 +26,8 @@ export interface ProjectStoreHttpOperations {
   mergeEntries(entries: Record<string, unknown>): Promise<{ entries: Record<string, unknown> }>;
   purgeProject(projectId: string): Promise<void>;
   readSnapshot(): Promise<ProjectStoreResponse>;
+  listKeys(prefix?: string): Promise<{ keys: string[] }>;
+  readByPrefix(prefix: string): Promise<ProjectStoreResponse>;
   setEntry(key: string, value: unknown): Promise<void>;
   rotateAgentSession(projectId: string): Promise<ProjectStoreMutationResponse>;
   updateAgentRunLease(
@@ -83,6 +86,18 @@ async function handleGet(
   if (req.method !== 'GET') return false;
   if (req.url === '/' || req.url === '') {
     sendProjectStoreJson(res, 200, await operations.readSnapshot());
+    return true;
+  }
+  if (req.url === '/keys' || req.url?.startsWith('/keys?')) {
+    const rawPrefix = new URL(req.url ?? '', 'http://localhost').searchParams.get('prefix');
+    if (rawPrefix !== null && !isProjectStoreKeyPrefix(rawPrefix)) throw new Error('invalid key prefix');
+    sendProjectStoreJson(res, 200, await operations.listKeys(rawPrefix ?? undefined));
+    return true;
+  }
+  if (req.url?.startsWith('/entries?')) {
+    const prefix = new URL(req.url ?? '', 'http://localhost').searchParams.get('prefix');
+    if (!isProjectStoreKeyPrefix(prefix)) throw new Error('invalid key prefix');
+    sendProjectStoreJson(res, 200, await operations.readByPrefix(prefix));
     return true;
   }
   if (!req.url?.startsWith('/entry?')) return false;

@@ -3,7 +3,7 @@ import { sourceRevisionOf } from '../../editor/mediaSourceRevision';
 import type { MediaAsset } from '../../editor/types';
 import { areModelPacksInstalled } from '../../../shared/model-packs';
 import { musicAnalysisStatus, subscribeMusicAnalysis } from './jobs';
-import { loadMusicAnalysisForAsset } from './store';
+import { loadMusicAnalysesForAssets } from './store';
 import type { MusicAnalysisStatus } from './types';
 
 const MUSIC_PACK_IDS = ['rhythm-lite', 'music-semantics-lite'] as const;
@@ -84,7 +84,7 @@ function useMusicJobStatuses(assets: readonly MediaAsset[]): Map<string, MusicAn
 
 function useCachedMusicAnalyses(
   assets: readonly MediaAsset[],
-  setCached: (id: string, key: string, status: MusicAnalysisStatus) => void,
+  setCachedBatch: (entries: Array<{ id: string; key: string; status: MusicAnalysisStatus }>) => void,
 ): void {
   const loaded = useRef(new Map<string, string>());
   const mounted = useRef(true);
@@ -95,18 +95,25 @@ function useCachedMusicAnalyses(
   useEffect(() => {
     const present = new Set(assets.map((asset) => asset.id));
     for (const id of loaded.current.keys()) if (!present.has(id)) loaded.current.delete(id);
+    const toLoad: Array<{ asset: MediaAsset; key: string }> = [];
     for (const asset of assets) {
       const key = sourceKey(asset);
       if (loaded.current.get(asset.id) === key) continue;
       loaded.current.set(asset.id, key);
-      setCached(asset.id, key, { state: 'idle' });
-      void loadMusicAnalysisForAsset(asset).then((analysis) => {
-        if (mounted.current && analysis && loaded.current.get(asset.id) === key) {
-          setCached(asset.id, key, { state: 'ready', analysis });
-        }
-      });
+      toLoad.push({ asset, key });
     }
-  }, [assets, setCached]);
+    if (!toLoad.length) return;
+    void loadMusicAnalysesForAssets(toLoad.map((entry) => entry.asset)).then((analyses) => {
+      if (!mounted.current) return;
+      const batch: Array<{ id: string; key: string; status: MusicAnalysisStatus }> = [];
+      for (const { asset, key } of toLoad) {
+        if (loaded.current.get(asset.id) !== key) continue;
+        const analysis = analyses.get(asset.id);
+        batch.push({ id: asset.id, key, status: analysis ? { state: 'ready', analysis } : { state: 'idle' } });
+      }
+      if (batch.length) setCachedBatch(batch);
+    });
+  }, [assets, setCachedBatch]);
 }
 
 export function useMusicAnalysisCards(assets: readonly MediaAsset[]): ReadonlyMap<string, MusicAnalysisCardState> {
@@ -117,10 +124,14 @@ export function useMusicAnalysisCards(assets: readonly MediaAsset[]): ReadonlyMa
   const installed = useInstalledMusicPacks(eligible.length > 0);
   const jobs = useMusicJobStatuses(eligible);
   const [cached, setCachedMap] = useState<Map<string, CachedMusicStatus>>(() => new Map());
-  const setCached = useCallback((id: string, key: string, status: MusicAnalysisStatus) => {
-    setCachedMap((current) => new Map(current).set(id, { key, status }));
+  const setCachedBatch = useCallback((entries: Array<{ id: string; key: string; status: MusicAnalysisStatus }>) => {
+    setCachedMap((current) => {
+      const next = new Map(current);
+      for (const entry of entries) next.set(entry.id, { key: entry.key, status: entry.status });
+      return next;
+    });
   }, []);
-  useCachedMusicAnalyses(eligible, setCached);
+  useCachedMusicAnalyses(eligible, setCachedBatch);
   return useMemo(() => {
     const result = new Map<string, MusicAnalysisCardState>();
     for (const asset of eligible) {

@@ -453,6 +453,8 @@ export interface EnsureMediaResult {
   missing: string[];
 }
 
+const ENSURE_MEDIA_CONCURRENCY = 4;
+
 /**
  * For each /media/uploads src: if disk is missing but IDB has the blob, re-upload.
  * Non-upload srcs are skipped. Best-effort; never throws.
@@ -460,22 +462,29 @@ export interface EnsureMediaResult {
 export async function ensureMediaSrcs(srcs: string[]): Promise<EnsureMediaResult> {
   const result: EnsureMediaResult = { ok: [], restored: [], missing: [] };
   const unique = [...new Set(srcs.filter((s) => typeof s === 'string' && s.startsWith('/media/uploads/')))];
-  for (const src of unique) {
-    try {
-      if (await isMediaSrcReachable(src)) {
-        result.ok.push(src);
-        continue;
-      }
-      const rec = await getMediaBlob(src);
-      if (!rec) {
+  if (!unique.length) return result;
+  let cursor = 0;
+  const workerCount = Math.min(ENSURE_MEDIA_CONCURRENCY, unique.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < unique.length) {
+      const src = unique[cursor++];
+      if (!src) break;
+      try {
+        if (await isMediaSrcReachable(src)) {
+          result.ok.push(src);
+          continue;
+        }
+        const rec = await getMediaBlob(src);
+        if (!rec) {
+          result.missing.push(src);
+          continue;
+        }
+        const path = await reuploadMediaBlob(rec);
+        result.restored.push(path);
+      } catch {
         result.missing.push(src);
-        continue;
       }
-      const path = await reuploadMediaBlob(rec);
-      result.restored.push(path);
-    } catch {
-      result.missing.push(src);
     }
-  }
+  }));
   return result;
 }

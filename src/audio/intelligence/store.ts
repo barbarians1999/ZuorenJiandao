@@ -18,7 +18,10 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = 'analysis-v1';
 /** Server-side kv prefix (phase B: analysis survives cache wipes). */
 const REMOTE_PREFIX = 'music-analysis:';
+const MISSING_SENTINEL = Symbol('missing-music-analysis');
 const memory = new Map<string, unknown>();
+let dbPromise: Promise<IDBDatabase> | undefined;
+let remotePrefixWarmPromise: Promise<'supported' | 'unsupported'> | null = null;
 const TAG_KINDS: Record<MusicTag['kind'], true> = {
   genre: true,
   mood: true,
@@ -166,63 +169,90 @@ function validStored(value: unknown, key: string, assetId: string, sourceRevisio
 }
 
 function openDatabase(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
   const { promise, resolve, reject } = promiseConstructor.withResolvers<IDBDatabase>();
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
   request.onupgradeneeded = () => {
     if (!request.result.objectStoreNames.contains(STORE_NAME)) request.result.createObjectStore(STORE_NAME, { keyPath: 'key' });
   };
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error ?? new Error('Unable to open music analysis cache'));
+  request.onsuccess = () => {
+    const db = request.result;
+    db.onversionchange = () => { db.close(); dbPromise = undefined; };
+    db.onclose = () => { dbPromise = undefined; };
+    resolve(db);
+  };
+  request.onerror = () => {
+    dbPromise = undefined;
+    reject(request.error ?? new Error('Unable to open music analysis cache'));
+  };
+  dbPromise = promise;
   return promise;
 }
 
 async function idbRead(key: string): Promise<unknown> {
   const database = await openDatabase();
-  try {
-    const { promise, resolve, reject } = promiseConstructor.withResolvers<unknown>();
-    const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
-    request.onsuccess = () => resolve(request.result as unknown);
-    request.onerror = () => reject(request.error ?? new Error('Unable to read music analysis cache'));
-    return await promise;
-  } finally {
-    database.close();
-  }
+  const { promise, resolve, reject } = promiseConstructor.withResolvers<unknown>();
+  const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+  request.onsuccess = () => resolve(request.result as unknown);
+  request.onerror = () => reject(request.error ?? new Error('Unable to read music analysis cache'));
+  return promise;
 }
 
 async function idbWrite(value: StoredAnalysis): Promise<void> {
   const database = await openDatabase();
-  try {
-    const { promise, resolve, reject } = promiseConstructor.withResolvers<void>();
-    const transaction = database.transaction(STORE_NAME, 'readwrite');
-    transaction.objectStore(STORE_NAME).put(value);
-    transaction.oncomplete = () => resolve(undefined);
-    transaction.onerror = () => reject(transaction.error ?? new Error('Unable to write music analysis cache'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('Music analysis cache write aborted'));
-    await promise;
-  } finally {
-    database.close();
-  }
+  const { promise, resolve, reject } = promiseConstructor.withResolvers<void>();
+  const transaction = database.transaction(STORE_NAME, 'readwrite');
+  transaction.objectStore(STORE_NAME).put(value);
+  transaction.oncomplete = () => resolve(undefined);
+  transaction.onerror = () => reject(transaction.error ?? new Error('Unable to write music analysis cache'));
+  transaction.onabort = () => reject(transaction.error ?? new Error('Music analysis cache write aborted'));
+  await promise;
 }
 
 async function idbDelete(key: string): Promise<void> {
   const database = await openDatabase();
-  try {
-    const { promise, resolve } = promiseConstructor.withResolvers<void>();
-    const transaction = database.transaction(STORE_NAME, 'readwrite');
-    transaction.objectStore(STORE_NAME).delete(key);
-    transaction.oncomplete = () => resolve(undefined);
-    transaction.onerror = () => resolve(undefined);
-    transaction.onabort = () => resolve(undefined);
-    await promise;
-  } finally {
-    database.close();
-  }
+  const { promise, resolve } = promiseConstructor.withResolvers<void>();
+  const transaction = database.transaction(STORE_NAME, 'readwrite');
+  transaction.objectStore(STORE_NAME).delete(key);
+  transaction.oncomplete = () => resolve(undefined);
+  transaction.onerror = () => resolve(undefined);
+  transaction.onabort = () => resolve(undefined);
+  await promise;
+}
+
+async function warmRemoteMusicAnalyses(): Promise<'supported' | 'unsupported'> {
+  if (remotePrefixWarmPromise) return remotePrefixWarmPromise;
+  remotePrefixWarmPromise = (async () => {
+    try {
+      const response = await requestProjectStore({ operation: 'entries-by-prefix', prefix: REMOTE_PREFIX });
+      if (!response || typeof response !== 'object' || !('entries' in response)
+        || !response.entries || typeof response.entries !== 'object') {
+        return 'unsupported';
+      }
+      for (const value of Object.values(response.entries)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const stored = value as Partial<StoredAnalysis>;
+        if (typeof stored.key === 'string'
+          && stored.analyzerFingerprint === MUSIC_ANALYZER_FINGERPRINT
+          && isMusicAnalysis(stored.analysis)) {
+          memory.set(stored.key, stored);
+        }
+      }
+      return 'supported';
+    } catch {
+      return 'unsupported';
+    }
+  })();
+  const outcome = await remotePrefixWarmPromise;
+  if (outcome === 'unsupported') remotePrefixWarmPromise = null;
+  return outcome;
 }
 
 export async function loadMusicAnalysisForAsset(asset: MediaAsset): Promise<MusicAnalysis | null> {
   const sourceRevision = sourceRevisionOf(asset);
   const key = cacheKey(asset.id, sourceRevision);
   let stored = memory.get(key);
+  if (stored === MISSING_SENTINEL) return null;
   // Phase B: the server (SQLite after migration) is the primary cache once
   // reachable; IndexedDB remains the offline/static-deploy fallback.
   if (stored === undefined && projectStoreRemoteAvailable()) {
@@ -238,7 +268,7 @@ export async function loadMusicAnalysisForAsset(asset: MediaAsset): Promise<Musi
     try { stored = await idbRead(key); } catch { stored = undefined; }
   }
   if (!validStored(stored, key, asset.id, sourceRevision)) {
-    memory.delete(key);
+    memory.set(key, MISSING_SENTINEL);
     if (stored !== undefined && typeof indexedDB !== 'undefined') void idbDelete(key).catch(() => undefined);
     if (stored !== undefined && projectStoreWriteCredential()) {
       // Drop the invalid remote copy too, so it does not shadow fresh results.
@@ -248,6 +278,48 @@ export async function loadMusicAnalysisForAsset(asset: MediaAsset): Promise<Musi
   }
   memory.set(key, stored);
   return stored.analysis;
+}
+
+/** Batch-load cached analyses in one prefix query so mounting a large asset pool never fires N IPC/IDB calls. */
+export async function loadMusicAnalysesForAssets(
+  assets: readonly MediaAsset[],
+): Promise<Map<string, MusicAnalysis>> {
+  const results = new Map<string, MusicAnalysis>();
+  const pending: Array<{ asset: MediaAsset; key: string; sourceRevision: string }> = [];
+  for (const asset of assets) {
+    const sourceRevision = sourceRevisionOf(asset);
+    const key = cacheKey(asset.id, sourceRevision);
+    const cached = memory.get(key);
+    if (cached === MISSING_SENTINEL) continue;
+    if (validStored(cached, key, asset.id, sourceRevision)) {
+      results.set(asset.id, cached.analysis);
+    } else {
+      pending.push({ asset, key, sourceRevision });
+    }
+  }
+  if (!pending.length) return results;
+  if (projectStoreRemoteAvailable() && await warmRemoteMusicAnalyses() === 'supported') {
+    for (const entry of pending) {
+      const cached = memory.get(entry.key);
+      if (validStored(cached, entry.key, entry.asset.id, entry.sourceRevision)) {
+        results.set(entry.asset.id, cached.analysis);
+      } else {
+        memory.set(entry.key, MISSING_SENTINEL);
+      }
+    }
+    return results;
+  }
+  const concurrency = Math.min(4, pending.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (cursor < pending.length) {
+      const entry = pending[cursor++];
+      if (!entry) break;
+      const analysis = await loadMusicAnalysisForAsset(entry.asset).catch(() => null);
+      if (analysis) results.set(entry.asset.id, analysis);
+    }
+  }));
+  return results;
 }
 
 export async function saveMusicAnalysis(analysis: MusicAnalysis): Promise<void> {

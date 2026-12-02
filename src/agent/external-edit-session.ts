@@ -59,24 +59,121 @@ export class ExternalEditSessionOutcomeError extends Error {
   }
 }
 
-function canonicalProjectJson(doc: ProjectDoc): string {
-  return JSON.stringify(doc, (_key, value: unknown) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
-  });
+function resolveJsonValue(value: unknown, key: string): unknown {
+  if (value && typeof value === 'object') {
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      return (toJSON as (k: string) => unknown).call(value, key);
+    }
+  }
+  return value;
+}
+
+function isArrayIndexKey(key: string): boolean {
+  if (!key.length) return false;
+  const first = key.charCodeAt(0);
+  if (first < 48 || first > 57) return false;
+  const num = Number(key);
+  return Number.isInteger(num) && num >= 0 && num < 4_294_967_295 && String(num) === key;
+}
+
+function sortedOwnJsonKeys(record: Record<string, unknown>): string[] {
+  const rawKeys = Object.keys(record);
+  let hasIndex = false;
+  for (let i = 0; i < rawKeys.length; i += 1) {
+    const code = rawKeys[i]!.charCodeAt(0);
+    if (code >= 48 && code <= 57 && isArrayIndexKey(rawKeys[i]!)) {
+      hasIndex = true;
+      break;
+    }
+  }
+  if (!hasIndex) return rawKeys.sort();
+  // Match ES OwnPropertyKeys order after Object.fromEntries(keys.sort()):
+  // array-index keys first in ascending numeric order, then remaining string keys sorted lexicographically.
+  const indexKeys: string[] = [];
+  const stringKeys: string[] = [];
+  for (let i = 0; i < rawKeys.length; i += 1) {
+    const key = rawKeys[i]!;
+    if (isArrayIndexKey(key)) indexKeys.push(key);
+    else stringKeys.push(key);
+  }
+  indexKeys.sort((a, b) => Number(a) - Number(b));
+  stringKeys.sort();
+  return [...indexKeys, ...stringKeys];
+}
+
+function isJsonOmitted(value: unknown): boolean {
+  return value === undefined || typeof value === 'function' || typeof value === 'symbol';
+}
+
+function feedCanonicalHash(str: string, state: { hash: number }): void {
+  let hash = state.hash;
+  for (let index = 0; index < str.length; index += 1) {
+    hash ^= str.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  state.hash = hash;
+}
+
+function hashResolvedValue(value: unknown, state: { hash: number }): void {
+  if (value === null) {
+    feedCanonicalHash('null', state);
+    return;
+  }
+  const kind = typeof value;
+  if (kind === 'boolean') {
+    feedCanonicalHash(value ? 'true' : 'false', state);
+    return;
+  }
+  if (kind === 'number') {
+    feedCanonicalHash(Number.isFinite(value as number) ? String(value) : 'null', state);
+    return;
+  }
+  if (kind === 'string') {
+    feedCanonicalHash(JSON.stringify(value), state);
+    return;
+  }
+  if (kind !== 'object') {
+    // Top-level undefined/function/symbol behaves like null inside arrays, or empty outside.
+    return;
+  }
+  if (Array.isArray(value)) {
+    feedCanonicalHash('[', state);
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) feedCanonicalHash(',', state);
+      const element = resolveJsonValue(value[index], String(index));
+      if (isJsonOmitted(element)) {
+        feedCanonicalHash('null', state);
+      } else {
+        hashResolvedValue(element, state);
+      }
+    }
+    feedCanonicalHash(']', state);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = sortedOwnJsonKeys(record);
+  feedCanonicalHash('{', state);
+  let wrote = false;
+  for (let index = 0; index < keys.length; index += 1) {
+    const prop = keys[index]!;
+    const propValue = resolveJsonValue(record[prop], prop);
+    if (isJsonOmitted(propValue)) continue;
+    if (wrote) feedCanonicalHash(',', state);
+    wrote = true;
+    feedCanonicalHash(JSON.stringify(prop), state);
+    feedCanonicalHash(':', state);
+    hashResolvedValue(propValue, state);
+  }
+  feedCanonicalHash('}', state);
 }
 
 export function revisionOf(doc: ProjectDoc): string {
   // The editor keeps selection outside the persistent document. Legacy files
   // may still contain it, so selection must not invalidate MCP ownership.
-  const input = canonicalProjectJson(stripTransientSelection(doc));
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `v${doc.version}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const state = { hash: 0x811c9dc5 };
+  hashResolvedValue(resolveJsonValue(stripTransientSelection(doc), ''), state);
+  return `v${doc.version}-${(state.hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 function normalizedClientName(value: unknown): string {

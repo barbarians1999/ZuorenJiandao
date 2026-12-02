@@ -25,7 +25,7 @@ import {
 } from './sharedKvPending';
 import { recoverUnmergedProjects } from './sharedKvRecovery';
 import {
-  requestEntry, requestMerge, requestMutation, requestProjectDocumentMutation,
+  requestEntry, requestKeys, requestMerge, requestMutation, requestProjectDocumentMutation,
   requestSnapshot, validMutationResponse, type EntryResponse,
 } from './sharedKvRequests';
 export type { SharedKvBackend } from './sharedKvLocal';
@@ -50,9 +50,9 @@ export function configureSharedKvBackend(backend: SharedKvBackend | undefined): 
 }
 function cacheEntry(key: string, entry: EntryResponse): void {
   remoteKnown.add(key);
-  remoteCache = entry.found
-    ? { ...remoteCache, [key]: entry.value }
-    : Object.fromEntries(Object.entries(remoteCache ?? {}).filter(([name]) => name !== key));
+  remoteCache ??= {};
+  if (entry.found) remoteCache[key] = entry.value;
+  else delete remoteCache[key];
 }
 async function fetchRemoteEntry(key: string): Promise<void> {
   const entry = await requestEntry(key);
@@ -60,7 +60,10 @@ async function fetchRemoteEntry(key: string): Promise<void> {
     const local = await localGet(key);
     remoteKnown.add(key);
     if (local === undefined) delete remoteCache?.[key];
-    else if (remoteCache) remoteCache = { ...remoteCache, [key]: local };
+    else {
+      remoteCache ??= {};
+      remoteCache[key] = local;
+    }
     return;
   }
   cacheEntry(key, entry);
@@ -241,7 +244,8 @@ export async function kvGetLocalFirst<T>(key: string): Promise<T | undefined> {
 export async function kvAdoptAuthoritativeValue(key: string, value: unknown): Promise<void> {
   await localSet(key, value);
   remoteKnown.add(key);
-  remoteCache = { ...(remoteCache ?? {}), [key]: value };
+  remoteCache ??= {};
+  remoteCache[key] = value;
 }
 
 export function kvForgetCachedAgentSessionEntries(projectId: string): void {
@@ -387,7 +391,7 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   await localSet(key, value);
   await clearPendingKey(key);
   remoteKnown.add(key);
-  remoteCache = { ...remoteCache, [key]: value };
+  remoteCache[key] = value;
 }
 
 export async function kvDel(key: string): Promise<void> {
@@ -418,7 +422,7 @@ export async function kvDel(key: string): Promise<void> {
   }
   await localDel(key);
   remoteKnown.add(key);
-  remoteCache = Object.fromEntries(Object.entries(remoteCache).filter(([name]) => name !== key));
+  delete remoteCache[key];
 }
 
 async function purgeLocalProjectEntries(projectId: string): Promise<void> {
@@ -491,6 +495,10 @@ export async function kvKeys(): Promise<string[]> {
   await ready();
   if (remoteCache) {
     try {
+      const remoteKeys = await requestKeys();
+      if (remoteKeys !== null) {
+        return [...new Set([...remoteKeys, ...locallyPendingKeys])];
+      }
       const snapshot = await requestSnapshot();
       const pending: Record<string, unknown> = {};
       for (const key of locallyPendingKeys) pending[key] = await localGet(key);

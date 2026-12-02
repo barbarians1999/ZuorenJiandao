@@ -127,6 +127,12 @@ async function requestHttp(request: ProjectStoreRequest): Promise<ProjectStoreRe
   switch (request.operation) {
     case 'snapshot':
       break;
+    case 'keys':
+      path = request.prefix ? `/keys?prefix=${encodeURIComponent(request.prefix)}` : '/keys';
+      break;
+    case 'entries-by-prefix':
+      path = `/entries?prefix=${encodeURIComponent(request.prefix)}`;
+      break;
     case 'entry':
       path = `/entry?key=${encodeURIComponent(request.key)}`;
       break;

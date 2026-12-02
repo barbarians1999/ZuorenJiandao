@@ -190,12 +190,17 @@ export function applyWordOverrides(
   indices: number[],
   overrides: Record<number, CaptionWordOverride> | undefined,
   wordRefs: string[] = [],
+  prebuiltStable?: ReadonlyMap<string, CaptionWordOverride>,
 ): AppliedCaptionWords {
   const refCounts = new Map<string, number>();
   for (const ref of wordRefs) if (ref) refCounts.set(ref, (refCounts.get(ref) ?? 0) + 1);
-  const stable = new Map<string, CaptionWordOverride>();
-  for (const override of Object.values(overrides ?? {})) {
-    if (override.wordRef && !stable.has(override.wordRef)) stable.set(override.wordRef, override);
+  let stable = prebuiltStable;
+  if (!stable) {
+    const built = new Map<string, CaptionWordOverride>();
+    for (const override of Object.values(overrides ?? {})) {
+      if (override.wordRef && !built.has(override.wordRef)) built.set(override.wordRef, override);
+    }
+    stable = built;
   }
   const out: TranscriptWord[] = [];
   const outIndices: number[] = [];

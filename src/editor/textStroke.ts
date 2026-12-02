@@ -4,6 +4,8 @@ export interface TextStrokeSpec {
   color: string;
   /** Stroke opacity in 0..1 (defaults to 1). */
   opacity?: number;
+  /** When true, punch out the glyph interior so only the outer stroke renders. */
+  hollow?: boolean;
 }
 
 export interface TextStrokeOffset {
@@ -11,13 +13,26 @@ export interface TextStrokeOffset {
   dy: number;
 }
 
+export interface TextStrokeStage {
+  radiusPx: number;
+  offsets: readonly TextStrokeOffset[];
+}
+
 export interface TextStrokeFilterModel {
   outerWidthPx: number;
   color: string;
   opacity: number;
-  coreDilatePx: number;
-  stage1Offsets: readonly TextStrokeOffset[];
-  stage2Offsets: readonly TextStrokeOffset[];
+  hollow: boolean;
+  preGate: {
+    slope: number;
+    intercept: number;
+  };
+  stages: readonly TextStrokeStage[];
+  aa: {
+    blurPx: number;
+    slope: number;
+    intercept: number;
+  };
   region: {
     x: string;
     y: string;
@@ -26,37 +41,87 @@ export interface TextStrokeFilterModel {
   };
 }
 
-const STAGE1_RATIO = 0.42;
-const STAGE2_RATIO = 0.58;
-const STAGE1_COUNT = 8;
-const STAGE2_COUNT = 16;
-const STAGE1_EXPONENT = 0.55;
-const STAGE2_EXPONENT = 0.58;
-const CORE_THRESHOLD_PX = 2.5;
-const CORE_RATIO = 0.35;
+const MAX_STAGE1_RADIUS_PX = 1.2;
+const MAX_GROWTH_RATIO = 1.55;
+const MAX_STAGE1_CHORD_PX = 0.85;
+const TARGET_MAX_INDENT_PX = 0.14;
 
 function round3(value: number): number {
   return Number(value.toFixed(3));
 }
 
-function superellipseOffsets(radius: number, count: number, exponent: number): TextStrokeOffset[] {
+function clampEvenCount(rawCount: number, min: number, max: number): number {
+  const even = Math.ceil(rawCount / 2) * 2;
+  return Math.min(max, Math.max(min, even));
+}
+
+function circularOffsets(radius: number, count: number, phaseRad: number): TextStrokeOffset[] {
   const offsets: TextStrokeOffset[] = [];
   for (let index = 0; index < count; index += 1) {
-    const angle = (index * 2 * Math.PI) / count;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
+    const angle = phaseRad + (index * 2 * Math.PI) / count;
     offsets.push({
-      dx: round3(Math.sign(cos) * Math.pow(Math.abs(cos), exponent) * radius),
-      dy: round3(Math.sign(sin) * Math.pow(Math.abs(sin), exponent) * radius),
+      dx: round3(Math.cos(angle) * radius),
+      dy: round3(Math.sin(angle) * radius),
     });
   }
   return offsets;
 }
 
 /**
- * Build a two-stage Minkowski superellipse dilation model for crisp, spike-free text strokes.
- * Using continuous sub-pixel offsets preserves sharp corner definition without miter-join burrs
- * or jagged edge stepping.
+ * Decompose an arbitrary outer radius into hole-free, geometrically growing circular
+ * Minkowski dilation stages. Each stage radius stays strictly below 2× the accumulated
+ * prior radius so shifted copies always overlap with zero interior donut holes.
+ */
+function buildCircularDilationStages(totalRadiusPx: number): TextStrokeStage[] {
+  let radii: number[];
+  if (totalRadiusPx <= MAX_STAGE1_RADIUS_PX) {
+    radii = [round3(totalRadiusPx)];
+  } else {
+    let stageCount = 2;
+    while (MAX_STAGE1_RADIUS_PX * Math.pow(1 + MAX_GROWTH_RATIO, stageCount - 1) < totalRadiusPx) {
+      stageCount += 1;
+    }
+    const r1 = stageCount === 2
+      ? Math.min(MAX_STAGE1_RADIUS_PX, Math.max(0.6, totalRadiusPx / 2))
+      : MAX_STAGE1_RADIUS_PX;
+    const stepMultiplier = Math.pow(totalRadiusPx / r1, 1 / (stageCount - 1));
+    radii = [round3(r1)];
+    let accRadius = radii[0]!;
+    for (let k = 1; k < stageCount - 1; k += 1) {
+      const nextAcc = accRadius * stepMultiplier;
+      const stepRadius = round3(nextAcc - accRadius);
+      radii.push(stepRadius);
+      accRadius += stepRadius;
+    }
+    radii.push(round3(Math.max(0.001, totalRadiusPx - accRadius)));
+  }
+
+  const stages: TextStrokeStage[] = [];
+  let accumulatedPrior = 0;
+  for (let stageIndex = 0; stageIndex < radii.length; stageIndex += 1) {
+    const r = radii[stageIndex]!;
+    let count: number;
+    if (accumulatedPrior === 0) {
+      const rawN = r <= 0 ? 8 : Math.PI / Math.asin(Math.min(1, MAX_STAGE1_CHORD_PX / (2 * r)));
+      count = clampEvenCount(rawN, 8, 14);
+    } else {
+      const maxChord = Math.sqrt(8 * accumulatedPrior * TARGET_MAX_INDENT_PX);
+      const rawN = r <= 0 ? 10 : Math.PI / Math.asin(Math.min(1, maxChord / (2 * r)));
+      count = clampEvenCount(rawN, 10, 24);
+    }
+    const phaseRad = stageIndex % 2 === 1 ? Math.PI / count : 0;
+    stages.push({
+      radiusPx: r,
+      offsets: circularOffsets(r, count, phaseRad),
+    });
+    accumulatedPrior += r;
+  }
+  return stages;
+}
+
+/**
+ * Build a multi-stage circular Euclidean dilation + pre-gate + isotropic Gaussian AA
+ * model for spike-free, smooth outer text strokes and hollow outlines.
  */
 export function buildTextStrokeFilterModel(spec: TextStrokeSpec | null | undefined): TextStrokeFilterModel | null {
   if (!spec || typeof spec.widthPx !== 'number' || !Number.isFinite(spec.widthPx) || spec.widthPx <= 0) {
@@ -69,14 +134,28 @@ export function buildTextStrokeFilterModel(spec: TextStrokeSpec | null | undefin
   const outerWidthPx = round3(spec.widthPx);
   if (outerWidthPx <= 0) return null;
 
+  const padPct = outerWidthPx <= 4
+    ? 35
+    : Math.min(120, Math.ceil(35 + (outerWidthPx - 4) * 3.5));
+
   return {
     outerWidthPx,
     color,
     opacity,
-    coreDilatePx: outerWidthPx > CORE_THRESHOLD_PX ? round3(outerWidthPx * CORE_RATIO) : 0,
-    stage1Offsets: superellipseOffsets(outerWidthPx * STAGE1_RATIO, STAGE1_COUNT, STAGE1_EXPONENT),
-    stage2Offsets: superellipseOffsets(outerWidthPx * STAGE2_RATIO, STAGE2_COUNT, STAGE2_EXPONENT),
-    region: { x: '-35%', y: '-35%', width: '170%', height: '170%' },
+    hollow: spec.hollow === true,
+    preGate: { slope: 1.8, intercept: -0.22 },
+    stages: buildCircularDilationStages(outerWidthPx),
+    aa: {
+      blurPx: round3(Math.min(0.65, Math.max(0.35, outerWidthPx * 0.45))),
+      slope: 1.4,
+      intercept: -0.2,
+    },
+    region: {
+      x: `-${padPct}%`,
+      y: `-${padPct}%`,
+      width: `${100 + padPct * 2}%`,
+      height: `${100 + padPct * 2}%`,
+    },
   };
 }
 

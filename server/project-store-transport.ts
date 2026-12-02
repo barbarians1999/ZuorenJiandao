@@ -14,8 +14,10 @@ import {
   writeProjectDocument,
   deleteStoredEntry,
   getStoredEntry,
+  listStoredKeys,
   mergeStoredEntries,
   readStore,
+  readStoreByPrefix,
   rotateAgentSession,
   setStoredEntry,
   updateStoredAgentRunLease,
@@ -30,6 +32,10 @@ export async function executeProjectStoreRequest(
   switch (request.operation) {
     case 'snapshot':
       return readStore();
+    case 'keys':
+      return { keys: await listStoredKeys(request.prefix) };
+    case 'entries-by-prefix':
+      return readStoreByPrefix(request.prefix);
     case 'entry':
       return getStoredEntry(request.key);
     case 'merge': {

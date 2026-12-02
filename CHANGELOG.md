@@ -6,6 +6,16 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.5] - 2026-12-02
+
+### 修复与体验优化
+- **文字与图层外描边算法彻底升级及旧描边清零（`src/editor/textStroke.ts`、`src/editor/textStrokeFilterElement.ts`、`src/editor/TextStrokeFilterDefs.tsx`、`src/editor/LayerEffectsSurface.tsx`、`src/template-host.ts`、`src/captions/CaptionStyleMenu.tsx`、`assets/templates/social-shorts-templates.json`、`assets/templates/openchatcut-templates.json`）**：
+  - 将文字及图层外描边由“方形膨胀 + 24 方向超椭圆叠影”全面升级为多级精确圆形外扩 + 边缘杂点预清理 + 各向同性高斯平滑抗锯齿算法，彻底消除中文字体在转角及平直边上的针状尖刺、粗描边空洞与台阶锯齿；
+  - 新增无尖刺镂空描边模式（`hollow`），在模板沙箱中开放新描边能力，彻底替换 4 个内置动效模板（`ShortsKeywordPop`、`VibeEffectsOpener`、`FloatingQuestions`、`RetroDecodeStyleCard`）与字幕样式菜单预览中残余的 `WebkitTextStroke`。
+- **工程存储读写、界面加载与预览代理性能优化（`server/storage/sqlite-store.ts`、`server/plugins/project-store.ts`、`server/project-store-http-routes.ts`、`server/project-store-transport.ts`、`server/external-agent/projects.ts`、`src/persist/sharedKv.ts`、`src/persist/versionStore.ts`、`src/persist/mediaBlobStore.ts`、`src/export/serverExportRecovery.ts`、`src/components/dashboard/useDashboardModel.ts`、`src/media/previewMedia.ts`、`src/media/useOfflineMedia.ts`、`src/audio/intelligence/store.ts`、`src/agent/external-edit-session.ts`、`src/captions/captionPages.ts`、`src/captions/resolve.ts`）**：
+  - SQLite 存储启用预编译语句缓存与内存缓存/临时表优化，新增按前缀范围扫描（`entries-by-prefix`）与仅列键（`list-keys`）查询接口，避免工程列表、导出恢复、音乐分析与版本读取时全库反序列化无关大文档；
+  - 首页工程封面渲染支持组件卸载中断，后台自动预览代理增加 2 路并发队列与 150ms 延迟启动让位于首屏视频与波形加载，并优化外部编辑会话规范哈希及字幕词覆盖索引复用。
+
 ## [0.6.4] - 2026-12-02
 
 ### 修复与稳定性升级

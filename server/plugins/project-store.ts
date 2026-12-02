@@ -32,7 +32,9 @@ import {
   sqliteDeleteEntry,
   sqliteDeleteProjectEntries,
   sqliteHasEntry,
+  sqliteListKeys,
   sqliteReadAll,
+  sqliteReadByPrefix,
   sqliteReadEntry,
   sqliteStoreEnabled,
   sqliteImmediateTransaction,
@@ -253,6 +255,66 @@ export async function readStore(): Promise<StoreFile> {
     if (!isProjectStoreEntries(entries)) throw new Error('invalid project store entries');
     return { version: 1, entries };
   });
+}
+
+/** Key-only listing (never reads `v` blobs or parses large documents). */
+export async function listStoredKeys(prefix?: string): Promise<string[]> {
+  await ensureStoreReady();
+  const deletedIds = new Set(Object.keys(await readDeletedProjects()));
+  let keys: string[];
+  if (sqliteStoreEnabled()) {
+    keys = await sqliteListKeys(prefix);
+  } else {
+    keys = [];
+    for (const file of await readdir(STORE_DIR)) {
+      if (!file.endsWith('.json')) continue;
+      let key: string;
+      try {
+        key = decodeURIComponent(file.slice(0, -'.json'.length));
+      } catch {
+        continue;
+      }
+      if (!isProjectStoreKey(key)) continue;
+      if (!prefix || key.startsWith(prefix)) keys.push(key);
+    }
+  }
+  return keys.filter((key) => {
+    if (!isProjectStoreKey(key)) return false;
+    if (prefix && !key.startsWith(prefix)) return false;
+    const projectId = projectIdFromProjectStoreKey(key);
+    return !(projectId && deletedIds.has(projectId));
+  });
+}
+
+/** Prefix-filtered read (avoids scanning unrelated large entries like `versions:*`). */
+export async function readStoreByPrefix(prefix: string): Promise<StoreFile> {
+  await ensureStoreReady();
+  const deletedIds = new Set(Object.keys(await readDeletedProjects()));
+  let raw: Record<string, unknown>;
+  if (sqliteStoreEnabled()) {
+    raw = await sqliteReadByPrefix(prefix);
+  } else {
+    raw = {};
+    for (const file of await readdir(STORE_DIR)) {
+      if (!file.endsWith('.json')) continue;
+      let key: string;
+      try {
+        key = decodeURIComponent(file.slice(0, -'.json'.length));
+      } catch {
+        continue;
+      }
+      if (!isProjectStoreKey(key) || !key.startsWith(prefix)) continue;
+      const text = await readFile(join(STORE_DIR, file), 'utf8');
+      try {
+        raw[key] = JSON.parse(text);
+      } catch {
+        raw[key] = await quarantineEntryFile(file, key);
+      }
+    }
+  }
+  const entries = withoutDeletedProjects(raw, deletedIds);
+  if (!isProjectStoreEntries(entries)) throw new Error('invalid project store entries');
+  return { version: 1, entries };
 }
 
 export async function mergeStoredEntries(incoming: Record<string, unknown>): Promise<StoreFile> {

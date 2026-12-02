@@ -1,5 +1,6 @@
 // Version history (/api/versions): List of named snapshots saved by project, reused during recovery
 // migrateProjectDoc verification. Share native server KV with projectStore.
+import { revisionOf } from '../agent/external-edit-session';
 import { migrateProjectDoc } from './projectStore';
 import { kvGet as idbGet, kvSet as idbSet } from './sharedKv';
 import { partitionRecords, withPreservedRecords } from './recordPartition';
@@ -17,14 +18,23 @@ export interface ProjectVersion {
   doc: ProjectDoc;
 }
 
+const validatedVersionCache = new WeakMap<object, ProjectVersion | null>();
+
 // Boundary verification: Persistent data is not trustworthy and should be verified before use (id/name/createdAt + doc is regulated by migrateProjectDoc).
 function toValidVersion(v: unknown): ProjectVersion | null {
   if (!v || typeof v !== 'object') return null;
+  if (validatedVersionCache.has(v)) return validatedVersionCache.get(v) ?? null;
   const raw = v as Partial<ProjectVersion>;
-  if (typeof raw.id !== 'string' || typeof raw.name !== 'string' || typeof raw.createdAt !== 'number') return null;
+  if (typeof raw.id !== 'string' || typeof raw.name !== 'string' || typeof raw.createdAt !== 'number') {
+    validatedVersionCache.set(v, null);
+    return null;
+  }
   const doc = migrateProjectDoc(raw.doc);
-  if (!doc) return null;
-  return {
+  if (!doc) {
+    validatedVersionCache.set(v, null);
+    return null;
+  }
+  const validated: ProjectVersion = {
     // Unknown envelope fields pass through; only validated ones are replaced.
     ...raw,
     id: raw.id,
@@ -33,6 +43,8 @@ function toValidVersion(v: unknown): ProjectVersion | null {
     automatic: raw.automatic === true,
     doc,
   };
+  validatedVersionCache.set(v, validated);
+  return validated;
 }
 
 /** Readable snapshots plus the entries this build cannot parse — a snapshot
@@ -63,9 +75,10 @@ const newId = () =>
 function sameDocument(left: ProjectDoc, right: ProjectDoc, leftAlreadyNormalized = false): boolean {
   const normalizedLeft = leftAlreadyNormalized ? left : migrateProjectDoc(left);
   const normalizedRight = migrateProjectDoc(right);
-  return normalizedLeft !== null
-    && normalizedRight !== null
-    && JSON.stringify(normalizedLeft) === JSON.stringify(normalizedRight);
+  if (normalizedLeft === null || normalizedRight === null) return false;
+  if (normalizedLeft === normalizedRight) return true;
+  if (revisionOf(normalizedLeft) !== revisionOf(normalizedRight)) return false;
+  return JSON.stringify(normalizedLeft) === JSON.stringify(normalizedRight);
 }
 function serializeMutation<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
   const previous = mutationQueues.get(projectId) ?? Promise.resolve();

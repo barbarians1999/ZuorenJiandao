@@ -62,7 +62,7 @@ function lanePages(
   // Stable source identity is authoritative. Numeric legacy positions are only
   const sourceIndices = refs.map((ref) => globalIndexByRef.get(ref) ?? -1);
   const indices = isStableIdentity(entry.id) ? sourceIndices.map(() => -1) : sourceIndices;
-  const applied = applyWordOverrides(words, indices, captions.wordOverrides, refs);
+  const applied = applyWordOverrides(words, indices, captions.wordOverrides, refs, stableOverrides);
   const requestedLines = captions.perSource?.[entry.id]?.maxLines;
   const validLines = typeof requestedLines === 'number' && Number.isFinite(requestedLines)
     ? Math.floor(requestedLines)

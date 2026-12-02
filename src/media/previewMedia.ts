@@ -167,6 +167,42 @@ export function usePreviewSourceAlpha(src: string | undefined): boolean {
   return isPreviewSourceAlpha(src);
 }
 
+const MAX_AUTO_PROXY_CONCURRENCY = 2;
+const pendingAutoProxies = new Set<() => void>();
+let activeAutoProxies = 0;
+
+function startNextAutoProxy(): void {
+  if (activeAutoProxies >= MAX_AUTO_PROXY_CONCURRENCY) return;
+  const next = pendingAutoProxies.values().next().value;
+  if (!next) return;
+  pendingAutoProxies.delete(next);
+  next();
+}
+
+function enqueueAutoProxy<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      pendingAutoProxies.delete(start);
+      reject(signal.reason);
+    };
+    const start = () => {
+      signal.removeEventListener('abort', onAbort);
+      activeAutoProxies += 1;
+      void Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        activeAutoProxies -= 1;
+        startNextAutoProxy();
+      });
+    };
+    pendingAutoProxies.add(start);
+    signal.addEventListener('abort', onAbort, { once: true });
+    startNextAutoProxy();
+  });
+}
+
 async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry = false): Promise<void> {
   if (entry.promise) {
     await entry.promise;
@@ -180,7 +216,9 @@ async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry =
   const query = `src=${encodeURIComponent(src)}${force ? '&force=1' : ''}${retry ? '&retry=1' : ''}`;
   const controller = new AbortController();
   entry.controller = controller;
-  entry.promise = fetch(`/api/preview-proxy?${query}`, { signal: controller.signal })
+  const runFetch = () => fetch(`/api/preview-proxy?${query}`, { signal: controller.signal });
+  const request = (force || retry) ? runFetch() : enqueueAutoProxy(controller.signal, runFetch);
+  entry.promise = request
     .then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
       entry.response = await response.json() as PreviewProxyResponse;
@@ -278,9 +316,17 @@ function useProxySources(sources: readonly string[], playing = false): number {
   }, [sources]);
   useEffect(() => {
     // Only fetch proxies when idle/paused and policy/source mode expects them.
-    if (!playing && shouldAutoRequestPreviewProxy(quality.mode, quality.preview)) {
-      for (const src of sources) void requestPreviewProxy(src, quality.preview === 'proxy');
+    // Defer background auto-proxy probing slightly so initial video, poster, and waveform requests win connection slots.
+    if (playing || !shouldAutoRequestPreviewProxy(quality.mode, quality.preview) || !sources.length) return undefined;
+    const force = quality.preview === 'proxy';
+    if (force) {
+      for (const src of sources) void requestPreviewProxy(src, true);
+      return undefined;
     }
+    const timer = window.setTimeout(() => {
+      for (const src of sources) void requestPreviewProxy(src, false);
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [sources, playing, quality.mode, quality.preview]);
   // Re-resolve preview src when quality/preview-source mode flips even if proxy cache is quiet.
   useEffect(() => {

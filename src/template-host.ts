@@ -21,6 +21,8 @@ import {
   useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
   spring, Easing, random, Img as RemotionImg, Video, Audio, Sequence, AbsoluteFill, staticFile,
 } from 'remotion';
+import { TextStrokeFilterDefs } from './editor/textStrokeFilterElement';
+import { composeTextFilterCss } from './editor/textStroke';
 
 export type MgItem = { props: Record<string, unknown>; width: number; height: number; durationInFrames?: number; frameOffset?: number };
 export type MgComponent = React.FC<{ item: MgItem }>;
@@ -77,6 +79,7 @@ const HostReact = new Proxy(React, {
 const WHITELIST: Record<string, unknown> = {
   React: HostReact, useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
   spring, Easing, random, Img, Video, Audio, Sequence, AbsoluteFill, staticFile,
+  TextStrokeFilterDefs, composeTextFilterCss,
 };
 
 // Everything reachable that a template must NOT touch → shadowed to undefined.
@@ -170,6 +173,8 @@ const PROBE_WHITELIST: Record<string, unknown> = {
   Sequence: ProbeSequence,
   AbsoluteFill: ProbeAbsoluteFill,
   staticFile,
+  TextStrokeFilterDefs,
+  composeTextFilterCss,
 };
 
 function templateName(code: string): string {

@@ -6,7 +6,7 @@ import {
   writeAgentRuntime,
   deleteStoredEntry,
   getStoredEntry,
-  readStore,
+  listStoredKeys,
   setStoredEntry,
   updateStoredAgentRunLease,
 } from '../plugins/project-store.ts';
@@ -18,9 +18,7 @@ const PROJECT_STORE_AGENT_RUNTIME_BACKEND: SharedKvBackend = {
   },
   set: setStoredEntry,
   delete: deleteStoredEntry,
-  async keys(): Promise<string[]> {
-    return Object.keys((await readStore()).entries);
-  },
+  keys: () => listStoredKeys(),
   writeAgentRuntime,
   updateAgentRunLease: (input) => updateStoredAgentRunLease({
     ...input,

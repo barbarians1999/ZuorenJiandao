@@ -65,8 +65,9 @@ export function relativeProjectTime(ms: number, translate: Translate): string {
   return translate('{n} 天前', { n: Math.floor(seconds / 86400) });
 }
 
-async function renderProjectPoster(project: ProjectMeta): Promise<string | null> {
+async function renderProjectPoster(project: ProjectMeta, signal: AbortSignal): Promise<string | null> {
   const doc = await loadProject(project.id);
+  if (signal.aborted) return null;
   const timeline = doc?.timelines.find((entry) => entry.id === doc.activeTimelineId) ?? doc?.timelines[0];
   if (!timeline?.items?.length) return null;
   const posterItem = timeline.items.filter((item) => item.kind !== 'audio')
@@ -77,8 +78,9 @@ async function renderProjectPoster(project: ProjectMeta): Promise<string | null>
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ state: timeline, frames: [posterFrame], grid: false }),
+    signal,
   });
-  if (!response.ok) return null;
+  if (!response.ok || signal.aborted) return null;
   const json = (await response.json()) as { frames?: { base64?: string }[] };
   const base64 = json.frames?.[0]?.base64;
   return base64 ? `data:image/jpeg;base64,${base64}` : null;
@@ -89,25 +91,26 @@ async function hydrateProjectPosters(
   rendering: Set<string>,
   setThumbs: Dispatch<SetStateAction<Record<string, string>>>,
   isAlive: () => boolean,
+  signal: AbortSignal,
 ): Promise<void> {
   const active = projects.filter((project) => !project.deletedAt);
   const cached = await Promise.all(active.map(async (project) => ({ project, thumb: await loadProjectThumb(project.id) })));
-  if (!isAlive()) return;
+  if (!isAlive() || signal.aborted) return;
   setThumbs(Object.fromEntries(cached.filter(({ project, thumb }) => thumb?.key === thumbKey(project))
     .map(({ project, thumb }) => [project.id, thumb!.dataUrl])));
   const queue = cached.filter(({ project, thumb }) => thumb?.key !== thumbKey(project)
     && !rendering.has(`${project.id}@${thumbKey(project)}`));
   let cursor = 0;
   const worker = async () => {
-    while (isAlive()) {
+    while (isAlive() && !signal.aborted) {
       const entry = queue[cursor++];
       if (!entry) return;
       const key = thumbKey(entry.project);
       const cacheKey = `${entry.project.id}@${key}`;
       rendering.add(cacheKey);
       try {
-        const dataUrl = await renderProjectPoster(entry.project);
-        if (!dataUrl) continue;
+        const dataUrl = await renderProjectPoster(entry.project, signal);
+        if (!dataUrl || signal.aborted) continue;
         await saveProjectThumb(entry.project.id, key, dataUrl);
         if (isAlive()) setThumbs((previous) => ({ ...previous, [entry.project.id]: dataUrl }));
       } catch { /* Keep old pictures or placeholders. */ } finally {
@@ -123,8 +126,12 @@ function useProjectPosters(projects: ProjectMeta[]): Readonly<Record<string, str
   const renderingRef = useRef(new Set<string>());
   useEffect(() => {
     let alive = true;
-    void hydrateProjectPosters(projects, renderingRef.current, setThumbs, () => alive);
-    return () => { alive = false; };
+    const controller = new AbortController();
+    void hydrateProjectPosters(projects, renderingRef.current, setThumbs, () => alive, controller.signal);
+    return () => {
+      alive = false;
+      controller.abort();
+    };
   }, [projects]);
   return thumbs;
 }

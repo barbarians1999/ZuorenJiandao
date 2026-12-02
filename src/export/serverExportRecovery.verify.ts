@@ -114,6 +114,7 @@ function installIndexedDb(): void {
 interface FakeProjectStoreRequest {
   operation: string;
   key?: string;
+  prefix?: string;
   value?: unknown;
   entries?: Record<string, unknown>;
   action?: string;
@@ -161,6 +162,13 @@ function installTransport(store: Record<string, unknown>): void {
         }
         if (request.operation === 'set' || request.operation === 'delete') {
           throw new Error('generic export recovery mutation is forbidden');
+        }
+        if (request.operation === 'entries-by-prefix') {
+          const prefix = request.prefix ?? '';
+          const entries = Object.fromEntries(
+            Object.entries(store).filter(([key]) => key.startsWith(prefix)),
+          );
+          return { version: 1, entries };
         }
         if (request.operation === 'snapshot') {
           return { version: 1, entries: store };
@@ -308,7 +316,11 @@ async function main(): Promise<void> {
   if (refreshedBrowser.destination.type !== 'browser-directory') throw new Error('expected refreshed browser destination');
   assert.equal(refreshedBrowser.destination.handle, browserHandle, 'refresh must join remote stage with local authority');
   indexedDbRows.delete('render-browser');
+  requests.length = 0;
   const withoutLocalAuthority = (await listServerExportJobs('project-browser'))[0]!;
+  assert.ok(requests.some((entry) => (entry.request as FakeProjectStoreRequest).operation === 'entries-by-prefix'));
+  assert.equal(requests.some((entry) => (entry.request as FakeProjectStoreRequest).operation === 'snapshot'), false,
+    'listing export jobs must use targeted prefix query instead of full snapshot');
   assert.equal(withoutLocalAuthority.destination.type, 'browser-directory');
   if (withoutLocalAuthority.destination.type !== 'browser-directory') {
     throw new Error('expected browser descriptor without local authority');
