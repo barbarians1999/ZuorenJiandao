@@ -36,8 +36,61 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
+    name: 'delete_project',
+    description: 'Delete an OpenChatCut project (soft-delete to trash by default, or pass permanent=true to permanently purge the project document, versions, and chat history).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Project id or unique prefix from list_projects.' },
+        permanent: { type: 'boolean', description: 'When true, permanently purge the project from disk/database instead of soft-deleting (default false).' },
+      },
+      required: ['projectId'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'restore_project',
+    description: 'Restore a soft-deleted OpenChatCut project so it reappears in list_projects.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Soft-deleted project id or unique prefix.' },
+        editorBaseUrl: { type: 'string' },
+      },
+      required: ['projectId'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'duplicate_project',
+    description: 'Duplicate an OpenChatCut project (defaults to the bound project if projectId is omitted).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Source project id or unique prefix; defaults to the session bound project.' },
+        name: { type: 'string', description: 'Display name for the copied project.' },
+        editorBaseUrl: { type: 'string' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'rename_project',
+    description: 'Rename or update the description of an OpenChatCut project (defaults to the bound project if projectId is omitted).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Target project id or unique prefix; defaults to the session bound project.' },
+        name: { type: 'string', description: 'New project display name.' },
+        description: { type: ['string', 'null'], description: 'New project description, or null to clear it.' },
+        editorBaseUrl: { type: 'string' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: 'target_project',
-    description: 'Permanently bind this MCP transport to a live browser editor, or to an existing stored project through the offline fallback.',
+    description: 'Bind or switch this MCP transport to a live browser editor, or to an existing stored project through the offline fallback.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { browseLocalMedia } from '../../desktop/agent-local-media.ts';
-import { importAgentPaths } from '../../desktop/agent-path-import.ts';
+import { importAgentPaths, resolveAgentMediaPath } from '../../desktop/agent-path-import.ts';
 import { isAgentLocalMediaRequest } from '../../shared/agent-local-media.ts';
+import { parseProbe } from '../../shared/media-probe.js';
+import { probeMediaFile, resolveProbeSource } from '../plugins/probe-media.ts';
 import type { AgentContext } from '../../src/agent/context.js';
 import {
   findUploadAsset,
@@ -33,6 +35,7 @@ export const OFFLINE_MEDIA_TOOL_NAMES = new Set([
   'import_media',
   'finalize_uploaded_asset',
   'request_asset_download',
+  'probe_media',
 ]);
 
 const newId = (): string => randomUUID();
@@ -363,6 +366,47 @@ function execOfflineRequestDownload(args: Args, ctx: AgentContext, origin: strin
   };
 }
 
+async function execOfflineProbeMedia(args: Args, ctx: AgentContext): Promise<Record<string, unknown>> {
+  const raw = String(args.source ?? '').trim();
+  if (!raw) return { error: 'source is required' };
+
+  let resolvedTarget = raw;
+  if (!/^https?:\/\//i.test(raw) && !raw.startsWith('/') && !isAbsolute(raw)) {
+    const assets = ctx.getDoc().assets ?? ctx.getState().assets ?? [];
+    const exact = assets.find((asset) => asset.id === raw);
+    const hits = exact ? [exact] : assets.filter((asset) => asset.id.startsWith(raw));
+    if (hits.length !== 1) return { error: `no unique asset / path / url for "${raw}"` };
+    if (!hits[0]!.src) return { error: `asset ${hits[0]!.id} has no media file` };
+    resolvedTarget = hits[0]!.src;
+  }
+
+  let filePath: string;
+  if (isAbsolute(resolvedTarget) && !resolvedTarget.startsWith('/media/')) {
+    try {
+      filePath = await resolveAgentMediaPath(resolvedTarget);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  } else {
+    const probeSource = resolveProbeSource(resolvedTarget);
+    if ('error' in probeSource) return { error: probeSource.error };
+    if (probeSource.kind === 'remote') {
+      return {
+        error: 'remote http(s) URL probing requires downloading the asset or running inside the browser editor; pass an imported /media/... path, pool assetId, or local disk path.',
+      };
+    }
+    filePath = probeSource.path;
+  }
+
+  try {
+    const probeJson = await probeMediaFile(filePath);
+    const probe = parseProbe(probeJson);
+    return { ok: true, source: resolvedTarget, ...probe };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /** Execute dependency-closed local-path import and HTTP upload handoff tools on the server. */
 export async function execOfflineMediaTool(
   name: string,
@@ -389,6 +433,9 @@ export async function execOfflineMediaTool(
   }
   if (name === 'request_asset_download') {
     return execOfflineRequestDownload(args, ctx, origin);
+  }
+  if (name === 'probe_media') {
+    return execOfflineProbeMedia(args, ctx);
   }
   return { error: `unknown offline media tool ${name}` };
 }

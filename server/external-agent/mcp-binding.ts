@@ -137,10 +137,11 @@ export async function targetMcpProject(
   }
   const currentProjectId = boundProjectId(session);
   if (currentProjectId && currentProjectId !== projectId) {
-    throw new ExternalEditorCallError(
-      'rejected',
-      `This MCP session is bound to project ${currentProjectId}; it cannot operate project ${projectId}.`,
-    );
+    if (session.offline) {
+      await session.offline.dispose();
+      session.offline = null;
+    }
+    session.binding = null;
   }
   if (session.binding) return validateBrowserBinding(session)!;
   if (session.offline) {
@@ -169,12 +170,5 @@ export async function targetMcpProject(
 
 export function projectForRead(session: McpBindingSession, requested: unknown): string {
   const currentProjectId = boundProjectId(session);
-  const projectId = requestedProjectId(requested) ?? currentProjectId ?? defaultBrowserProjectId();
-  if (currentProjectId && currentProjectId !== projectId) {
-    throw new ExternalEditorCallError(
-      'rejected',
-      `This MCP session is bound to project ${currentProjectId}; it cannot address project ${projectId}.`,
-    );
-  }
-  return projectId;
+  return requestedProjectId(requested) ?? currentProjectId ?? defaultBrowserProjectId();
 }

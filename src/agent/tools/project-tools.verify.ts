@@ -176,4 +176,16 @@ assert.strictEqual(spDraft.getState().items.find((i) => i.id === 'c1')!.transcri
 const epSchema = PROJECT_TOOL_SCHEMAS.find((t) => t.name === 'edit_project')!;
 assert.ok('id' in (epSchema.input_schema as { properties: Record<string, unknown> }).properties, 'edit_project schema has top-level id');
 
+// permanent delete purges project from store (even if already restored or soft-deleted)
+const perm = await execProjectTool('delete_project', { projectId: dup.newProjectId, permanent: true }, ctx) as {
+  ok: boolean; permanent?: boolean; deleted?: boolean;
+};
+assert.strictEqual(perm.ok, true);
+assert.strictEqual(perm.permanent, true);
+assert.strictEqual(perm.deleted, true);
+const afterPerm = await execProjectTool('list_projects', { includeDeleted: true }, ctx) as {
+  projects: Array<{ id: string }>;
+};
+assert.strictEqual(afterPerm.projects.some((p) => p.id === dup.newProjectId), false, 'permanent delete removes Beta even from includeDeleted');
+
 console.log('project-tools.check: ok');

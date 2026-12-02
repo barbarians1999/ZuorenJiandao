@@ -302,6 +302,82 @@ try {
   assert.equal(savedAfterMedia.assets.length, 2);
   assert.equal(savedAfterMedia.timelines[0]!.items.length, 1);
   assert.equal(savedAfterMedia.timelines[0]!.items[0]!.sourceAssetId, localAssetId);
+
+  // Full MCP project lifecycle control: create while bound, switch project on same session,
+  // duplicate, rename, soft delete + includeDeleted list, restore, permanent purge, and
+  // omitting approvalMode on offline begin_edit_session.
+  const lifecycleClient = await connect('offline-project-lifecycle');
+  await lifecycleClient.callTool({ name: 'target_project', arguments: { projectId: mediaProjectId } });
+  const createdWhileBound = await lifecycleClient.callTool({
+    name: 'create_project',
+    arguments: { name: 'Bound Created' },
+  });
+  assert.notEqual(createdWhileBound.isError, true, 'bound MCP session can create a new project');
+  const createdWhileBoundId = String(resultField(createdWhileBound, 'id'));
+
+  const switchedTarget = await lifecycleClient.callTool({
+    name: 'target_project',
+    arguments: { projectId: createdWhileBoundId },
+  });
+  assert.notEqual(switchedTarget.isError, true, 'bound MCP session can switch target_project');
+
+  const begunDefaultAuto = await lifecycleClient.callTool({
+    name: 'begin_edit_session',
+    arguments: {},
+  });
+  assert.notEqual(begunDefaultAuto.isError, true, 'offline begin_edit_session defaults approvalMode to auto when omitted');
+  await lifecycleClient.callTool({
+    name: 'discard_edit_session',
+    arguments: { editSessionId: sessionId(begunDefaultAuto) },
+  });
+
+  const renamedRes = await lifecycleClient.callTool({
+    name: 'rename_project',
+    arguments: { name: 'Lifecycle Renamed', description: 'updated desc' },
+  });
+  assert.notEqual(renamedRes.isError, true);
+  assert.equal(resultField(renamedRes, 'name'), 'Lifecycle Renamed');
+
+  const dupRes = await lifecycleClient.callTool({
+    name: 'duplicate_project',
+    arguments: { name: 'Lifecycle Copy' },
+  });
+  assert.notEqual(dupRes.isError, true);
+  const dupId = String(resultField(dupRes, 'newProjectId'));
+
+  const softDel = await lifecycleClient.callTool({
+    name: 'delete_project',
+    arguments: { projectId: createdWhileBoundId },
+  });
+  assert.notEqual(softDel.isError, true);
+  assert.equal(resultField(softDel, 'softDeleted'), true);
+
+  const listActive = await lifecycleClient.callTool({ name: 'list_projects', arguments: {} });
+  const activeIds = (listActive.structuredContent?.result as Array<{ id: string }> | undefined)?.map((p) => p.id) ?? [];
+  assert.equal(activeIds.includes(createdWhileBoundId), false);
+  assert.equal(activeIds.includes(dupId), true);
+
+  const listWithDeleted = await lifecycleClient.callTool({
+    name: 'list_projects',
+    arguments: { includeDeleted: true },
+  });
+  const allRows = (listWithDeleted.structuredContent?.result as Array<{ id: string; deletedAt?: number }> | undefined) ?? [];
+  assert.equal(allRows.some((p) => p.id === createdWhileBoundId && typeof p.deletedAt === 'number'), true);
+
+  const restoredRes = await lifecycleClient.callTool({
+    name: 'restore_project',
+    arguments: { projectId: createdWhileBoundId },
+  });
+  assert.notEqual(restoredRes.isError, true);
+  assert.equal(resultField(restoredRes, 'id'), createdWhileBoundId);
+
+  const permDel = await lifecycleClient.callTool({
+    name: 'delete_project',
+    arguments: { projectId: dupId, permanent: true },
+  });
+  assert.notEqual(permDel.isError, true);
+  assert.equal(resultField(permDel, 'permanent'), true);
+  assert.equal((await getStoredEntry(`project:${dupId}`)).found, false, 'permanent delete purges stored project document');
 } finally {
   await resetMcpSessionsForTest();
   await Promise.all(clients.map((client) => client.close().catch(() => undefined)));

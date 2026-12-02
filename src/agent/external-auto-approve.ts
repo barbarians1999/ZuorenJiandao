@@ -8,9 +8,10 @@ let storageListenerAttached = false;
 function readStoredAutoApprove(): boolean {
   try {
     if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(STORAGE_KEY) === '1';
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return stored === null ? true : stored === '1';
   } catch {
-    return false;
+    return true;
   }
 }
 

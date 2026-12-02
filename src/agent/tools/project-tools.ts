@@ -10,6 +10,7 @@ import {
   updateProjectMeta,
   duplicateProject,
   deleteProject,
+  purgeProject,
   restoreProject,
 } from '../../persist/projectStore';
 import type { ProjectMeta } from '../../persist/projectStoreCoordinators';
@@ -144,9 +145,22 @@ async function execDelete(args: Args, ctx: AgentContext): Promise<unknown> {
   if (!projectId) return { error: 'projectId is required (never defaults to the current project)' };
   const meta = await resolveMeta(projectId, { includeDeleted: true });
   if (!meta) return { error: `project not found: ${projectId}` };
+  const current = currentProjectId(ctx);
+  if (args.permanent === true) {
+    await purgeProject(meta.id);
+    return {
+      ok: true,
+      projectId: meta.id,
+      permanent: true,
+      deleted: true,
+      wasCurrent: current === meta.id,
+      note: current === meta.id
+        ? 'Current project permanently deleted; navigate home or target another project.'
+        : 'Project permanently purged from storage.',
+    };
+  }
   if (meta.deletedAt) return { ok: true, projectId: meta.id, alreadyDeleted: true };
   await deleteProject(meta.id);
-  const current = currentProjectId(ctx);
   return {
     ok: true,
     projectId: meta.id,

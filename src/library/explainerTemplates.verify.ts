@@ -278,4 +278,90 @@ function renderTemplateHtml(
   assert.ok(fullSlice.includes('100%'));
 }
 
-console.log('explainerTemplates.verify: all 8 explainer kits compile in sandbox, data-counter/strike-refute stability, bar/line/pie charts, scan-focus layout, undo/redo, save and reopen OK');
+// 6. Readable default sizing regressions across all 8 explainer kits
+{
+  const scanTpl = EXPLAINER_TEMPLATES.find((t) => t.id === 'zuoren-explainer-scan-focus')!;
+  assert.equal(scanTpl.props.boxW, 28);
+  assert.equal(scanTpl.props.boxH, 32);
+  assert.equal(scanTpl.props.leaderLength, 140);
+  const scanHtml = renderTemplateHtml('zuoren-explainer-scan-focus', 60);
+  assert.ok(scanHtml.includes('font-size:40px'), 'scan-focus renders enlarged 40px label card');
+
+  const flow3 = renderTemplateHtml('zuoren-explainer-flow-steps', 90);
+  assert.ok(flow3.includes('font-size:54px'), 'flow-steps 3-step default uses 54px typography');
+  const flow6 = renderTemplateHtml('zuoren-explainer-flow-steps', 120, {
+    stepsText: '第一步\n第二步\n第三步\n第四步\n第五步\n第六步',
+  });
+  assert.ok(flow6.includes('font-size:38px'), 'flow-steps 6-step uses readable 38px typography');
+
+  const counterHtml = renderTemplateHtml('zuoren-explainer-data-counter', 90);
+  assert.ok(counterHtml.includes('width:1440px') && counterHtml.includes('font-size:96px'), 'data-counter enlarged card width and hero number');
+
+  const quoteTpl = EXPLAINER_TEMPLATES.find((t) => t.id === 'zuoren-explainer-quote-card')!;
+  assert.equal(quoteTpl.props.fontSize, 62);
+  const quoteHtml = renderTemplateHtml('zuoren-explainer-quote-card', 120);
+  assert.ok(quoteHtml.includes('width:1520px') && quoteHtml.includes('font-size:62px'), 'quote-card enlarged width and 62px font');
+
+  const refuteTpl = EXPLAINER_TEMPLATES.find((t) => t.id === 'zuoren-explainer-strike-refute')!;
+  assert.equal(refuteTpl.props.fontSize, 74);
+  assert.equal(refuteTpl.props.strikeThickness, 11);
+  const refuteHtml = renderTemplateHtml('zuoren-explainer-strike-refute', 60);
+  assert.ok(refuteHtml.includes('font-size:74px'), 'strike-refute enlarged 74px claim font');
+
+  for (const chartId of ['zuoren-explainer-bar-chart', 'zuoren-explainer-line-chart', 'zuoren-explainer-pie-chart']) {
+    const chartHtml = renderTemplateHtml(chartId, 90);
+    assert.ok(chartHtml.includes('scale(1.32)'), `${chartId} renders with 1.32 base scale at default cardScale=100`);
+  }
+}
+
+// 7. Theme presets, visual styles, font schema, and cross-template batch skinning regressions
+{
+  const themeChecks: Array<[string, string]> = [
+    ['modern-clean', '#2563eb'],
+    ['slate-tech', '#38bdf8'],
+    ['editorial-nyt', '#0f766e'],
+    ['midnight-amber', '#f59e0b'],
+    ['ivory-indigo', '#4f46e5'],
+  ];
+
+  for (const tpl of EXPLAINER_TEMPLATES) {
+    assert.ok(tpl.propSchema.length <= 32, `${tpl.id} schema length <= 32`);
+    assert.ok(tpl.propSchema.some((s) => s.key === 'themePreset' && s.type === 'select'), `${tpl.id} has themePreset select`);
+    assert.ok(tpl.propSchema.some((s) => s.key === 'visualStyle' && s.type === 'select'), `${tpl.id} has visualStyle select`);
+    assert.ok(tpl.propSchema.some((s) => s.key === 'fontFamily' && s.type === 'font'), `${tpl.id} has fontFamily font selector`);
+
+    for (const [themePreset, expectedAccent] of themeChecks) {
+      const html = renderTemplateHtml(tpl.id, 90, { themePreset });
+      assert.ok(html.toLowerCase().includes(expectedAccent), `${tpl.id} renders accent ${expectedAccent} for theme ${themePreset}`);
+    }
+
+    const customHtml = renderTemplateHtml(tpl.id, 90, {
+      themePreset: 'custom',
+      cardBgColor: '#123456',
+      boxBgColor: '#123456',
+      labelBgColor: '#123456',
+      accentColor: '#654321',
+      accentBgColor: '#654321',
+      strikeColor: '#654321',
+      fontFamily: 'Noto Serif SC',
+    });
+    assert.ok(customHtml.includes('Noto Serif SC'), `${tpl.id} honors custom fontFamily`);
+
+    for (const visualStyle of ['editorial', 'glass', 'minimal', 'pill-accent']) {
+      const styleHtml = renderTemplateHtml(tpl.id, 90, { visualStyle });
+      assert.ok(styleHtml.length > 0, `${tpl.id} renders visualStyle=${visualStyle}`);
+    }
+  }
+
+  const radarScan = renderTemplateHtml('zuoren-explainer-scan-focus', 60, { visualStyle: 'circle-radar' });
+  assert.ok(radarScan.includes('<ellipse'), 'scan-focus circle-radar renders ellipse frame');
+  const fullBoxScan = renderTemplateHtml('zuoren-explainer-scan-focus', 60, { visualStyle: 'full-box' });
+  assert.ok(fullBoxScan.includes('border-radius:10px'), 'scan-focus full-box renders rounded label box');
+
+  const pillFlow = renderTemplateHtml('zuoren-explainer-flow-steps', 90, { visualStyle: 'pill' });
+  assert.ok(pillFlow.includes('border-radius:999px'), 'flow-steps pill style uses pill radius');
+  const underlineFlow = renderTemplateHtml('zuoren-explainer-flow-steps', 90, { visualStyle: 'underline' });
+  assert.ok(underlineFlow.includes('>01<'), 'flow-steps underline style renders step index 01');
+}
+
+console.log('explainerTemplates.verify: all 8 explainer kits compile in sandbox, themes/styles/fonts, data-counter/strike-refute stability, bar/line/pie charts, scan-focus layout, enlarged defaults, undo/redo, save and reopen OK');

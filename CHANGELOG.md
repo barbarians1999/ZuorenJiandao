@@ -6,6 +6,20 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.3] - 2026-12-02
+
+### 新增与体验优化
+- **科普动效组件默认字号与尺寸放大（`src/library/explainerTemplates.ts`、`src/library/explainerChartTemplates.ts`、`src/components/preview/previewTransform.ts`）**：
+  - 全面放大 8 款内置科普动效组件（扫光聚焦、步骤流、数据滚动、名言引证、反驳划线及柱状图、折线图、饼图）的默认卡片宽度（1440～1520px）、标题/正文字号、描边与箭头粗细，并为三款图表设置默认 `1.32×` 基准缩放比例，确保 1080p 与手机端预览清晰易读。
+- **科普组件多配色主题、多版式风格、字体切换与多选批量换肤（`src/library/explainerStylePresets.ts`、`src/library/explainerTemplates.ts`、`src/library/explainerChartTemplates.ts`、`src/components/inspector/InspectorContent.tsx`）**：
+  - 8 款科普组件全部新增 10 套配色主题（含自定义颜色模式）、5 套结构差异化版式风格（经典档案卡片、现代极简编辑、科技荧光终端、报纸社论排版、玻璃拟态浮层）与直显主面板的字体选择器；
+  - 在时间线同时框选 2 个及以上同类或不同类科普组件时，属性面板新增「批量切换科普风格」一键同步全片视觉风格。
+- **外部 MCP 全权限开放与完整工程生命周期管理（`server/external-agent/projects.ts`、`server/external-agent/mcp-controls.ts`、`server/external-agent/mcp.ts`、`server/external-agent/mcp-binding.ts`、`server/external-agent/mcp-instructions.ts`、`server/external-agent/offline-runtime.ts`、`server/external-agent/offline-tools.ts`、`server/external-agent/offline-media-tools.ts`、`server/external-agent/offline-executor.ts`、`src/agent/external-auto-approve.ts`、`src/agent/external-tool-policy.ts`、`src/agent/tools/project-tools.ts`、`assets/agent/openchatcut-tool-schemas.json`）**：
+  - 控制面新增 `delete_project`（支持软删除与 `permanent: true` 彻底删除）、`restore_project`、`duplicate_project`、`rename_project`，并同步为前端工具 `delete_project` 补齐彻底删除支持；
+  - 解除同会话多工程锁定，允许已绑定工程时直接 `create_project`、`target_project` 自动解绑切换工程，以及对任意显式 `projectId` 调用 `get_editor_url`；
+  - 桌面/浏览器环境外部 MCP 改动默认开启自动批准（`autoApprove: true`），离线 `begin_edit_session` 省略 `approvalMode` 时默认走 `auto`；
+  - 离线直写工具面新增 `apply_layout`、`manage_link_group`、`probe_media` 与 `export_jianying_draft`。
+
 ## [0.6.2] - 2026-12-01
 
 ### 修复与体验优化

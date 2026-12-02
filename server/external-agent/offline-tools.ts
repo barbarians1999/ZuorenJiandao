@@ -21,6 +21,10 @@ import { AGENT_PATH_IMPORT_SCHEMAS } from '../../src/agent/tools/agent-path-impo
 import { EDIT_ITEM_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/edit-item-tools.js';
 import { MEDIA_POOL_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/media-pool-tools.js';
 import { UPLOAD_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/upload-tools.js';
+import { LAYOUT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/layout-tools.js';
+import { MULTICAM_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/multicam-tools.js';
+import { PROBE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/probe-tools.js';
+import { jianyingExportToolSchema } from '../../src/agent/tools/jianying-export-tool.js';
 import { TIMELINE_IMPORT_TOOL_SCHEMAS } from '../../src/agent/tools/timeline-import-tools.js';
 
 const OFFLINE_TOOL_DESCRIPTIONS: Record<string, string> = {
@@ -53,6 +57,10 @@ const OFFLINE_SCHEMA_GROUPS = [
   MEDIA_POOL_TOOL_SCHEMAS,
   EDIT_ITEM_TOOL_SCHEMAS,
   UPLOAD_TOOL_SCHEMAS,
+  LAYOUT_TOOL_SCHEMAS,
+  MULTICAM_TOOL_SCHEMAS,
+  PROBE_TOOL_SCHEMAS,
+  [jianyingExportToolSchema],
   READ_PROJECT_TOOL_SCHEMAS,
   TRANSCRIPT_TOOL_SCHEMAS,
   TIMELINE_IMPORT_TOOL_SCHEMAS,

@@ -22,6 +22,7 @@ for (const allowed of [
   'browse_local_media', 'import_asset', 'import_assets', 'import_folder',
   'import_media', 'finalize_uploaded_asset', 'request_asset_download',
   'manage_media_pool', 'edit_item',
+  'apply_layout', 'manage_link_group', 'probe_media', 'export_jianying_draft',
   'view_timeline_frames', 'view_asset_frames', 'search_fonts', 'browse_library', 'list_templates', 'search_templates',
 ]) {
   assert.equal(toolNames.has(allowed), true, `${allowed} is server-direct`);

@@ -7,6 +7,7 @@ import { inspectorMixedValue } from '../../editor/inspectorBatch';
 import { useT } from '../../i18n/locale';
 import { hasFlexCrop, type FlexCropEdge } from '../../editor/flexCrop';
 import { PropSchemaField } from './PropSchemaField';
+import { EXPLAINER_BATCH_SKIN_SCHEMA } from '../../library/explainerStylePresets';
 import { TransformControl, SliderRow } from './InspectorKeyframeControls';
 import { FadeControl, SpeedControl, TextControl, TransitionControl, ZoomControl } from './InspectorMediaControls';
 import { BackgroundFillControl, EffectsControl, FilterControl, MaskControl, SectionLabel } from './InspectorVisualControls';
@@ -199,6 +200,20 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
         <>
           <SectionLabel>{t('组件内容与样式')}</SectionLabel>
           <MotionGraphicFields item={item} schema={schema} mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])} onChange={panel.onItemPropChange} />
+        </>
+      )}
+      {item.kind === 'motion-graphic'
+        && panel.selectedItems.length > 1
+        && panel.selectedItems.every((entry) => entry.kind === 'motion-graphic' && entry.templateId?.startsWith('zuoren-explainer-'))
+        && !panel.selectedItems.every((entry) => entry.templateId === item.templateId) && (
+        <>
+          <SectionLabel>{t('批量切换科普风格（已选 {n} 个）', { n: panel.selectedItems.length })}</SectionLabel>
+          <MotionGraphicFields
+            item={item}
+            schema={EXPLAINER_BATCH_SKIN_SCHEMA}
+            mixed={(key) => isMixed(panel, (entry) => entry.props?.[key])}
+            onChange={panel.onItemPropChange}
+          />
         </>
       )}
       {!isCamera && item.kind === 'solid' && panel.selectedItems.every((entry) => entry.kind === 'solid') && <SolidColorField item={item} mixed={isMixed(panel, (entry) => entry.props?.color ?? '#1a1a1a')} onChange={panel.onItemPropChange} />}
@@ -1167,7 +1182,6 @@ const ADVANCED_MG_PROP_KEYS = new Set([
   'compareStartFrame',
   'compareEndFrame',
   'dualAnimStyle',
-  'fontFamily',
 ]);
 
 function isAdvancedMotionGraphicProp(field: PropSpec): boolean {

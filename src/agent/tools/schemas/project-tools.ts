@@ -37,13 +37,14 @@ export const PROJECT_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'delete_project',
     description: [
-      'Soft-delete a project (same as dashboard delete). Hidden from list_projects; restore with restore_project.',
+      'Delete a project (soft-delete by default so restore_project can undo it, or set permanent=true to permanently purge the project document, versions, and chats).',
       'Requires explicit projectId — never defaults to the current project.',
     ].join(' '),
     input_schema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'Full project id from list_projects or editor URL.' },
+        permanent: { type: 'boolean', description: 'When true, permanently delete the project and its versions/chats instead of soft-deleting to trash (default false).' },
       },
       required: ['projectId'],
     },

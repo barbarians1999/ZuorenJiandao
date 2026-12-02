@@ -16,6 +16,7 @@ export function mcpServerInstructions(
     'Manual approval and visual/canvas inspection, GL effect/transition, network, preset, render, and export tools require opening the returned editorUrl.',
     'Offline review atomically commits the complete draft. A browser takeover or stored-project change makes the session stale with no partial edit.',
     'If the original MCP owner disconnects, call list_edit_sessions and recover_edit_session. Terminal stale, cancelled, or failed sessions cannot be reused; start a new edit session.',
+    'Project lifecycle control tools (`list_projects`, `create_project`, `delete_project` with optional `permanent: true`, `restore_project`, `duplicate_project`, `rename_project`, `target_project` including switching projects) are available directly on the MCP control plane.',
     'A permanently stale MCP binding rejects further editor calls without closing the transport. Close it and initialize a new MCP connection before rebinding.',
   ].join(' ');
 }

@@ -213,7 +213,8 @@ export class OfflineExternalEditRuntime {
     const active = [...this.sessions.values()]
       .find(({ session }) => ACTIVE_SESSION_STATUSES[session.status] === true);
     if (active) throw new Error(`Resolve or discard active edit session ${active.session.id} first.`);
-    if (approvalMode !== 'auto') {
+    const effectiveApprovalMode = approvalMode === undefined ? 'auto' : approvalMode;
+    if (effectiveApprovalMode !== 'auto') {
       throw new ExternalEditorCallError(
         'rejected',
         `Offline editing requires approvalMode="auto". Open ${this.editorUrl} for manual approval.`,
@@ -225,7 +226,7 @@ export class OfflineExternalEditRuntime {
     );
     const session = checkpoint
       ? restoreDraftingExternalEditSession(checkpoint, this.baseDoc)
-      : createExternalEditSession(this.baseDoc, clientName, approvalMode);
+      : createExternalEditSession(this.baseDoc, clientName, effectiveApprovalMode);
     const run = await openOfflineSessionRun(
       this.projectId,
       session,

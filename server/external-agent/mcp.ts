@@ -31,7 +31,14 @@ import {
 import { MCP_CONTROL_TOOL_NAMES, MCP_CONTROL_TOOLS } from './mcp-controls.ts';
 import { offlineExternalToolSchemas } from './offline-tools.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
-import { createExternalProject, listExternalProjects } from './projects.ts';
+import {
+  createExternalProject,
+  deleteExternalProject,
+  duplicateExternalProject,
+  listExternalProjects,
+  renameExternalProject,
+  restoreExternalProject,
+} from './projects.ts';
 import { exportProjectPreviewFrames } from '../headless-frame-export.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
@@ -64,6 +71,17 @@ const PROJECT_SELECTOR = {
   type: 'string',
   description: 'OpenChatCut project id. It must match the project bound to this MCP transport session.',
 };
+
+const PROJECT_LIFECYCLE_CONTROLS = new Set([
+  'list_projects',
+  'create_project',
+  'delete_project',
+  'restore_project',
+  'duplicate_project',
+  'rename_project',
+  'target_project',
+  'get_editor_url',
+]);
 
 interface McpSession extends McpBindingSession {
   server: Server | null;
@@ -142,14 +160,84 @@ async function callControlTool(
     }));
   }
   if (name === 'create_project') {
-    if (boundProjectId(session)) {
-      throw new ExternalEditorCallError(
-        'rejected',
-        'A project-bound MCP session cannot create or switch to another project. Start a new MCP session.',
-      );
-    }
     const project = await createExternalProject(args);
     return { ...project, editorUrl: editorUrl(args, project.id, baseUrl) };
+  }
+  if (name === 'delete_project') {
+    const projectId = requestedProjectId(args.projectId);
+    if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required');
+    const activeOfflineId = session.offline?.binding().projectId ?? null;
+    if (activeOfflineId && (activeOfflineId === projectId || activeOfflineId.startsWith(projectId))) {
+      await session.offline?.dispose();
+      session.offline = null;
+    }
+    try {
+      const result = await deleteExternalProject(projectId, { permanent: args.permanent === true });
+      const clearedBrowser = Boolean(session.binding && session.binding.projectId === result.projectId);
+      if (clearedBrowser) session.binding = null;
+      if (clearedBrowser || activeOfflineId === result.projectId) {
+        await sendMcpToolListChangedIfChanged(session, mcpTools(session));
+      }
+      return result;
+    } catch (error) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  if (name === 'restore_project') {
+    const projectId = requestedProjectId(args.projectId);
+    if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required');
+    try {
+      const restored = await restoreExternalProject(projectId);
+      return { ok: true, ...restored, editorUrl: editorUrl(args, restored.id, baseUrl) };
+    } catch (error) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  if (name === 'duplicate_project') {
+    const projectId = requestedProjectId(args.projectId) ?? boundProjectId(session);
+    if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required (or target a project first)');
+    try {
+      const duplicated = await duplicateExternalProject(
+        projectId,
+        typeof args.name === 'string' ? args.name : undefined,
+      );
+      return {
+        ok: true,
+        sourceProjectId: duplicated.sourceProjectId,
+        newProjectId: duplicated.project.id,
+        name: duplicated.project.name,
+        editorUrl: editorUrl(args, duplicated.project.id, baseUrl),
+      };
+    } catch (error) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  if (name === 'rename_project') {
+    const projectId = requestedProjectId(args.projectId) ?? boundProjectId(session);
+    if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required (or target a project first)');
+    const patch: { name?: string; description?: string | null } = {};
+    if (typeof args.name === 'string') patch.name = args.name;
+    if (args.description === null || typeof args.description === 'string') {
+      patch.description = args.description;
+    }
+    try {
+      const updated = await renameExternalProject(projectId, patch);
+      return { ok: true, ...updated, editorUrl: editorUrl(args, updated.id, baseUrl) };
+    } catch (error) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
   if (name === 'target_project') {
     const projectId = requestedProjectId(args.projectId);
@@ -162,8 +250,13 @@ async function callControlTool(
     return { ok: true, bindingMode: bindingMode(session), binding, editorUrl: url };
   }
   if (name === 'get_editor_url') {
-    const projectId = projectForRead(session, args.projectId);
-    return { projectId, editorUrl: editorUrl(args, projectId, baseUrl) };
+    try {
+      const projectId = projectForRead(session, args.projectId);
+      return { projectId, editorUrl: editorUrl(args, projectId, baseUrl) };
+    } catch (error) {
+      if (error instanceof ExternalEditorCallError) throw error;
+      throw new ExternalEditorCallError('rejected', error instanceof Error ? error.message : String(error));
+    }
   }
   if (name === 'export_preview_frames') {
     const projectId = requestedProjectId(args.projectId) || boundProjectId(session) || undefined;
@@ -204,7 +297,9 @@ async function callTool(
     );
   if (session.offline) {
     if (MCP_CONTROL_TOOL_NAMES[name] === true) {
-      if (!(name === 'export_preview_frames' && typeof args.projectFile === 'string' && args.projectFile.trim())) {
+      const skipOfflineValidation = PROJECT_LIFECYCLE_CONTROLS.has(name)
+        || (name === 'export_preview_frames' && typeof args.projectFile === 'string' && args.projectFile.trim());
+      if (!skipOfflineValidation) {
         await validateOfflineBinding(session);
       }
       return callControlTool(session, name, args, baseUrl);
@@ -226,12 +321,19 @@ async function callTool(
     && currentEditor
     && editSessionOwnerMatches(session.id, currentEditor, args.editSessionId),
   );
-  validateBrowserBinding(
-    session,
-    allowRevisionDrift,
-    MCP_CONTROL_TOOL_NAMES[name] !== true,
-    carriesSession && !sessionRevisionSynced,
-  );
+  const skipBrowserSwitchValidation = (
+    name === 'target_project'
+    && requestedProjectId(args.projectId) !== null
+    && requestedProjectId(args.projectId) !== session.binding?.projectId
+  ) || (PROJECT_LIFECYCLE_CONTROLS.has(name) && name !== 'target_project');
+  if (!skipBrowserSwitchValidation) {
+    validateBrowserBinding(
+      session,
+      allowRevisionDrift,
+      MCP_CONTROL_TOOL_NAMES[name] !== true,
+      carriesSession && !sessionRevisionSynced,
+    );
+  }
   const control = await callControlTool(session, name, args, baseUrl);
   if (control !== undefined) return control;
   if (!session.id) throw new ExternalEditorCallError('failed', 'MCP session initialization is incomplete.');

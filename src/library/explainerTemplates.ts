@@ -1,5 +1,12 @@
 import type { Tpl } from '../types';
 import { EXPLAINER_CHART_TEMPLATES } from './explainerChartTemplates';
+import {
+  EXPLAINER_CARD_STYLE_OPTIONS,
+  EXPLAINER_FLOW_STYLE_OPTIONS,
+  EXPLAINER_SCAN_STYLE_OPTIONS,
+  EXPLAINER_STYLE_HELPER_JS,
+  EXPLAINER_THEME_OPTIONS,
+} from './explainerStylePresets';
 
 function makeThumb(svgBody: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
@@ -36,8 +43,8 @@ export function computeScanFocusLayout(
   const p = props ?? {};
   const cx = (Number(p.boxX ?? 42) / 100) * w;
   const cy = (Number(p.boxY ?? 48) / 100) * h;
-  const bw = Math.max(40, (Number(p.boxW ?? 24) / 100) * w);
-  const bh = Math.max(40, (Number(p.boxH ?? 28) / 100) * h);
+  const bw = Math.max(40, (Number(p.boxW ?? 28) / 100) * w);
+  const bh = Math.max(40, (Number(p.boxH ?? 32) / 100) * h);
   const x0 = cx - bw / 2;
   const y0 = cy - bh / 2;
   const x1 = cx + bw / 2;
@@ -49,7 +56,7 @@ export function computeScanFocusLayout(
   const hasLabelCard = labelText.length > 0 || subText.length > 0;
 
   const dir = String(p.leaderDir || p.leaderDirection || 'right');
-  const len = Math.max(30, Number(p.leaderLength ?? 110));
+  const len = Math.max(30, Number(p.leaderLength ?? 140));
 
   let ax = x1;
   let ay = cy;
@@ -145,6 +152,7 @@ export function computeScanFocusLayout(
 // 1. 重点扫描锁定框（实拍标注框）
 const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const w = item.width || 1920;
@@ -161,8 +169,8 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
 
   const cx = (Number(p.boxX ?? 42) / 100) * w;
   const cy = (Number(p.boxY ?? 48) / 100) * h;
-  const bw = Math.max(40, (Number(p.boxW ?? 24) / 100) * w);
-  const bh = Math.max(40, (Number(p.boxH ?? 28) / 100) * h);
+  const bw = Math.max(40, (Number(p.boxW ?? 28) / 100) * w);
+  const bh = Math.max(40, (Number(p.boxH ?? 32) / 100) * h);
   const x0 = cx - bw / 2;
   const y0 = cy - bh / 2;
 
@@ -197,41 +205,31 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
   const leaderP = cubicOut((f - (lockFrame + 3)) / 10);
   const labelP = cubicOut((f - (lockFrame + 6)) / 9);
 
-  const fontAliases = {
-    '思源宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '衬线体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '思源黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '霞鹜文楷': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-    '楷体': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-  };
-  const assetFontPrefix = p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '';
-  const resolvedFont = assetFontPrefix + (fontAliases[String(p.fontFamily || '').trim()] || String(p.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif'));
-  const frameColor = String(p.frameColor || '#f4ecda');
-  const accentColor = String(p.accentColor || '#c83228');
-  const textColor = String(p.textColor || '#fff8ee');
-  const labelBgColor = String(p.labelBgColor || '#1c1816');
-  const bgAlpha = clamp01(Number(p.labelBgOpacity ?? 78) / 100);
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '');
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return labelBgColor;
-  };
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
+  const themeKey = String(p.themePreset || 'warm-paper');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const frameColor = pickThemeColor(themeKey, p.frameColor, '#f4ecda', activePreset.scanFrame);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#c83228', themeKey === 'warm-paper' ? '#c83228' : activePreset.accent);
+  const textColor = pickThemeColor(themeKey, p.textColor, '#fff8ee', activePreset.scanText);
+  const labelBgColor = pickThemeColor(themeKey, p.labelBgColor, '#1c1816', activePreset.scanLabelBg);
+  const bgAlpha = activePreset.transparent ? 0 : clamp01(Number(p.labelBgOpacity ?? 78) / 100);
+  const rawScanStyle = String(p.visualStyle || 'classic');
+  const scanStyle = rawScanStyle === 'editorial'
+    ? 'dashed-frame'
+    : rawScanStyle === 'glass'
+      ? 'circle-radar'
+      : rawScanStyle === 'minimal'
+        ? 'underline-callout'
+        : rawScanStyle === 'pill-accent'
+          ? 'full-box'
+          : rawScanStyle;
 
   const x1 = cx + bw / 2;
   const y1 = cy + bh / 2;
   const dir = String(p.leaderDir || p.leaderDirection || 'right');
-  const len = Math.max(30, Number(p.leaderLength ?? 110));
-  const arm = Math.max(16, Math.min(44, Math.min(bw, bh) * 0.22));
-  const strokeW = 3.5;
+  const len = Math.max(30, Number(p.leaderLength ?? 140));
+  const arm = Math.max(22, Math.min(56, Math.min(bw, bh) * 0.24));
+  const strokeW = 5;
 
   let ax = x1;
   let ay = cy;
@@ -318,8 +316,8 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
 
   const pointsLeft = ex < ax - 4;
   const cardStyle = pointsLeft
-    ? { right: w - ex + 12, top: ey - 28 }
-    : { left: ex + 12, top: ey - 28 };
+    ? { right: w - ex + 14, top: ey - 38 }
+    : { left: ex + 14, top: ey - 38 };
 
   const seg1 = Math.hypot(mx - ax, my - ay);
   const seg2 = Math.hypot(ex - mx, ey - my);
@@ -346,8 +344,8 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
             position: 'absolute',
             left: 0,
             right: 0,
-            top: scanP * bh - 28,
-            height: 28,
+            top: scanP * bh - 36,
+            height: 36,
             background: 'linear-gradient(to bottom, transparent, ' + accentColor + ')',
             opacity: 0.45,
           }} />
@@ -356,7 +354,7 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
             left: 0,
             right: 0,
             top: scanP * bh - 2,
-            height: 3,
+            height: 4,
             background: frameColor,
             boxShadow: '0 0 12px ' + accentColor,
           }} />
@@ -374,29 +372,54 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
           transform: 'scale(' + boxScale + ')',
           transformOrigin: 'center center',
         }}>
-          <div style={{
-            position: 'absolute',
-            inset: 0,
-            border: '1px solid ' + frameColor,
-            opacity: 0.28,
-          }} />
+          {scanStyle === 'classic' && (
+            <div style={{
+              position: 'absolute',
+              inset: 0,
+              border: '1px solid ' + frameColor,
+              opacity: 0.28,
+            }} />
+          )}
           <svg width={bw} height={bh} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
-            <polyline points={arm + ',0 0,0 0,' + arm} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
-            <polyline points={(bw - arm) + ',0 ' + bw + ',0 ' + bw + ',' + arm} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
-            <polyline points={'0,' + (bh - arm) + ' 0,' + bh + ' ' + arm + ',' + bh} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
-            <polyline points={(bw - arm) + ',' + bh + ' ' + bw + ',' + bh + ' ' + bw + ',' + (bh - arm)} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
+            {scanStyle === 'full-box' && (
+              <rect x="0" y="0" width={bw} height={bh} rx="10" fill={hexToRgba(accentColor, 0.12)} stroke={frameColor} strokeWidth={strokeW} />
+            )}
+            {scanStyle === 'dashed-frame' && (
+              <rect x="0" y="0" width={bw} height={bh} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeDasharray="16 10" />
+            )}
+            {scanStyle === 'circle-radar' && (
+              <>
+                <ellipse cx={bw / 2} cy={bh / 2} rx={bw / 2} ry={bh / 2} fill={hexToRgba(accentColor, 0.08)} stroke={frameColor} strokeWidth={strokeW} />
+                <ellipse cx={bw / 2} cy={bh / 2} rx={Math.max(8, bw / 2 - 12)} ry={Math.max(8, bh / 2 - 12)} fill="none" stroke={accentColor} strokeWidth={2.5} strokeDasharray="10 8" opacity={0.7} />
+              </>
+            )}
+            {scanStyle === 'underline-callout' && (
+              <>
+                <line x1="0" y1={bh} x2={bw} y2={bh} stroke={accentColor} strokeWidth={strokeW + 1} strokeLinecap="round" />
+                <polyline points={arm + ',0 0,0 0,' + arm} fill="none" stroke={frameColor} strokeWidth={Math.max(3, strokeW - 1.5)} strokeLinecap="square" opacity={0.75} />
+                <polyline points={(bw - arm) + ',0 ' + bw + ',0 ' + bw + ',' + arm} fill="none" stroke={frameColor} strokeWidth={Math.max(3, strokeW - 1.5)} strokeLinecap="square" opacity={0.75} />
+              </>
+            )}
+            {scanStyle === 'classic' && (
+              <>
+                <polyline points={arm + ',0 0,0 0,' + arm} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
+                <polyline points={(bw - arm) + ',0 ' + bw + ',0 ' + bw + ',' + arm} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
+                <polyline points={'0,' + (bh - arm) + ' 0,' + bh + ' ' + arm + ',' + bh} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
+                <polyline points={(bw - arm) + ',' + bh + ' ' + bw + ',' + bh + ' ' + bw + ',' + (bh - arm)} fill="none" stroke={frameColor} strokeWidth={strokeW} strokeLinecap="square" />
+              </>
+            )}
           </svg>
         </div>
       )}
 
       {leaderP > 0 && exitOpacity > 0 && (
         <svg width={w} height={h} style={{ position: 'absolute', inset: 0, opacity: exitOpacity, overflow: 'visible' }}>
-          <circle cx={ax} cy={ay} r={5 * clamp01(leaderP * 3)} fill={accentColor} stroke={frameColor} strokeWidth={1.5} />
+          <circle cx={ax} cy={ay} r={6.5 * clamp01(leaderP * 3)} fill={accentColor} stroke={frameColor} strokeWidth={2} />
           <polyline
             points={ax + ',' + ay + ' ' + mx + ',' + my + ' ' + ex + ',' + ey}
             fill="none"
             stroke={accentColor}
-            strokeWidth={3}
+            strokeWidth={4.5}
             strokeDasharray={totalLen}
             strokeDashoffset={totalLen * (1 - leaderP)}
             strokeLinecap="round"
@@ -408,20 +431,20 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
                 <circle
                   cx={ex}
                   cy={ey}
-                  r={10 * endDotP}
+                  r={13 * endDotP}
                   fill="none"
                   stroke={accentColor}
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   opacity={0.45 * endDotP}
                 />
               )}
               <circle
                 cx={ex}
                 cy={ey}
-                r={(hasLabelCard ? 3.5 : 5.5) * endDotP}
+                r={(hasLabelCard ? 4.5 : 7) * endDotP}
                 fill={accentColor}
                 stroke={frameColor}
-                strokeWidth={hasLabelCard ? 1.2 : 1.8}
+                strokeWidth={hasLabelCard ? 1.5 : 2.2}
               />
             </>
           )}
@@ -432,17 +455,52 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
         <div style={{
           position: 'absolute',
           ...cardStyle,
-          maxWidth: 460,
+          maxWidth: 580,
           opacity: labelP * exitOpacity,
           transform: 'translateY(' + ((1 - labelP) * 10) + 'px)',
-          background: hexToRgba(labelBgColor, bgAlpha),
-          borderRadius: 6,
-          padding: '10px 16px 10px 14px',
-          borderLeft: '4px solid ' + accentColor,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.34)',
+          ...(scanStyle === 'underline-callout' || bgAlpha <= 0.01
+            ? {
+                background: 'transparent',
+                borderRadius: 0,
+                padding: '6px 10px 10px',
+                borderBottom: '4px solid ' + accentColor,
+                textShadow: activePreset.isDark ? '0 2px 10px rgba(0,0,0,0.65)' : '0 1px 10px rgba(255,255,255,0.6)',
+              }
+            : scanStyle === 'dashed-frame'
+              ? {
+                  background: hexToRgba(labelBgColor, Math.max(bgAlpha, 0.9)),
+                  borderRadius: 0,
+                  padding: '14px 22px',
+                  border: '2px solid ' + textColor,
+                  boxShadow: '6px 6px 0 ' + accentColor,
+                }
+              : scanStyle === 'circle-radar'
+                ? {
+                    background: hexToRgba(labelBgColor, bgAlpha),
+                    borderRadius: 999,
+                    padding: '14px 28px',
+                    border: '2px solid ' + accentColor,
+                    boxShadow: '0 12px 30px rgba(0,0,0,0.3)',
+                  }
+                : scanStyle === 'full-box'
+                  ? {
+                      background: hexToRgba(labelBgColor, bgAlpha),
+                      borderRadius: 10,
+                      padding: '14px 22px 14px 18px',
+                      border: '1.5px solid ' + accentColor,
+                      borderLeft: '6px solid ' + accentColor,
+                      boxShadow: '0 10px 28px rgba(0,0,0,0.32)',
+                    }
+                  : {
+                      background: hexToRgba(labelBgColor, bgAlpha),
+                      borderRadius: 8,
+                      padding: '14px 22px 14px 18px',
+                      borderLeft: '5px solid ' + accentColor,
+                      boxShadow: '0 8px 24px rgba(0,0,0,0.34)',
+                    }),
         }}>
-          {labelText ? <div style={{ color: textColor, fontSize: 28, fontWeight: 700, lineHeight: 1.3, whiteSpace: 'pre-wrap' }}>{labelText}</div> : null}
-          {subText ? <div style={{ color: textColor, opacity: 0.78, fontSize: 19, marginTop: labelText ? 4 : 0, lineHeight: 1.35, whiteSpace: 'pre-wrap' }}>{subText}</div> : null}
+          {labelText ? <div style={{ color: textColor, fontSize: 40, fontWeight: 700, lineHeight: 1.3, whiteSpace: 'pre-wrap' }}>{labelText}</div> : null}
+          {subText ? <div style={{ color: textColor, opacity: 0.78, fontSize: 28, marginTop: labelText ? 6 : 0, lineHeight: 1.35, whiteSpace: 'pre-wrap' }}>{subText}</div> : null}
         </div>
       )}
     </AbsoluteFill>
@@ -452,6 +510,7 @@ const SCAN_FOCUS_CODE = `const ScanFocusCard = ({item}) => {
 // 2. 多步箭头流程图组件
 const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const w = item.width || 1920;
@@ -506,22 +565,33 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
   const exitOpacity = f > dur - 10 ? clamp01((dur - f) / 10) : 1;
   const isVertical = String(p.direction || 'horizontal') === 'vertical';
   const posY = Number(p.posY ?? 50);
-  const cardScale = Math.max(0.5, Math.min(1.5, Number(p.cardScale ?? 100) / 100));
+  const cardScale = Math.max(0.5, Math.min(1.8, Number(p.cardScale ?? 100) / 100));
 
-  const boxBg = String(p.boxBgColor || '#f4ecda');
-  const boxInk = String(p.boxTextColor || '#1c1816');
-  const boxBorder = String(p.boxBorderColor || '#8c7a65');
-  const accentBg = String(p.accentBgColor || '#a62121');
-  const accentInk = String(p.accentTextColor || '#fff8ee');
-  const arrowColor = String(p.arrowColor || '#a62121');
+  const themeKey = String(p.themePreset || 'warm-paper');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const boxBg = pickThemeColor(themeKey, p.boxBgColor, '#f4ecda', activePreset.cardBg);
+  const boxInk = pickThemeColor(themeKey, p.boxTextColor, '#1c1816', activePreset.ink);
+  const boxBorder = pickThemeColor(themeKey, p.boxBorderColor, '#8c7a65', activePreset.mutedBar);
+  const accentBg = pickThemeColor(themeKey, p.accentBgColor, '#a62121', activePreset.accent);
+  const accentInk = pickThemeColor(themeKey, p.accentTextColor, '#fff8ee', activePreset.accentText);
+  const arrowColor = pickThemeColor(themeKey, p.arrowColor, '#a62121', activePreset.accent);
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
+  const rawFlowStyle = String(p.visualStyle || 'classic');
+  const flowStyle = rawFlowStyle === 'minimal'
+    ? 'underline'
+    : rawFlowStyle === 'pill-accent'
+      ? 'pill'
+      : rawFlowStyle;
 
   const count = steps.length;
-  const boxFontSize = count >= 5 ? 28 : count === 4 ? 32 : 36;
-  const padV = count >= 5 ? 16 : 22;
-  const padH = count >= 5 ? 24 : 34;
+  const boxFontSize = count >= 5 ? 38 : count === 4 ? 46 : 54;
+  const padV = count >= 5 ? 20 : 32;
+  const padH = count >= 5 ? 30 : 46;
+  const arrowH = count >= 5 ? 44 : 60;
+  const arrowW = count >= 5 ? 64 : 84;
 
   return (
-    <AbsoluteFill style={{ pointerEvents: 'none', fontFamily: (p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '') + (p.fontFamily || 'Noto Sans SC, sans-serif') }}>
+    <AbsoluteFill style={{ pointerEvents: 'none', fontFamily: resolvedFont }}>
       <div style={{
         position: 'absolute',
         left: 0,
@@ -532,8 +602,8 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
         flexDirection: isVertical ? 'column' : 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: isVertical ? 14 : 18,
-        padding: '0 88px',
+        gap: isVertical ? (count >= 5 ? 12 : 18) : (count >= 5 ? 16 : 24),
+        padding: '0 64px',
         opacity: exitOpacity,
       }}>
         {steps.map((rawLabel, idx) => {
@@ -544,6 +614,55 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
           const springVal = springOut(boxP);
           const arrowP = idx > 0 ? cubicOut((f - (startFrame - 4)) / 8) : 0;
 
+          const boxStyle = flowStyle === 'pill'
+            ? {
+                background: isAccent ? accentBg : boxBg,
+                color: isAccent ? accentInk : boxInk,
+                border: '2px solid ' + (isAccent ? accentBg : boxBorder),
+                borderRadius: 999,
+                padding: padV + 'px ' + (padH + 12) + 'px',
+                boxShadow: isAccent ? '0 14px 32px ' + hexToRgba(accentBg, 0.3) : '0 10px 24px rgba(0,0,0,0.14)',
+              }
+            : flowStyle === 'editorial'
+              ? {
+                  background: isAccent ? accentBg : boxBg,
+                  color: isAccent ? accentInk : boxInk,
+                  border: '3px solid ' + (isAccent ? accentBg : boxInk),
+                  borderRadius: 0,
+                  padding: padV + 'px ' + padH + 'px',
+                  boxShadow: '6px 6px 0 ' + (isAccent ? boxInk : accentBg),
+                }
+              : flowStyle === 'underline'
+                ? {
+                    background: 'transparent',
+                    color: isAccent ? accentBg : boxInk,
+                    border: 'none',
+                    borderBottom: '6px solid ' + (isAccent ? accentBg : arrowColor),
+                    borderRadius: 0,
+                    padding: '12px ' + Math.max(16, Math.round(padH * 0.65)) + 'px 16px',
+                    boxShadow: 'none',
+                    textShadow: activePreset.isDark ? '0 2px 12px rgba(0,0,0,0.6)' : '0 1px 10px rgba(255,255,255,0.55)',
+                  }
+                : flowStyle === 'glass'
+                  ? {
+                      background: hexToRgba(isAccent ? accentBg : boxBg, isAccent ? 0.9 : 0.78),
+                      color: isAccent ? accentInk : boxInk,
+                      border: '1.5px solid ' + activePreset.glassBorder,
+                      borderRadius: 24,
+                      padding: padV + 'px ' + padH + 'px',
+                      backdropFilter: 'blur(16px)',
+                      WebkitBackdropFilter: 'blur(16px)',
+                      boxShadow: '0 18px 42px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.22)',
+                    }
+                  : {
+                      background: isAccent ? accentBg : boxBg,
+                      color: isAccent ? accentInk : boxInk,
+                      border: '3px solid ' + (isAccent ? accentBg : boxBorder),
+                      borderRadius: 14,
+                      padding: padV + 'px ' + padH + 'px',
+                      boxShadow: isAccent ? '0 14px 32px ' + hexToRgba(accentBg, 0.28) : '0 10px 24px rgba(0,0,0,0.16)',
+                    };
+
           return (
             <React.Fragment key={idx}>
               {idx > 0 && (
@@ -551,20 +670,38 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: isVertical ? 36 : 64,
-                  height: isVertical ? 48 : 36,
+                  width: isVertical ? 48 : arrowW,
+                  height: isVertical ? arrowH : 48,
                   flexShrink: 0,
                   opacity: clamp01(arrowP * 2),
                 }}>
                   {isVertical ? (
-                    <svg width={36} height={48} viewBox="0 0 36 48">
-                      <line x1="18" y1="2" x2="18" y2={2 + 34 * arrowP} stroke={arrowColor} strokeWidth="4" strokeLinecap="round" />
-                      {arrowP > 0.35 && <polygon points="10,30 26,30 18,45" fill={arrowColor} opacity={clamp01((arrowP - 0.35) / 0.45)} />}
+                    <svg width={48} height={arrowH} viewBox="0 0 48 64">
+                      <line
+                        x1="24"
+                        y1="3"
+                        x2="24"
+                        y2={3 + 44 * arrowP}
+                        stroke={arrowColor}
+                        strokeWidth={flowStyle === 'underline' ? 4 : 6}
+                        strokeDasharray={flowStyle === 'underline' ? '6 5' : undefined}
+                        strokeLinecap="round"
+                      />
+                      {arrowP > 0.35 && <polygon points="13,40 35,40 24,60" fill={arrowColor} opacity={clamp01((arrowP - 0.35) / 0.45)} />}
                     </svg>
                   ) : (
-                    <svg width={64} height={36} viewBox="0 0 64 36">
-                      <line x1="2" y1="18" x2={2 + 44 * arrowP} y2="18" stroke={arrowColor} strokeWidth="4" strokeLinecap="round" />
-                      {arrowP > 0.35 && <polygon points="42,9 42,27 60,18" fill={arrowColor} opacity={clamp01((arrowP - 0.35) / 0.45)} />}
+                    <svg width={arrowW} height={48} viewBox="0 0 84 48">
+                      <line
+                        x1="3"
+                        y1="24"
+                        x2={3 + 58 * arrowP}
+                        y2="24"
+                        stroke={arrowColor}
+                        strokeWidth={flowStyle === 'underline' ? 4 : 6}
+                        strokeDasharray={flowStyle === 'underline' ? '6 5' : undefined}
+                        strokeLinecap="round"
+                      />
+                      {arrowP > 0.35 && <polygon points="56,12 56,36 80,24" fill={arrowColor} opacity={clamp01((arrowP - 0.35) / 0.45)} />}
                     </svg>
                   )}
                 </div>
@@ -572,20 +709,27 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
               <div style={{
                 opacity: clamp01(boxP * 2.4),
                 transform: 'scale(' + (0.86 + 0.14 * springVal) + ') translateY(' + ((1 - springVal) * 14) + 'px)',
-                background: isAccent ? accentBg : boxBg,
-                color: isAccent ? accentInk : boxInk,
-                border: '2px solid ' + (isAccent ? accentBg : boxBorder),
-                borderRadius: 10,
-                padding: padV + 'px ' + padH + 'px',
-                minWidth: isVertical ? 340 : 170,
-                maxWidth: isVertical ? 680 : Math.floor((w - 280) / count),
+                ...boxStyle,
+                minWidth: isVertical ? 520 : (count >= 5 ? 190 : 260),
+                maxWidth: isVertical ? 960 : Math.floor((w - 200) / count),
                 textAlign: 'center',
                 fontSize: boxFontSize,
                 fontWeight: isAccent ? 800 : 700,
                 lineHeight: 1.3,
-                boxShadow: isAccent ? '0 14px 32px rgba(166,33,33,0.28)' : '0 10px 24px rgba(0,0,0,0.16)',
                 whiteSpace: 'pre-wrap',
               }}>
+                {flowStyle === 'underline' && (
+                  <div style={{
+                    fontSize: Math.max(18, Math.round(boxFontSize * 0.42)),
+                    fontWeight: 800,
+                    letterSpacing: 2,
+                    color: isAccent ? accentBg : arrowColor,
+                    marginBottom: 4,
+                    opacity: 0.9,
+                  }}>
+                    {String(idx + 1).padStart(2, '0')}
+                  </div>
+                )}
                 {label}
               </div>
             </React.Fragment>
@@ -599,6 +743,7 @@ const FLOW_STEPS_CODE = `const FlowStepsCard = ({item}) => {
 // 3. 数据滚动对比卡
 const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 150);
@@ -641,23 +786,21 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
     ? 1
     : cubicOut((f - (rollStartFrame + (rollEndFrame - rollStartFrame) * 0.55)) / 10);
 
-  const cardBg = String(p.cardBgColor || '#f4ecda');
-  const bgAlpha = clamp01(Number(p.cardBgOpacity ?? 95) / 100);
-  const inkColor = String(p.inkColor || '#1c1816');
-  const accentColor = String(p.accentColor || '#a62121');
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '');
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return cardBg;
-  };
+  const themeKey = String(p.themePreset || 'warm-paper');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const visualStyle = String(p.visualStyle || 'classic');
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#f4ecda', activePreset.cardBg);
+  const bgAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 95) / 100);
+  const inkColor = pickThemeColor(themeKey, p.inkColor, '#1c1816', activePreset.ink);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#a62121', activePreset.accent);
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, inkColor, accentColor, bgAlpha, {
+    radius: 18,
+    padCard: '52px 66px 46px',
+    padPlain: '24px 36px',
+    topBarW: 7,
+    classicAccentSide: 'top',
+  });
 
   const formatNum = (val) => val.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
@@ -665,61 +808,56 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
   });
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: (p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '') + (p.fontFamily || 'Noto Sans SC, sans-serif') }}>
+    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: resolvedFont }}>
       <div style={{
-        width: 960,
-        maxWidth: '86%',
-        background: hexToRgba(cardBg, bgAlpha),
+        width: 1440,
+        maxWidth: '88%',
         color: inkColor,
-        borderRadius: 14,
-        border: '1.5px solid rgba(140,122,101,0.35)',
-        borderTop: '5px solid ' + accentColor,
-        padding: '38px 48px 34px',
-        boxShadow: '0 22px 54px rgba(0,0,0,0.28)',
+        ...chrome.style,
         opacity: enterP * exitP,
         transform: 'translateY(' + ((1 - enterP) * 20) + 'px)',
       }}>
-        <div style={{ fontSize: 28, fontWeight: 700, letterSpacing: 1, opacity: 0.82, marginBottom: 22 }}>
+        <div style={{ fontSize: 42, fontWeight: 700, letterSpacing: 1, opacity: 0.82, marginBottom: 28 }}>
           {metricName}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 32 }}>
           <div style={{ flex: 1 }}>
-            {startLabel ? <div style={{ fontSize: 20, opacity: 0.62, marginBottom: 6 }}>{startLabel}</div> : null}
-            <div style={{ fontSize: 48, fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums', lineHeight: 1.15 }}>
+            {startLabel ? <div style={{ fontSize: 30, opacity: 0.62, marginBottom: 10 }}>{startLabel}</div> : null}
+            <div style={{ fontSize: 70, fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums', lineHeight: 1.15 }}>
               {formatNum(startValue)}
-              <span style={{ fontSize: 24, marginLeft: 6, fontWeight: 600 }}>{unit}</span>
+              <span style={{ fontSize: 36, marginLeft: 8, fontWeight: 600 }}>{unit}</span>
             </div>
           </div>
 
-          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', padding: '0 8px' }}>
-            <svg width={76} height={36} viewBox="0 0 76 36">
-              <line x1="4" y1="18" x2={4 + 52 * clamp01(enterP * 1.4)} y2="18" stroke={accentColor} strokeWidth="4" strokeLinecap="round" />
-              <polygon points="52,8 52,28 72,18" fill={accentColor} opacity={enterP} />
+          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', padding: '0 10px' }}>
+            <svg width={108} height={50} viewBox="0 0 108 50">
+              <line x1="6" y1="25" x2={6 + 74 * clamp01(enterP * 1.4)} y2="25" stroke={accentColor} strokeWidth="6" strokeLinecap="round" />
+              <polygon points="74,11 74,39 102,25" fill={accentColor} opacity={enterP} />
             </svg>
           </div>
 
           <div style={{ flex: 1.25, textAlign: 'right' }}>
-            {endLabel ? <div style={{ fontSize: 20, color: accentColor, fontWeight: 600, marginBottom: 6 }}>{endLabel}</div> : null}
-            <div style={{ fontSize: 64, fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
+            {endLabel ? <div style={{ fontSize: 30, color: accentColor, fontWeight: 600, marginBottom: 10 }}>{endLabel}</div> : null}
+            <div style={{ fontSize: 96, fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
               {formatNum(currentValue)}
-              <span style={{ fontSize: 28, marginLeft: 8, fontWeight: 700 }}>{unit}</span>
+              <span style={{ fontSize: 42, marginLeft: 10, fontWeight: 700 }}>{unit}</span>
             </div>
           </div>
         </div>
 
-        <div style={{ marginTop: 28, height: 12, borderRadius: 999, background: 'rgba(128,112,92,0.22)', overflow: 'hidden' }}>
+        <div style={{ marginTop: 38, height: 18, borderRadius: chrome.isEditorial ? 0 : 999, background: activePreset.track, overflow: 'hidden' }}>
           <div style={{
             height: '100%',
             width: Math.max(2, rollP * 100) + '%',
-            borderRadius: 999,
+            borderRadius: chrome.isEditorial ? 0 : 999,
             background: accentColor,
           }} />
         </div>
 
         {footnote ? (
           <div style={{
-            marginTop: 18,
-            fontSize: 24,
+            marginTop: 24,
+            fontSize: 34,
             fontWeight: 600,
             color: accentColor,
             opacity: noteP,
@@ -736,6 +874,7 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
 // 4. 金句逐句点亮卡片
 const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 180);
@@ -791,43 +930,38 @@ const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
   }
 
   const dimAlpha = clamp01(Number(p.dimOpacity ?? 28) / 100);
-  const fontSize = Math.max(24, Math.min(96, Number(p.fontSize ?? 46)));
-  const cardBg = String(p.cardBgColor || '#1c1816');
-  const cardAlpha = clamp01(Number(p.cardBgOpacity ?? 72) / 100);
-  const inkColor = String(p.inkColor || '#f4ecda');
-  const accentColor = String(p.accentColor || '#e0b84c');
+  const fontSize = Math.max(28, Math.min(120, Number(p.fontSize ?? 62)));
+  const themeKey = String(p.themePreset || 'dark-ink');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['dark-ink'];
+  const visualStyle = String(p.visualStyle || 'classic');
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#1c1816', activePreset.cardBg);
+  const cardAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 72) / 100);
+  const inkColor = pickThemeColor(themeKey, p.inkColor, '#f4ecda', activePreset.ink);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#e0b84c', activePreset.accent);
   const sourceText = String(p.sourceText || '');
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '');
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return cardBg;
-  };
+  const resolvedFont = resolveExplainerFont(p, '"Noto Serif SC", "Source Han Serif SC", serif');
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, inkColor, accentColor, cardAlpha, {
+    radius: 12,
+    padCard: '54px 68px',
+    padPlain: '24px 52px',
+    leftBarW: 8,
+    classicAccentSide: 'left',
+    minimalLeftBar: true,
+  });
 
   const enterP = cubicOut(f / 10);
   const exitP = f > dur - 10 ? clamp01((dur - f) / 10) : 1;
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: (p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '') + (p.fontFamily || 'Noto Serif SC, serif') }}>
+    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: resolvedFont }}>
       <div style={{
-        width: 1280,
-        maxWidth: '84%',
-        background: cardAlpha > 0 ? hexToRgba(cardBg, cardAlpha) : 'transparent',
-        borderRadius: 10,
-        borderLeft: '6px solid ' + accentColor,
-        padding: cardAlpha > 0 ? '42px 52px' : '18px 42px',
-        boxShadow: cardAlpha > 0.1 ? '0 20px 48px rgba(0,0,0,0.32)' : 'none',
+        width: 1520,
+        maxWidth: '88%',
+        ...chrome.style,
         opacity: enterP * exitP,
         transform: 'translateY(' + ((1 - enterP) * 18) + 'px)',
       }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           {lines.map((raw, idx) => {
             const isStrike = raw.startsWith('~') || strikeSet.has(idx + 1);
             const isHighlight = raw.startsWith('*') || highlightSet.has(idx + 1);
@@ -855,7 +989,7 @@ const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
                     left: 0,
                     right: 0,
                     bottom: 2,
-                    height: 3.5,
+                    height: 5,
                     background: accentColor,
                     borderRadius: 2,
                     transform: 'scaleX(' + litP + ')',
@@ -869,8 +1003,8 @@ const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
                     left: 0,
                     right: 0,
                     top: '52%',
-                    height: 5,
-                    background: '#c83228',
+                    height: 7,
+                    background: activePreset.strikeRed,
                     borderRadius: 3,
                     transform: 'scaleX(' + strikeP + ')',
                     transformOrigin: 'left center',
@@ -881,7 +1015,7 @@ const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
           })}
         </div>
         {sourceText ? (
-          <div style={{ marginTop: 24, textAlign: 'right', fontSize: Math.max(20, fontSize * 0.52), color: inkColor, opacity: 0.75 }}>
+          <div style={{ marginTop: 30, textAlign: 'right', fontSize: Math.max(28, Math.round(fontSize * 0.56)), color: inkColor, opacity: 0.75 }}>
             {sourceText}
           </div>
         ) : null}
@@ -893,6 +1027,7 @@ const QUOTE_CARD_CODE = `const QuoteHighlightCard = ({item}) => {
 // 5. 动态划线批驳卡片
 const STRIKE_REFUTE_CODE = `const StrikeRefuteCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 120);
@@ -919,34 +1054,29 @@ const STRIKE_REFUTE_CODE = `const StrikeRefuteCard = ({item}) => {
   const enterP = cubicOut(f / 9);
   const exitP = f > dur - 10 ? clamp01((dur - f) / 10) : 1;
 
-  const fontSize = Math.max(24, Math.min(120, Number(p.fontSize ?? 56)));
-  const textColor = String(p.textColor || '#1c1816');
-  const strikeColor = String(p.strikeColor || '#c83228');
-  const strikeThickness = Math.max(3, Math.min(20, Number(p.strikeThickness ?? 8)));
-  const cardBg = String(p.cardBgColor || '#f4ecda');
-  const cardAlpha = clamp01(Number(p.cardBgOpacity ?? 90) / 100);
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '');
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return cardBg;
-  };
+  const fontSize = Math.max(28, Math.min(140, Number(p.fontSize ?? 74)));
+  const themeKey = String(p.themePreset || 'warm-paper');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const visualStyle = String(p.visualStyle || 'classic');
+  const textColor = pickThemeColor(themeKey, p.textColor, '#1c1816', activePreset.ink);
+  const strikeColor = pickThemeColor(themeKey, p.strikeColor, '#c83228', themeKey === 'warm-paper' ? '#c83228' : activePreset.accent);
+  const verdictTextColor = themeKey === 'warm-paper' ? '#fff8ee' : activePreset.accentText;
+  const strikeThickness = Math.max(4, Math.min(24, Number(p.strikeThickness ?? 11)));
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#f4ecda', activePreset.cardBg);
+  const cardAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 90) / 100);
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, textColor, strikeColor, cardAlpha, {
+    radius: 16,
+    padCard: '56px 72px',
+    padPlain: '22px 36px',
+    classicAccentSide: 'none',
+  });
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: (p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '') + (p.fontFamily || 'Noto Sans SC, sans-serif') }}>
+    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: resolvedFont }}>
       <div style={{
-        maxWidth: '84%',
-        background: cardAlpha > 0 ? hexToRgba(cardBg, cardAlpha) : 'transparent',
-        borderRadius: 12,
-        padding: cardAlpha > 0 ? '40px 54px' : '16px 28px',
-        boxShadow: cardAlpha > 0.1 ? '0 18px 48px rgba(0,0,0,0.28)' : 'none',
+        maxWidth: '88%',
+        ...chrome.style,
         textAlign: 'center',
         opacity: enterP * exitP,
         transform: 'scale(' + (0.94 + 0.06 * enterP) + ')',
@@ -970,17 +1100,17 @@ const STRIKE_REFUTE_CODE = `const StrikeRefuteCard = ({item}) => {
               top: '52%',
               height: strikeThickness,
               background: strikeColor,
-              borderRadius: strikeThickness / 2,
+              borderRadius: chrome.isEditorial ? 0 : (strikeThickness / 2),
               transform: 'translateY(-50%) scaleX(' + strikeP + ')',
               transformOrigin: 'left center',
-              boxShadow: '0 2px 8px rgba(200,50,40,0.35)',
+              boxShadow: '0 2px 8px ' + hexToRgba(strikeColor, 0.35),
             }} />
           )}
         </div>
 
         {correctionText ? (
           <div style={{
-            marginTop: 22,
+            marginTop: 32,
             display: 'flex',
             justifyContent: 'center',
             opacity: verdictP,
@@ -988,11 +1118,11 @@ const STRIKE_REFUTE_CODE = `const StrikeRefuteCard = ({item}) => {
           }}>
             <span style={{
               background: strikeColor,
-              color: '#fff8ee',
-              fontSize: Math.max(20, Math.round(fontSize * 0.46)),
+              color: verdictTextColor,
+              fontSize: Math.max(30, Math.round(fontSize * 0.5)),
               fontWeight: 700,
-              padding: '8px 22px',
-              borderRadius: 6,
+              padding: '12px 30px',
+              borderRadius: chrome.isEditorial ? 0 : chrome.isGlass ? 999 : 8,
             }}>
               {correctionText}
             </span>
@@ -1019,14 +1149,17 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       subText: '',
       boxX: 42,
       boxY: 48,
-      boxW: 24,
-      boxH: 28,
+      boxW: 28,
+      boxH: 32,
       leaderDirection: 'right',
-      leaderLength: 110,
+      leaderLength: 140,
       endX: -1,
       endY: -1,
       lockStartSec: 0.4,
       lockEndSec: 0,
+      themePreset: 'warm-paper',
+      visualStyle: 'classic',
+      fontFamily: 'Noto Sans SC',
       frameColor: '#f4ecda',
       accentColor: '#c83228',
       textColor: '#fff8ee',
@@ -1038,8 +1171,8 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'subText', type: 'string', label: '补充小字（选填）', defaultValue: '' },
       { key: 'boxX', type: 'number', label: '框中心横坐标 (%)', defaultValue: 42, min: 5, max: 95, step: 0.5 },
       { key: 'boxY', type: 'number', label: '框中心纵坐标 (%)', defaultValue: 48, min: 5, max: 95, step: 0.5 },
-      { key: 'boxW', type: 'number', label: '框宽度 (%)', defaultValue: 24, min: 4, max: 90, step: 0.5 },
-      { key: 'boxH', type: 'number', label: '框高度 (%)', defaultValue: 28, min: 4, max: 90, step: 0.5 },
+      { key: 'boxW', type: 'number', label: '框宽度 (%)', defaultValue: 28, min: 4, max: 90, step: 0.5 },
+      { key: 'boxH', type: 'number', label: '框高度 (%)', defaultValue: 32, min: 4, max: 90, step: 0.5 },
       {
         key: 'leaderDirection',
         type: 'select',
@@ -1052,7 +1185,7 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
           { label: '向上引出', value: 'up' },
         ],
       },
-      { key: 'leaderLength', type: 'number', label: '引线长度 (px)', defaultValue: 110, min: 30, max: 400, step: 5 },
+      { key: 'leaderLength', type: 'number', label: '引线长度 (px)', defaultValue: 140, min: 30, max: 400, step: 5 },
       { key: 'endX', type: 'number', label: '引线终点横坐标 (% ，-1=按方向自动)', defaultValue: -1, min: -1, max: 100, step: 0.5 },
       { key: 'endY', type: 'number', label: '引线终点纵坐标 (% ，-1=按方向自动)', defaultValue: -1, min: -1, max: 100, step: 0.5 },
       { key: 'lockStartSec', type: 'number', label: '锁定出现时间 (秒)', defaultValue: 0.4, min: 0, max: 60, step: 0.05 },
@@ -1060,7 +1193,9 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'scanStartFrame', type: 'number', label: '踩点：扫描起帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'lockStartFrame', type: 'number', label: '踩点：锁定起帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'lockEndFrame', type: 'number', label: '踩点：锁定结束帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
-      { key: 'fontFamily', type: 'string', label: '字体（如 思源宋体 / 思源黑体）', defaultValue: '思源黑体' },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '标框样式', defaultValue: 'classic', options: EXPLAINER_SCAN_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'frameColor', type: 'color', label: '瞄准框颜色', defaultValue: '#f4ecda' },
       { key: 'accentColor', type: 'color', label: '扫描线与引线强调色', defaultValue: '#c83228' },
       { key: 'textColor', type: 'color', label: '标签文字色', defaultValue: '#fff8ee' },
@@ -1094,6 +1229,9 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       direction: 'horizontal',
       posY: 50,
       cardScale: 100,
+      themePreset: 'warm-paper',
+      visualStyle: 'classic',
+      fontFamily: 'Noto Sans SC',
       boxBgColor: '#f4ecda',
       boxTextColor: '#1c1816',
       boxBorderColor: '#8c7a65',
@@ -1117,7 +1255,10 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
         ],
       },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 50, min: 12, max: 84, step: 1 },
-      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 150, step: 5 },
+      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 180, step: 5 },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '流程框样式', defaultValue: 'classic', options: EXPLAINER_FLOW_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'boxBgColor', type: 'color', label: '普通框底色', defaultValue: '#f4ecda' },
       { key: 'boxTextColor', type: 'color', label: '普通框字色', defaultValue: '#1c1816' },
       { key: 'boxBorderColor', type: 'color', label: '普通框边线色', defaultValue: '#8c7a65' },
@@ -1160,6 +1301,9 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       rollStartSec: 0.3,
       rollEndSec: 1.8,
       footnote: '增长约 200 倍',
+      themePreset: 'warm-paper',
+      visualStyle: 'classic',
+      fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
       cardBgOpacity: 95,
       inkColor: '#1c1816',
@@ -1178,6 +1322,9 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'rollStartFrame', type: 'number', label: '踩点：滚动起始帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'rollEndFrame', type: 'number', label: '踩点：滚动结束帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'footnote', type: 'string', label: '底部备注小字', defaultValue: '增长约 200 倍' },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'cardBgColor', type: 'color', label: '卡片底色', defaultValue: '#f4ecda' },
       { key: 'cardBgOpacity', type: 'number', label: '卡片不透明度 (%)', defaultValue: 95, min: 0, max: 100, step: 5 },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1214,7 +1361,10 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       strikeLines: '',
       sourceText: '—— 文献摘录',
       dimOpacity: 28,
-      fontSize: 46,
+      fontSize: 62,
+      themePreset: 'dark-ink',
+      visualStyle: 'classic',
+      fontFamily: 'Noto Serif SC',
       cardBgColor: '#1c1816',
       cardBgOpacity: 72,
       inkColor: '#f4ecda',
@@ -1228,7 +1378,10 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'strikeLines', type: 'string', label: '划掉句序号（如 1；也可行首加 ~）', defaultValue: '' },
       { key: 'sourceText', type: 'string', label: '出处署名（选填）', defaultValue: '—— 文献摘录' },
       { key: 'dimOpacity', type: 'number', label: '未念到分句暗度 (%)', defaultValue: 28, min: 10, max: 70, step: 2 },
-      { key: 'fontSize', type: 'number', label: '字号 (px)', defaultValue: 46, min: 24, max: 96, step: 2 },
+      { key: 'fontSize', type: 'number', label: '字号 (px)', defaultValue: 62, min: 28, max: 120, step: 2 },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'dark-ink', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Serif SC' },
       { key: 'cardBgColor', type: 'color', label: '卡片底衬色', defaultValue: '#1c1816' },
       { key: 'cardBgOpacity', type: 'number', label: '底衬不透明度 (%)', defaultValue: 72, min: 0, max: 100, step: 5 },
       { key: 'inkColor', type: 'color', label: '常规亮字颜色', defaultValue: '#f4ecda' },
@@ -1261,10 +1414,13 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       correctionText: '实证：自主积累与内生动员才是主力',
       strikeStartSec: 0.6,
       strikeDurationSec: 0.35,
-      fontSize: 56,
+      fontSize: 74,
+      themePreset: 'warm-paper',
+      visualStyle: 'classic',
+      fontFamily: 'Noto Sans SC',
       textColor: '#1c1816',
       strikeColor: '#c83228',
-      strikeThickness: 8,
+      strikeThickness: 11,
       cardBgColor: '#f4ecda',
       cardBgOpacity: 90,
     },
@@ -1275,10 +1431,13 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'strikeDurationSec', type: 'number', label: '划线扫过时长 (秒)', defaultValue: 0.35, min: 0.1, max: 3, step: 0.05 },
       { key: 'strikeStartFrame', type: 'number', label: '踩点：划线起帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'strikeDurationFrames', type: 'number', label: '踩点：划线持续帧（-1=按秒）', defaultValue: -1, min: -1, max: 600, step: 1 },
-      { key: 'fontSize', type: 'number', label: '主文字号 (px)', defaultValue: 56, min: 24, max: 120, step: 2 },
+      { key: 'fontSize', type: 'number', label: '主文字号 (px)', defaultValue: 74, min: 28, max: 140, step: 2 },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'textColor', type: 'color', label: '原文字色', defaultValue: '#1c1816' },
       { key: 'strikeColor', type: 'color', label: '粗横线与批驳色', defaultValue: '#c83228' },
-      { key: 'strikeThickness', type: 'number', label: '划线粗细 (px)', defaultValue: 8, min: 3, max: 20, step: 1 },
+      { key: 'strikeThickness', type: 'number', label: '划线粗细 (px)', defaultValue: 11, min: 4, max: 24, step: 1 },
       { key: 'cardBgColor', type: 'color', label: '底衬颜色', defaultValue: '#f4ecda' },
       { key: 'cardBgOpacity', type: 'number', label: '底衬不透明度 (%)', defaultValue: 90, min: 0, max: 100, step: 5 },
     ],

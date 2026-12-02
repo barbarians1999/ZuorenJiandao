@@ -30,6 +30,7 @@ const DRAFT_EDIT_TOOL_NAMES = new Set([
   'set_aspect_ratio', 'manage_timelines', 'edit_track', 'apply_script',
   'edit_item', 'manage_effects', 'edit_captions', 'update_watermark',
   'manage_markers', 'apply_caption_avoidance', 'place_graphics_in_safe_zone', 'auto_reframe',
+  'apply_layout', 'manage_link_group',
   'manage_design_style',
   'import_timeline',
   'export_jianying_draft',
@@ -51,6 +52,7 @@ const SERVER_DIRECT_READ_TOOL_NAMES: Record<string, true> = {
   browse_library: true,
   list_templates: true,
   search_templates: true,
+  probe_media: true,
 };
 
 const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
@@ -68,6 +70,9 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   edit_captions: true,
   update_watermark: true,
   manage_markers: true,
+  apply_layout: true,
+  manage_link_group: true,
+  export_jianying_draft: true,
   import_timeline: true,
   import_asset: true,
   import_assets: true,

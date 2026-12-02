@@ -1,4 +1,9 @@
 import type { Tpl } from '../types';
+import {
+  EXPLAINER_CARD_STYLE_OPTIONS,
+  EXPLAINER_STYLE_HELPER_JS,
+  EXPLAINER_THEME_OPTIONS,
+} from './explainerStylePresets';
 
 function makeThumb(svgBody: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
@@ -9,104 +14,32 @@ function makeThumb(svgBody: string): string {
 // 6. 条形 / 柱状统计图组件
 const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 180);
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const cubicOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
 
-  const fontAliases = {
-    '思源宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '衬线体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '思源黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '霞鹜文楷': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-    '楷体': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-  };
-  const assetFontPrefix = p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '';
-  const resolvedFont = assetFontPrefix + (fontAliases[String(p.fontFamily || '').trim()] || String(p.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif'));
-
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
   const themeKey = String(p.themePreset || 'warm-paper');
-  const presets = {
-    'warm-paper': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#6b5d4f',
-      accent: '#a62121',
-      mutedBar: '#8f8172',
-      grid: 'rgba(107,93,79,0.22)',
-      track: 'rgba(140,122,101,0.14)',
-      border: 'rgba(140,122,101,0.38)',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.26)',
-    },
-    'crimson-archive': {
-      cardBg: '#4b0a0e',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      mutedBar: '#a3756c',
-      grid: 'rgba(244,236,218,0.18)',
-      track: 'rgba(244,236,218,0.10)',
-      border: 'rgba(212,175,55,0.38)',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.42)',
-    },
-    'transparent-light': {
-      cardBg: '#1c1816',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      mutedBar: '#a3756c',
-      grid: 'rgba(244,236,218,0.22)',
-      track: 'rgba(244,236,218,0.10)',
-      border: 'transparent',
-      transparent: true,
-      shadow: 'none',
-    },
-    'transparent-dark': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#5c4f42',
-      accent: '#a62121',
-      mutedBar: '#8f8172',
-      grid: 'rgba(92,79,66,0.22)',
-      track: 'rgba(92,79,66,0.10)',
-      border: 'transparent',
-      transparent: true,
-      shadow: 'none',
-    },
-  };
-  const activePreset = presets[themeKey] || presets['warm-paper'];
-  const normHex = (v) => String(v || '').trim().toLowerCase();
-  const pickThemeColor = (propVal, schemaDef, presetVal) => {
-    if (themeKey === 'custom') return String(propVal || presetVal);
-    if (!propVal || normHex(propVal) === normHex(schemaDef)) return presetVal;
-    return String(propVal);
-  };
-
-  const cardBg = pickThemeColor(p.cardBgColor, '#f4ecda', activePreset.cardBg);
-  const inkColor = pickThemeColor(p.inkColor, '#1c1816', activePreset.ink);
-  const accentColor = pickThemeColor(p.accentColor, '#a62121', activePreset.accent);
-  const mutedBarColor = pickThemeColor(p.mutedColor, '#8f8172', activePreset.mutedBar);
+  const visualStyle = String(p.visualStyle || 'classic');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#f4ecda', activePreset.cardBg);
+  const inkColor = pickThemeColor(themeKey, p.inkColor, '#1c1816', activePreset.ink);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#a62121', activePreset.accent);
+  const mutedBarColor = pickThemeColor(themeKey, p.mutedColor, '#8f8172', activePreset.mutedBar);
   const mutedInk = activePreset.mutedInk;
   const gridColor = activePreset.grid;
   const trackColor = activePreset.track;
   const bgAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 96) / 100);
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '').trim();
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return hex;
-  };
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, inkColor, accentColor, bgAlpha, {
+    radius: 14,
+    padCard: '34px 44px 30px',
+    padPlain: '16px 24px',
+    topBarW: 5,
+    classicAccentSide: 'top',
+  });
 
   const defaultUnit = String(p.defaultUnit ?? '').trim();
   const highlightSet = new Set(
@@ -221,7 +154,8 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
   const showGrid = p.showGrid !== false;
   const showValueRoll = p.showValueRoll !== false;
   const posY = Number(p.posY ?? 46);
-  const cardScale = Math.max(0.5, Math.min(1.5, Number(p.cardScale ?? 100) / 100));
+  const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
+  const effectiveScale = Number((cardScale * 1.32).toFixed(4));
   const chartTitle = String(p.chartTitle ?? '工业化进程耗时对比').trim();
   const footnote = String(p.footnote || '').trim();
 
@@ -250,15 +184,9 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
         top: posY + '%',
         width: 1120,
         maxWidth: '88%',
-        transform: 'translate(-50%, -50%) scale(' + cardScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
-        background: bgAlpha > 0 ? hexToRgba(cardBg, bgAlpha) : 'transparent',
+        transform: 'translate(-50%, -50%) scale(' + effectiveScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
+        ...chrome.style,
         color: inkColor,
-        borderRadius: 14,
-        border: bgAlpha > 0 ? ('1.5px solid ' + activePreset.border) : 'none',
-        borderTop: bgAlpha > 0 ? ('5px solid ' + accentColor) : 'none',
-        padding: bgAlpha > 0 ? '34px 44px 30px' : '16px 24px',
-        boxShadow: bgAlpha > 0.1 ? activePreset.shadow : 'none',
-        textShadow: activePreset.transparent ? '0 2px 10px rgba(0,0,0,0.45)' : 'none',
         opacity: enterP * exitP,
       }}>
         {chartTitle ? (
@@ -270,9 +198,11 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             fontWeight: 800,
             letterSpacing: 0.5,
             marginBottom: isVertical ? 20 : 24,
+            paddingBottom: chrome.isEditorial ? 12 : 0,
+            borderBottom: chrome.isEditorial ? ('2px solid ' + inkColor) : 'none',
             color: inkColor,
           }}>
-            <span style={{ width: 6, height: 30, borderRadius: 3, background: accentColor, flexShrink: 0 }} />
+            {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
             <span>{chartTitle}</span>
           </div>
         ) : null}
@@ -299,10 +229,10 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                   }}>
                     <span style={{
                       position: 'absolute',
-                      bottom: -24,
+                      bottom: -28,
                       left: 0,
                       transform: 'translateX(-50%)',
-                      fontSize: 15,
+                      fontSize: 18,
                       fontWeight: 600,
                       color: mutedInk,
                       fontVariantNumeric: 'tabular-nums',
@@ -315,7 +245,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
               </div>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: rowGap, paddingBottom: showGrid ? 32 : 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: rowGap, paddingBottom: showGrid ? 38 : 4 }}>
               {items.map((it, idx) => {
                 const startF = startFrames[idx];
                 const rawP = f <= startF ? 0 : f >= startF + growFrames ? 1 : cubicOut((f - startF) / growFrames);
@@ -351,7 +281,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                         flex: 1,
                         height: barHeight,
                         background: trackColor,
-                        borderRadius: 8,
+                        borderRadius: chrome.isEditorial ? 0 : chrome.isGlass ? 999 : 8,
                         position: 'relative',
                         overflow: 'hidden',
                       }}>
@@ -359,7 +289,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                           width: Math.max(0, Math.min(100, widthPct)) + '%',
                           height: '100%',
                           background: barFill,
-                          borderRadius: '0 8px 8px 0',
+                          borderRadius: chrome.isEditorial ? 0 : chrome.isGlass ? 999 : '0 8px 8px 0',
                           boxShadow: it.isAccent ? ('0 4px 14px ' + hexToRgba(accentColor, 0.36)) : 'none',
                         }} />
                       </div>
@@ -396,7 +326,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                     right: 6,
                     bottom: (ratio * 100) + '%',
                     transform: 'translateY(50%)',
-                    fontSize: 16,
+                    fontSize: 19,
                     fontWeight: 600,
                     color: mutedInk,
                     fontVariantNumeric: 'tabular-nums',
@@ -464,7 +394,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                         width: colW,
                         height: Math.max(0, Math.min(92, heightPct)) + '%',
                         background: barFill,
-                        borderRadius: '8px 8px 0 0',
+                        borderRadius: chrome.isEditorial ? 0 : chrome.isGlass ? '14px 14px 0 0' : '8px 8px 0 0',
                         boxShadow: it.isAccent ? ('0 -4px 16px ' + hexToRgba(accentColor, 0.32)) : 'none',
                       }} />
                     </div>
@@ -500,7 +430,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             marginTop: 18,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 20,
+            fontSize: 22,
             fontWeight: 600,
             color: mutedInk,
             opacity: footnoteP,
@@ -517,6 +447,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
 // 7. 折线统计图组件
 const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 180);
@@ -530,102 +461,25 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
     return 1 - Math.pow(1 - x, 3) * (1 - 1.16 * x) * Math.cos(x * Math.PI * 1.15);
   };
 
-  const fontAliases = {
-    '思源宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '衬线体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '思源黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '霞鹜文楷': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-    '楷体': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-  };
-  const assetFontPrefix = p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '';
-  const resolvedFont = assetFontPrefix + (fontAliases[String(p.fontFamily || '').trim()] || String(p.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif'));
-
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
   const themeKey = String(p.themePreset || 'warm-paper');
-  const presets = {
-    'warm-paper': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#6b5d4f',
-      accent: '#a62121',
-      secondary: '#3d5a73',
-      tertiary: '#6b7a4b',
-      grid: 'rgba(107,93,79,0.22)',
-      border: 'rgba(140,122,101,0.38)',
-      badgeText: '#fff8ee',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.26)',
-    },
-    'crimson-archive': {
-      cardBg: '#4b0a0e',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      secondary: '#e6a96b',
-      tertiary: '#9cb5a0',
-      grid: 'rgba(244,236,218,0.18)',
-      border: 'rgba(212,175,55,0.38)',
-      badgeText: '#1c1816',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.42)',
-    },
-    'transparent-light': {
-      cardBg: '#1c1816',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      secondary: '#e6a96b',
-      tertiary: '#9cb5a0',
-      grid: 'rgba(244,236,218,0.22)',
-      border: 'transparent',
-      badgeText: '#1c1816',
-      transparent: true,
-      shadow: 'none',
-    },
-    'transparent-dark': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#5c4f42',
-      accent: '#a62121',
-      secondary: '#3d5a73',
-      tertiary: '#6b7a4b',
-      grid: 'rgba(92,79,66,0.22)',
-      border: 'transparent',
-      badgeText: '#fff8ee',
-      transparent: true,
-      shadow: 'none',
-    },
-  };
-  const activePreset = presets[themeKey] || presets['warm-paper'];
-  const normHex = (v) => String(v || '').trim().toLowerCase();
-  const pickThemeColor = (propVal, schemaDef, presetVal) => {
-    if (themeKey === 'custom') return String(propVal || presetVal);
-    if (!propVal || normHex(propVal) === normHex(schemaDef)) return presetVal;
-    return String(propVal);
-  };
-
-  const cardBg = pickThemeColor(p.cardBgColor, '#f4ecda', activePreset.cardBg);
-  const inkColor = pickThemeColor(p.inkColor, '#1c1816', activePreset.ink);
-  const accentColor = pickThemeColor(p.accentColor, '#a62121', activePreset.accent);
-  const secondaryColor = pickThemeColor(p.mutedColor, '#3d5a73', activePreset.secondary);
+  const visualStyle = String(p.visualStyle || 'classic');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#f4ecda', activePreset.cardBg);
+  const inkColor = pickThemeColor(themeKey, p.inkColor, '#1c1816', activePreset.ink);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#a62121', activePreset.accent);
+  const secondaryColor = pickThemeColor(themeKey, p.mutedColor, '#3d5a73', activePreset.secondary);
   const tertiaryColor = activePreset.tertiary;
   const mutedInk = activePreset.mutedInk;
   const gridColor = activePreset.grid;
   const bgAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 96) / 100);
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '').trim();
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return hex;
-  };
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, inkColor, accentColor, bgAlpha, {
+    radius: 14,
+    padCard: '32px 44px 28px',
+    padPlain: '16px 24px',
+    topBarW: 5,
+    classicAccentSide: 'top',
+  });
 
   const rawXLabels = String(p.xLabels || '1952, 1957, 1965, 1970, 1975, 1979')
     .split(/[,，|｜\\n]+/)
@@ -759,14 +613,15 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
   const curveMode = String(p.curveMode || 'linear');
   const showNodeValues = p.showNodeValues !== false;
   const posY = Number(p.posY ?? 46);
-  const cardScale = Math.max(0.5, Math.min(1.5, Number(p.cardScale ?? 100) / 100));
+  const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
+  const effectiveScale = Number((cardScale * 1.32).toFixed(4));
 
   const svgW = 1040;
   const svgH = 400;
-  const padL = 86;
+  const padL = 94;
   const padR = 46;
   const padT = 44;
-  const padB = 54;
+  const padB = 60;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
 
@@ -827,28 +682,30 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
         top: posY + '%',
         width: 1140,
         maxWidth: '89%',
-        transform: 'translate(-50%, -50%) scale(' + cardScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
-        background: bgAlpha > 0 ? hexToRgba(cardBg, bgAlpha) : 'transparent',
+        transform: 'translate(-50%, -50%) scale(' + effectiveScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
+        ...chrome.style,
         color: inkColor,
-        borderRadius: 14,
-        border: bgAlpha > 0 ? ('1.5px solid ' + activePreset.border) : 'none',
-        borderTop: bgAlpha > 0 ? ('5px solid ' + accentColor) : 'none',
-        padding: bgAlpha > 0 ? '32px 44px 28px' : '16px 24px',
-        boxShadow: bgAlpha > 0.1 ? activePreset.shadow : 'none',
-        textShadow: activePreset.transparent ? '0 2px 10px rgba(0,0,0,0.45)' : 'none',
         opacity: enterP * exitP,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 14 }}>
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 16,
+          marginBottom: 14,
+          paddingBottom: chrome.isEditorial ? 12 : 0,
+          borderBottom: chrome.isEditorial ? ('2px solid ' + inkColor) : 'none',
+        }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {chartTitle ? (
               <>
-                <span style={{ width: 6, height: 30, borderRadius: 3, background: accentColor, flexShrink: 0 }} />
+                {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
                 <span style={{ fontSize: 32, fontWeight: 800, color: inkColor }}>{chartTitle}</span>
               </>
             ) : null}
             {unit ? (
               <span style={{
-                fontSize: 17,
+                fontSize: 19,
                 fontWeight: 700,
                 color: mutedInk,
                 padding: '3px 10px',
@@ -863,7 +720,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
           {normalizedSeries.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
               {normalizedSeries.map((s, si) => (
-                <div key={si} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 19, fontWeight: 700, color: inkColor }}>
+                <div key={si} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 21, fontWeight: 700, color: inkColor }}>
                   <span style={{ width: 18, height: 4, borderRadius: 2, background: s.color }} />
                   <span>{s.name}</span>
                 </div>
@@ -902,7 +759,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                   y={y + 5}
                   textAnchor="end"
                   fill={mutedInk}
-                  fontSize="16"
+                  fontSize="19"
                   fontWeight="600"
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
@@ -934,10 +791,10 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                 <line x1={x} y1={padT + plotH} x2={x} y2={padT + plotH + 6} stroke={mutedInk} strokeWidth="1.5" opacity="0.6" />
                 <text
                   x={x}
-                  y={padT + plotH + 30}
+                  y={padT + plotH + 34}
                   textAnchor="middle"
                   fill={isLit ? accentColor : inkColor}
-                  fontSize={isLit ? '21' : '18'}
+                  fontSize={isLit ? '23' : '20'}
                   fontWeight={isLit ? '800' : '600'}
                 >
                   {lbl}
@@ -972,17 +829,17 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                           cx={pt.x}
                           cy={pt.y}
                           r={si === 0 ? 6 : 4.5}
-                          fill={activePreset.transparent ? s.color : cardBg}
+                          fill={chrome.isMinimal ? s.color : cardBg}
                           stroke={s.color}
                           strokeWidth={si === 0 ? 3.5 : 2.5}
                         />
                         {showNodeValues && !isHl && (
                           <text
                             x={pt.x}
-                            y={pt.y - 14}
+                            y={pt.y - 16}
                             textAnchor="middle"
                             fill={si === 0 ? inkColor : mutedInk}
-                            fontSize={si === 0 ? '17' : '15'}
+                            fontSize={si === 0 ? '20' : '18'}
                             fontWeight="700"
                             style={{ fontVariantNumeric: 'tabular-nums' }}
                           >
@@ -1005,28 +862,28 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
             const popP = f >= hlCue + 12 ? 1 : springOut((f - hlCue) / 12);
             if (popP <= 0.02) return null;
             const pillText = formatVal(val) + (unit ? ' ' + unit : '');
-            const pillW = Math.max(76, pillText.length * 14 + 26);
+            const pillW = Math.max(86, pillText.length * 15 + 28);
             const badgeX = Math.max(padL + pillW / 2, Math.min(padL + plotW - pillW / 2, ptX));
             const badgeY = Math.max(24, ptY - 34);
             return (
               <g key={'hl-' + pi} opacity={clamp01(popP * 1.4)}>
                 <circle cx={ptX} cy={ptY} r={14 * popP} fill={hexToRgba(accentColor, 0.22)} />
-                <circle cx={ptX} cy={ptY} r={8.5 * clamp01(popP)} fill={accentColor} stroke={activePreset.badgeText} strokeWidth="2.5" />
+                <circle cx={ptX} cy={ptY} r={8.5 * clamp01(popP)} fill={accentColor} stroke={activePreset.accentText} strokeWidth="2.5" />
                 <g transform={'translate(' + badgeX + ',' + (badgeY + (1 - popP) * 8) + ')'}>
                   <rect
                     x={-pillW / 2}
-                    y={-18}
+                    y={-20}
                     width={pillW}
-                    height={32}
-                    rx={7}
+                    height={36}
+                    rx={chrome.isEditorial ? 0 : chrome.isGlass ? 18 : 7}
                     fill={accentColor}
                   />
                   <text
                     x={0}
-                    y={4}
+                    y={5}
                     textAnchor="middle"
-                    fill={activePreset.badgeText}
-                    fontSize="18"
+                    fill={activePreset.accentText}
+                    fontSize="20"
                     fontWeight="800"
                     style={{ fontVariantNumeric: 'tabular-nums' }}
                   >
@@ -1043,7 +900,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
             marginTop: 10,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 20,
+            fontSize: 22,
             fontWeight: 600,
             color: mutedInk,
             opacity: footNoteP,
@@ -1060,98 +917,30 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
 // 8. 扇形图 / 圆环占比图组件
 const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
   const p = item.props || {};
+  ${EXPLAINER_STYLE_HELPER_JS}
   const f = useCurrentFrame() + (item.frameOffset || 0);
   const { fps } = useVideoConfig();
   const dur = Math.max(1, item.durationInFrames || 180);
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const cubicOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
 
-  const fontAliases = {
-    '思源宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '宋体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '衬线体': '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif',
-    '思源黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '黑体': '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    '霞鹜文楷': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-    '楷体': '"LXGW WenKai TC", "STKaiti", "KaiTi", serif',
-  };
-  const assetFontPrefix = p.fontAssetId ? 'cc-font-' + Array.from(String(p.fontAssetId)).map((ch) => ch.codePointAt(0).toString(16)).join('-') + ', ' : '';
-  const resolvedFont = assetFontPrefix + (fontAliases[String(p.fontFamily || '').trim()] || String(p.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif'));
-
+  const resolvedFont = resolveExplainerFont(p, '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif');
   const themeKey = String(p.themePreset || 'warm-paper');
-  const presets = {
-    'warm-paper': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#6b5d4f',
-      accent: '#a62121',
-      mutedSlice: '#b5a38d',
-      palette: ['#5c6b73', '#c49a52', '#6d7f6e', '#8c6d62', '#7a6f82'],
-      border: 'rgba(140,122,101,0.38)',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.26)',
-    },
-    'crimson-archive': {
-      cardBg: '#4b0a0e',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      mutedSlice: '#a3756c',
-      palette: ['#7d5654', '#c2a278', '#6e7b7a', '#9e7f5a', '#6d5b6f'],
-      border: 'rgba(212,175,55,0.38)',
-      transparent: false,
-      shadow: '0 22px 54px rgba(0,0,0,0.42)',
-    },
-    'transparent-light': {
-      cardBg: '#1c1816',
-      ink: '#f7efe0',
-      mutedInk: '#d9c5a3',
-      accent: '#d4af37',
-      mutedSlice: '#a3756c',
-      palette: ['#7d5654', '#c2a278', '#6e7b7a', '#9e7f5a', '#6d5b6f'],
-      border: 'transparent',
-      transparent: true,
-      shadow: 'none',
-    },
-    'transparent-dark': {
-      cardBg: '#f4ecda',
-      ink: '#1c1816',
-      mutedInk: '#5c4f42',
-      accent: '#a62121',
-      mutedSlice: '#b5a38d',
-      palette: ['#5c6b73', '#c49a52', '#6d7f6e', '#8c6d62', '#7a6f82'],
-      border: 'transparent',
-      transparent: true,
-      shadow: 'none',
-    },
-  };
-  const activePreset = presets[themeKey] || presets['warm-paper'];
-  const normHex = (v) => String(v || '').trim().toLowerCase();
-  const pickThemeColor = (propVal, schemaDef, presetVal) => {
-    if (themeKey === 'custom') return String(propVal || presetVal);
-    if (!propVal || normHex(propVal) === normHex(schemaDef)) return presetVal;
-    return String(propVal);
-  };
-
-  const cardBg = pickThemeColor(p.cardBgColor, '#f4ecda', activePreset.cardBg);
-  const inkColor = pickThemeColor(p.inkColor, '#1c1816', activePreset.ink);
-  const accentColor = pickThemeColor(p.accentColor, '#a62121', activePreset.accent);
-  const mutedSliceColor = pickThemeColor(p.mutedColor, '#b5a38d', activePreset.mutedSlice);
+  const visualStyle = String(p.visualStyle || 'classic');
+  const activePreset = EXPLAINER_THEMES[themeKey] || EXPLAINER_THEMES['warm-paper'];
+  const cardBg = pickThemeColor(themeKey, p.cardBgColor, '#f4ecda', activePreset.cardBg);
+  const inkColor = pickThemeColor(themeKey, p.inkColor, '#1c1816', activePreset.ink);
+  const accentColor = pickThemeColor(themeKey, p.accentColor, '#a62121', activePreset.accent);
+  const mutedSliceColor = pickThemeColor(themeKey, p.mutedColor, '#b5a38d', activePreset.mutedSlice);
   const mutedInk = activePreset.mutedInk;
   const bgAlpha = activePreset.transparent ? 0 : clamp01(Number(p.cardBgOpacity ?? 96) / 100);
-
-  const hexToRgba = (hex, a) => {
-    const clean = String(hex || '').replace('#', '').trim();
-    if (clean.length === 6) {
-      const r = parseInt(clean.slice(0, 2), 16);
-      const g = parseInt(clean.slice(2, 4), 16);
-      const b = parseInt(clean.slice(4, 6), 16);
-      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-      }
-    }
-    return hex;
-  };
+  const chrome = resolveExplainerCardChrome(visualStyle, activePreset, cardBg, inkColor, accentColor, bgAlpha, {
+    radius: 14,
+    padCard: '32px 44px 28px',
+    padPlain: '16px 24px',
+    topBarW: 5,
+    classicAccentSide: 'top',
+  });
 
   const parseSlices = (rawText, fallback) => {
     const rows = String(rawText || fallback)
@@ -1218,7 +1007,8 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
   const enterP = cubicOut(f / 10);
   const exitP = f > dur - 10 ? clamp01((dur - f) / 10) : 1;
   const posY = Number(p.posY ?? 46);
-  const cardScale = Math.max(0.5, Math.min(1.5, Number(p.cardScale ?? 100) / 100));
+  const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
+  const effectiveScale = Number((cardScale * 1.32).toFixed(4));
   const chartTitle = String(p.chartTitle ?? '全国文盲率前后变化对比').trim();
   const leftTitle = String(p.leftTitle ?? '1949 年').trim();
   const rightTitle = String(p.rightTitle ?? '1978 年').trim();
@@ -1322,7 +1112,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
     return (
       <svg width="100%" viewBox={'0 0 ' + svgW + ' ' + svgH} style={{ display: 'block', overflow: 'visible' }}>
         <circle cx={cx} cy={cy} r={rOuter} fill={hexToRgba(mutedInk, 0.12)} />
-        {isDonut && <circle cx={cx} cy={cy} r={rInner} fill={bgAlpha > 0 ? cardBg : 'transparent'} />}
+        {isDonut && <circle cx={cx} cy={cy} r={rInner} fill={!chrome.isMinimal && bgAlpha > 0 ? cardBg : 'transparent'} />}
 
         {geom.arcs.map((a) => a.isFull ? (
           isDonut ? (
@@ -1339,7 +1129,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             <circle key={a.idx} cx={a.cx} cy={a.cy} r={rOuter} fill={a.color} />
           )
         ) : (
-          <path key={a.idx} d={a.d} fill={a.color} stroke={bgAlpha > 0 ? cardBg : 'rgba(0,0,0,0.22)'} strokeWidth="2.5" strokeLinejoin="round" />
+          <path key={a.idx} d={a.d} fill={a.color} stroke={!chrome.isMinimal && bgAlpha > 0 ? cardBg : 'rgba(0,0,0,0.22)'} strokeWidth="2.5" strokeLinejoin="round" />
         ))}
 
         {isDonut && (
@@ -1349,7 +1139,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
               y={cy - 4}
               textAnchor="middle"
               fill={accentColor}
-              fontSize={isDual ? '38' : '46'}
+              fontSize={isDual ? '40' : '48'}
               fontWeight="900"
               style={{ fontVariantNumeric: 'tabular-nums' }}
             >
@@ -1357,10 +1147,10 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             </text>
             <text
               x={cx}
-              y={cy + 26}
+              y={cy + 28}
               textAnchor="middle"
               fill={mutedInk}
-              fontSize={isDual ? '18' : '21'}
+              fontSize={isDual ? '20' : '23'}
               fontWeight="700"
             >
               {focusSlice.name}
@@ -1390,7 +1180,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
                 y={c.ky + 6}
                 textAnchor={anchor}
                 fill={c.slice.isAccent ? accentColor : inkColor}
-                fontSize={showNamesInCallout ? '20' : '21'}
+                fontSize={showNamesInCallout ? '22' : '23'}
                 fontWeight={c.slice.isAccent ? '800' : '700'}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
@@ -1440,15 +1230,9 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
         top: posY + '%',
         width: isDual ? 1160 : 1000,
         maxWidth: '90%',
-        transform: 'translate(-50%, -50%) scale(' + cardScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
-        background: bgAlpha > 0 ? hexToRgba(cardBg, bgAlpha) : 'transparent',
+        transform: 'translate(-50%, -50%) scale(' + effectiveScale + ') translateY(' + ((1 - enterP) * 18) + 'px)',
+        ...chrome.style,
         color: inkColor,
-        borderRadius: 14,
-        border: bgAlpha > 0 ? ('1.5px solid ' + activePreset.border) : 'none',
-        borderTop: bgAlpha > 0 ? ('5px solid ' + accentColor) : 'none',
-        padding: bgAlpha > 0 ? '32px 44px 28px' : '16px 24px',
-        boxShadow: bgAlpha > 0.1 ? activePreset.shadow : 'none',
-        textShadow: activePreset.transparent ? '0 2px 10px rgba(0,0,0,0.45)' : 'none',
         opacity: enterP * exitP,
       }}>
         {chartTitle ? (
@@ -1459,9 +1243,11 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             fontSize: 32,
             fontWeight: 800,
             marginBottom: isDual ? 16 : 8,
+            paddingBottom: chrome.isEditorial ? 12 : 0,
+            borderBottom: chrome.isEditorial ? ('2px solid ' + inkColor) : 'none',
             color: inkColor,
           }}>
-            <span style={{ width: 6, height: 30, borderRadius: 3, background: accentColor, flexShrink: 0 }} />
+            {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
             <span>{chartTitle}</span>
           </div>
         ) : null}
@@ -1498,11 +1284,11 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
               {compareBadge ? (
                 <div style={{
                   background: accentColor,
-                  color: themeKey === 'crimson-archive' || themeKey === 'transparent-light' ? '#1c1816' : '#fff8ee',
-                  fontSize: 18,
+                  color: activePreset.accentText,
+                  fontSize: 20,
                   fontWeight: 800,
                   padding: '6px 14px',
-                  borderRadius: 999,
+                  borderRadius: chrome.isEditorial ? 2 : 999,
                   whiteSpace: 'nowrap',
                   textShadow: 'none',
                   opacity: compareP >= 0.99 ? 1 : clamp01(compareP * 1.4),
@@ -1534,12 +1320,12 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
               display: 'flex',
               alignItems: 'center',
               gap: 9,
-              fontSize: 20,
+              fontSize: 22,
               fontWeight: lg.isAccent ? 800 : 600,
               color: lg.isAccent ? accentColor : inkColor,
               fontVariantNumeric: 'tabular-nums',
             }}>
-              <span style={{ width: 14, height: 14, borderRadius: 4, background: lg.color, flexShrink: 0 }} />
+              <span style={{ width: 14, height: 14, borderRadius: chrome.isEditorial ? 0 : chrome.isGlass ? 999 : 4, background: lg.color, flexShrink: 0 }} />
               <span>{lg.label}</span>
             </div>
           ))}
@@ -1550,7 +1336,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             marginTop: 16,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 20,
+            fontSize: 22,
             fontWeight: 600,
             color: mutedInk,
             opacity: footNoteP,
@@ -1589,10 +1375,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       showValueRoll: true,
       footnote: '注：条形长度按真实数值比例自动计算',
       themePreset: 'warm-paper',
+      visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
       cardBgOpacity: 96,
-      fontFamily: '思源黑体',
+      fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
       inkColor: '#1c1816',
       accentColor: '#a62121',
@@ -1615,21 +1402,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'itemTimesSec', type: 'string', label: '各条入场时间（秒，逗号分隔）', defaultValue: '0.3, 0.9, 1.5' },
       { key: 'growDurationSec', type: 'number', label: '单条伸长时长 (秒)', defaultValue: 0.55, min: 0.15, max: 2.5, step: 0.05 },
       { key: 'footnote', type: 'string', label: '底部注释（选填）', defaultValue: '注：条形长度按真实数值比例自动计算' },
-      {
-        key: 'themePreset',
-        type: 'select',
-        label: '配色风格',
-        defaultValue: 'warm-paper',
-        options: [
-          { label: '暖黄宣纸（砖红强调）', value: 'warm-paper' },
-          { label: '深红档案（暗金强调）', value: 'crimson-archive' },
-          { label: '透明底·浅色字（配深红底）', value: 'transparent-light' },
-          { label: '透明底·深色字（配暖纸底）', value: 'transparent-dark' },
-          { label: '自定义配色', value: 'custom' },
-        ],
-      },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
-      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 55, max: 140, step: 5 },
+      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1640,7 +1417,6 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'maxValue', type: 'number', label: '纵/横轴上限（0=自动取整）', defaultValue: 0, min: 0, step: 10 },
       { key: 'showGrid', type: 'boolean', label: '显示刻度网格线', defaultValue: true },
       { key: 'showValueRoll', type: 'boolean', label: '数字随柱条同步滚动', defaultValue: true },
-      { key: 'fontFamily', type: 'string', label: '字体（如 思源黑体 / 思源宋体）', defaultValue: '思源黑体' },
     ],
     thumb: makeThumb(
       `<rect width="480" height="270" fill="#2c1e1c"/>`
@@ -1687,10 +1463,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       showNodeValues: true,
       footnote: '数据来源：国家统计局历史统计资料',
       themePreset: 'warm-paper',
+      visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
       cardBgOpacity: 96,
-      fontFamily: '思源黑体',
+      fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
       inkColor: '#1c1816',
       accentColor: '#a62121',
@@ -1716,21 +1493,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'highlightNodes', type: 'string', label: '重点高亮节点（年份标签或序号，逗号分隔）', defaultValue: '1952, 1979' },
       { key: 'highlightTimesSec', type: 'string', label: '重点节点点亮时间（秒，留空按描线自动触发）', defaultValue: '0.5, 2.3' },
       { key: 'footnote', type: 'string', label: '底部注释（选填）', defaultValue: '数据来源：国家统计局历史统计资料' },
-      {
-        key: 'themePreset',
-        type: 'select',
-        label: '配色风格',
-        defaultValue: 'warm-paper',
-        options: [
-          { label: '暖黄宣纸（砖红强调）', value: 'warm-paper' },
-          { label: '深红档案（暗金强调）', value: 'crimson-archive' },
-          { label: '透明底·浅色字（配深红底）', value: 'transparent-light' },
-          { label: '透明底·深色字（配暖纸底）', value: 'transparent-dark' },
-          { label: '自定义配色', value: 'custom' },
-        ],
-      },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
-      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 55, max: 140, step: 5 },
+      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1742,7 +1509,6 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'yMin', type: 'number', label: '纵轴下限（-1=自动）', defaultValue: -1, min: -1, step: 10 },
       { key: 'yMax', type: 'number', label: '纵轴上限（-1=自动）', defaultValue: -1, min: -1, step: 10 },
       { key: 'showNodeValues', type: 'boolean', label: '显示常规节点数值', defaultValue: true },
-      { key: 'fontFamily', type: 'string', label: '字体（如 思源黑体 / 思源宋体）', defaultValue: '思源黑体' },
     ],
     thumb: makeThumb(
       `<rect width="480" height="270" fill="#5e0a0e"/>`
@@ -1790,10 +1556,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       compareEndFrame: -1,
       footnote: '注：扇区角度按占比自动计算，支持 2～6 项结构对比',
       themePreset: 'warm-paper',
+      visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
       cardBgOpacity: 96,
-      fontFamily: '思源黑体',
+      fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
       inkColor: '#1c1816',
       accentColor: '#a62121',
@@ -1831,21 +1598,11 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'compareStartSec', type: 'number', label: '对比变化开始时间 (秒)', defaultValue: 1.6, min: 0, max: 60, step: 0.05 },
       { key: 'compareEndSec', type: 'number', label: '对比变化完成时间 (秒)', defaultValue: 2.6, min: 0.2, max: 60, step: 0.05 },
       { key: 'footnote', type: 'string', label: '底部注释（选填）', defaultValue: '注：扇区角度按占比自动计算，支持 2～6 项结构对比' },
-      {
-        key: 'themePreset',
-        type: 'select',
-        label: '配色风格',
-        defaultValue: 'warm-paper',
-        options: [
-          { label: '暖黄宣纸（砖红强调）', value: 'warm-paper' },
-          { label: '深红档案（暗金强调）', value: 'crimson-archive' },
-          { label: '透明底·浅色字（配深红底）', value: 'transparent-light' },
-          { label: '透明底·深色字（配暖纸底）', value: 'transparent-dark' },
-          { label: '自定义配色', value: 'custom' },
-        ],
-      },
+      { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
+      { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
+      { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
-      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 55, max: 140, step: 5 },
+      { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1865,7 +1622,6 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'sweepEndFrame', type: 'number', label: '踩点：扫出止帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'compareStartFrame', type: 'number', label: '踩点：对比起帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
       { key: 'compareEndFrame', type: 'number', label: '踩点：对比止帧（-1=按秒）', defaultValue: -1, min: -1, max: 3600, step: 1 },
-      { key: 'fontFamily', type: 'string', label: '字体（如 思源黑体 / 思源宋体）', defaultValue: '思源黑体' },
     ],
     thumb: makeThumb(
       `<rect width="480" height="270" fill="#2c1e1c"/>`
