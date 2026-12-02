@@ -6,6 +6,19 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.4] - 2026-12-02
+
+### 修复与稳定性升级
+- **修复导出时本地已安装字体被绕过的问题（`src/agent/fontResolver.ts`、`src/fonts/googleFontCatalog.ts`、`server/plugins/export-local-fonts.ts`、`server/plugins/export-submission.ts`）**：
+  - 修正自 `v0.5.9` 起在线字体目录检查排在本机/已导入字体之前的优先级问题，使用全部中英文别名优先匹配工程、已导入字库与系统已安装字体；
+  - 新增导出受理前自动本地字体绑定（不改动原工程文件），让老工程中使用 `思源宋体` / `Noto Serif SC` 等已在电脑存在的字体自动改走本地文件、零联网出片。
+- **在线字体按字按字重裁剪分片与本机磁盘预缓存（`shared/google-font-shards.mjs`、`src/fonts/projectFonts.ts`、`src/fonts/googleFonts.ts`、`remotion/google-font-cache.mjs`、`remotion/Root.tsx`、`remotion/render.mjs`、`assets/fonts/google-font-info.json`）**：
+  - 改为按工程实际使用的字重与汉字对应分片精确加载，并限制为最多 6 路并发与 3 次退避重试，避免一次并发请求数百个生僻字分片导致 `NetworkError`；
+  - 后台服务导出前将缺少的在线字体分片预先下载并持久化缓存至 `~/.openchatcut/google-fonts-cache`，让多标签页渲染直接从本机高速读取，再次导出即使离线也能毫秒级命中缓存。
+- **修复贴图渲染并发过多、非显卡错误无效重试与网络报错中文提示（`remotion/render.mjs`、`server/plugins/export-rendering.ts`）**：
+  - 将贴图渲染并发标签数收紧为不超过实际贴图数，避免少数章节标题却同时开十余个浏览器页签；
+  - 遇到网络、字体、缺失素材或模板编译错误时不再误切 CPU `swangle` 重复重试 30 秒，并将 `NetworkError` 翻译为清晰中文提示。
+
 ## [0.6.3] - 2026-12-02
 
 ### 新增与体验优化

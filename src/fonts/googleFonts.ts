@@ -10,95 +10,183 @@ export {
   isLoadableFontFamily,
   searchFontCatalog,
 } from './googleFontCatalog';
+import { selectGoogleFontShards, type GoogleFontInfo, type SelectedGoogleFontShard } from './googleFontShards';
 import {
   ensureLocalFont,
   findLocalFont,
   registerLocalFonts,
 } from './localFonts';
 
-interface FontLoadResult {
-  waitUntilDone: () => Promise<void>;
-}
-
-const LATIN_NORMAL_OPTS = { subsets: ['latin'] as ['latin'], ignoreTooManyRequestsWarning: true };
+const MAX_CONCURRENT_SHARD_LOADS = 6;
+const SHARD_ATTEMPT_TIMEOUT_MS = 25_000;
+const SHARD_MAX_ATTEMPTS = 3;
+const RETRY_BACKOFF_MS = [400, 1200];
 
 // Runtime-selected, finite imports are intentional: Vite emits one discoverable
 // chunk per family instead of bundling every @remotion/google-fonts loader.
-async function loadGoogleFace(family: string): Promise<FontLoadResult> {
+async function loadGoogleFontInfo(family: string): Promise<GoogleFontInfo> {
   switch (family) {
-    case 'Anton': return (await import('@remotion/google-fonts/Anton')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Archivo Black': return (await import('@remotion/google-fonts/ArchivoBlack')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Bangers': return (await import('@remotion/google-fonts/Bangers')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Barlow Condensed': return (await import('@remotion/google-fonts/BarlowCondensed')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Bowlby One': return (await import('@remotion/google-fonts/BowlbyOne')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Caveat': return (await import('@remotion/google-fonts/Caveat')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Cormorant Garamond': return (await import('@remotion/google-fonts/CormorantGaramond')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'DM Sans': return (await import('@remotion/google-fonts/DMSans')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Dancing Script': return (await import('@remotion/google-fonts/DancingScript')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Fraunces': return (await import('@remotion/google-fonts/Fraunces')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Fredoka': return (await import('@remotion/google-fonts/Fredoka')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Inter Tight': return (await import('@remotion/google-fonts/InterTight')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'LXGW WenKai TC': return (await import('@remotion/google-fonts/LXGWWenKaiTC')).loadFont('normal', {
-      weights: ['400', '700'],
-      subsets: ['chinese-traditional', 'latin'],
-      ignoreTooManyRequestsWarning: true,
-    });
-    case 'Libre Baskerville': return (await import('@remotion/google-fonts/LibreBaskerville')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Montserrat': return (await import('@remotion/google-fonts/Montserrat')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Mulish': return (await import('@remotion/google-fonts/Mulish')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Newsreader': return (await import('@remotion/google-fonts/Newsreader')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Noto Serif SC': return (await import('@remotion/google-fonts/NotoSerifSC')).loadFont('normal', {
-      weights: ['400', '700', '900'],
-      subsets: ['chinese-simplified', 'latin'],
-      ignoreTooManyRequestsWarning: true,
-    });
-    case 'Noto Serif TC': return (await import('@remotion/google-fonts/NotoSerifTC')).loadFont('normal', {
-      weights: ['400', '700', '900'],
-      subsets: ['chinese-traditional', 'latin'],
-      ignoreTooManyRequestsWarning: true,
-    });
-    case 'Nunito': return (await import('@remotion/google-fonts/Nunito')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Oswald': return (await import('@remotion/google-fonts/Oswald')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Pinyon Script': return (await import('@remotion/google-fonts/PinyonScript')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Playfair Display': return (await import('@remotion/google-fonts/PlayfairDisplay')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Roboto': return (await import('@remotion/google-fonts/Roboto')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Sora': return (await import('@remotion/google-fonts/Sora')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Space Mono': return (await import('@remotion/google-fonts/SpaceMono')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Special Elite': return (await import('@remotion/google-fonts/SpecialElite')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'Unbounded': return (await import('@remotion/google-fonts/Unbounded')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'VT323': return (await import('@remotion/google-fonts/VT323')).loadFont('normal', LATIN_NORMAL_OPTS);
-    case 'ZCOOL QingKe HuangYou': return (await import('@remotion/google-fonts/ZCOOLQingKeHuangYou')).loadFont('normal', {
-      weights: ['400'],
-      subsets: ['chinese-simplified', 'latin'],
-      ignoreTooManyRequestsWarning: true,
-    });
+    case 'Anton': return (await import('@remotion/google-fonts/Anton')).getInfo();
+    case 'Archivo Black': return (await import('@remotion/google-fonts/ArchivoBlack')).getInfo();
+    case 'Bangers': return (await import('@remotion/google-fonts/Bangers')).getInfo();
+    case 'Barlow Condensed': return (await import('@remotion/google-fonts/BarlowCondensed')).getInfo();
+    case 'Bowlby One': return (await import('@remotion/google-fonts/BowlbyOne')).getInfo();
+    case 'Caveat': return (await import('@remotion/google-fonts/Caveat')).getInfo();
+    case 'Cormorant Garamond': return (await import('@remotion/google-fonts/CormorantGaramond')).getInfo();
+    case 'DM Sans': return (await import('@remotion/google-fonts/DMSans')).getInfo();
+    case 'Dancing Script': return (await import('@remotion/google-fonts/DancingScript')).getInfo();
+    case 'Fraunces': return (await import('@remotion/google-fonts/Fraunces')).getInfo();
+    case 'Fredoka': return (await import('@remotion/google-fonts/Fredoka')).getInfo();
+    case 'Inter Tight': return (await import('@remotion/google-fonts/InterTight')).getInfo();
+    case 'LXGW WenKai TC': return (await import('@remotion/google-fonts/LXGWWenKaiTC')).getInfo();
+    case 'Libre Baskerville': return (await import('@remotion/google-fonts/LibreBaskerville')).getInfo();
+    case 'Montserrat': return (await import('@remotion/google-fonts/Montserrat')).getInfo();
+    case 'Mulish': return (await import('@remotion/google-fonts/Mulish')).getInfo();
+    case 'Newsreader': return (await import('@remotion/google-fonts/Newsreader')).getInfo();
+    case 'Noto Serif SC': return (await import('@remotion/google-fonts/NotoSerifSC')).getInfo();
+    case 'Noto Serif TC': return (await import('@remotion/google-fonts/NotoSerifTC')).getInfo();
+    case 'Nunito': return (await import('@remotion/google-fonts/Nunito')).getInfo();
+    case 'Oswald': return (await import('@remotion/google-fonts/Oswald')).getInfo();
+    case 'Pinyon Script': return (await import('@remotion/google-fonts/PinyonScript')).getInfo();
+    case 'Playfair Display': return (await import('@remotion/google-fonts/PlayfairDisplay')).getInfo();
+    case 'Roboto': return (await import('@remotion/google-fonts/Roboto')).getInfo();
+    case 'Sora': return (await import('@remotion/google-fonts/Sora')).getInfo();
+    case 'Space Mono': return (await import('@remotion/google-fonts/SpaceMono')).getInfo();
+    case 'Special Elite': return (await import('@remotion/google-fonts/SpecialElite')).getInfo();
+    case 'Unbounded': return (await import('@remotion/google-fonts/Unbounded')).getInfo();
+    case 'VT323': return (await import('@remotion/google-fonts/VT323')).getInfo();
+    case 'ZCOOL QingKe HuangYou': return (await import('@remotion/google-fonts/ZCOOLQingKeHuangYou')).getInfo();
     default:
       throw new Error(`font loader unavailable: ${family}`);
   }
 }
 
-const fontPromises = new Map<string, Promise<void>>();
+let googleFontCacheMap: Record<string, string> = {};
 
-/** Load one referenced face and resolve only after browser/headless readiness. */
-export function ensureFont(family: string, _fontWeight = 400): Promise<void> {
-  if (isGenericFontFamily(family)) return Promise.resolve();
-  const canonical = resolveCanonicalFamily(family);
-  if (!canonical) return Promise.resolve();
-  if (findLocalFont(canonical)) return ensureLocalFont(canonical);
-  const metadata = GOOGLE_FONT_CATALOG.find((entry) => entry.family === canonical);
-  if (!metadata) return Promise.resolve();
+/** Register a remote-URL -> local-cache-URL map supplied by the render server. */
+export function setGoogleFontCacheMap(map?: Readonly<Record<string, string>> | null): void {
+  googleFontCacheMap = map ? { ...map } : {};
+  (globalThis as Record<string, unknown>).__CC_GOOGLE_FONT_CACHE_MAP__ = googleFontCacheMap;
+}
 
-  const faceKey = canonical;
-  const cached = fontPromises.get(faceKey);
-  if (cached) return cached;
-  const promise = loadGoogleFace(canonical)
-    .then((font) => font.waitUntilDone())
-    .catch((error: unknown) => {
-      fontPromises.delete(faceKey);
+function resolveCachedFontUrl(remoteUrl: string): string {
+  const globalMap = (globalThis as Record<string, unknown>).__CC_GOOGLE_FONT_CACHE_MAP__ as Record<string, string> | undefined;
+  return googleFontCacheMap[remoteUrl] ?? globalMap?.[remoteUrl] ?? remoteUrl;
+}
+
+const infoPromises = new Map<string, Promise<GoogleFontInfo>>();
+const shardPromises = new Map<string, Promise<void>>();
+
+function getGoogleFontInfoCached(canonical: string): Promise<GoogleFontInfo> {
+  let pending = infoPromises.get(canonical);
+  if (!pending) {
+    pending = loadGoogleFontInfo(canonical).catch((error: unknown) => {
+      infoPromises.delete(canonical);
       throw error;
     });
-  fontPromises.set(faceKey, promise);
-  return promise;
+    infoPromises.set(canonical, pending);
+  }
+  return pending;
+}
+
+async function loadFontFaceWithTimeout(face: FontFace, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      face.load(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out loading font shard')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function loadSingleShard(shard: SelectedGoogleFontShard, resolvedUrl: string): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= SHARD_MAX_ATTEMPTS; attempt += 1) {
+    const face = new FontFace(shard.family, `url(${resolvedUrl}) format('woff2')`, {
+      weight: shard.weight,
+      style: shard.style,
+      ...(shard.unicodeRange ? { unicodeRange: shard.unicodeRange } : {}),
+    });
+    try {
+      await loadFontFaceWithTimeout(face, SHARD_ATTEMPT_TIMEOUT_MS);
+      document.fonts.add(face);
+      return;
+    } catch (error: unknown) {
+      lastError = error;
+      if (attempt < SHARD_MAX_ATTEMPTS) {
+        const waitMs = RETRY_BACKOFF_MS[attempt - 1] ?? 1200;
+        await sleep(waitMs);
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+function ensureShardLoaded(shard: SelectedGoogleFontShard): Promise<void> {
+  const resolvedUrl = resolveCachedFontUrl(shard.url);
+  const key = `${shard.family}\0${shard.style}\0${shard.weight}\0${shard.subset}\0${resolvedUrl}`;
+  const cached = shardPromises.get(key);
+  if (cached) return cached;
+  const pending = loadSingleShard(shard, resolvedUrl).catch((error: unknown) => {
+    shardPromises.delete(key);
+    throw error;
+  });
+  shardPromises.set(key, pending);
+  return pending;
+}
+
+async function runWithConcurrency<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return;
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = items[index]!;
+      index += 1;
+      await worker(current);
+    }
+  });
+  await Promise.all(workers);
+}
+
+/** Load only the needed weights and unicode shards for a face, preferring local cache URLs when present. */
+export async function ensureFont(
+  family: string,
+  fontWeight = 400,
+  opts?: { weights?: readonly number[]; usedChars?: ReadonlySet<number> },
+): Promise<void> {
+  if (isGenericFontFamily(family)) return;
+  const canonical = resolveCanonicalFamily(family);
+  if (!canonical) return;
+  if (findLocalFont(canonical)) return ensureLocalFont(canonical);
+  const metadata = GOOGLE_FONT_CATALOG.find((entry) => entry.family === canonical);
+  if (!metadata) return;
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
+
+  const info = await getGoogleFontInfoCached(canonical);
+  const requestedWeights = opts?.weights?.length ? opts.weights : [fontWeight];
+  const shards = selectGoogleFontShards(info, {
+    weights: requestedWeights,
+    usedChars: opts?.usedChars,
+  });
+  if (!shards.length) return;
+
+  try {
+    await runWithConcurrency(shards, MAX_CONCURRENT_SHARD_LOADS, ensureShardLoaded);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `在线字体「${canonical}」下载失败（${detail}）。请检查网络/代理设置后重试，或在工程中改用本地已安装字体。`,
+      { cause: error },
+    );
+  }
 }
 
 let runtimeReady = false;

@@ -4,7 +4,7 @@ import { collectOverlayCaptionTiming } from '../src/captions/overlaySpans';
 import { collectOverlayMotionGraphicTiming } from '../src/editor/overlayMotionProbe';
 import { timelineDuration, type TimelineState } from '../src/editor/types';
 import { resolveTimelineRenderPlan } from '../src/editor/sequenceGraph';
-import { loadProjectFonts } from '../src/fonts/googleFonts';
+import { loadProjectFonts, setGoogleFontCacheMap } from '../src/fonts/googleFonts';
 
 // Register local faces; TimelineComposition registers used Google faces before render.
 loadProjectFonts();
@@ -20,16 +20,26 @@ const EMPTY_STATE: TimelineState = {
   selectedId: null,
 };
 
+function CompositionWithFontCache(props: React.ComponentProps<typeof TimelineComposition>) {
+  const cacheMap = (props as { __googleFontCacheMap?: Record<string, string> }).__googleFontCacheMap;
+  if (cacheMap) setGoogleFontCacheMap(cacheMap);
+  return <TimelineComposition {...props} />;
+}
+
 export function Root() {
   return (
     <Composition
       id="timeline"
-      component={TimelineComposition}
+      component={CompositionWithFontCache}
       defaultProps={{ state: EMPTY_STATE, transparent: false }}
       // Metadata comes from the timeline itself — same source of truth as the
       // Player (see timelineDuration in src/editor/types.ts). Min 1 frame.
       calculateMetadata={async ({ props }) => {
-        const { state, project, timelineId, __collectOverlaySpans, ...rest } = props;
+        const { state, project, timelineId, __collectOverlaySpans, __googleFontCacheMap, ...rest } = props as typeof props & {
+          __collectOverlaySpans?: unknown;
+          __googleFontCacheMap?: Record<string, string>;
+        };
+        if (__googleFontCacheMap) setGoogleFontCacheMap(__googleFontCacheMap);
         const durationInFrames = project && timelineId
           ? resolveTimelineRenderPlan(project, timelineId).durationInFrames
           : timelineDuration(state);

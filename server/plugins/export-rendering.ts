@@ -126,6 +126,7 @@ export async function renderExportPlan(
     const timedOut = error instanceof Error && /(?:timed?\s*out|timeout)/i.test(error.message);
     const message = error instanceof Error ? error.message : String(error);
     const oom = /(?:out of memory|heap|insufficient memory|memory)/i.test(message);
+    const networkErr = /NetworkError|A network error occurred|Failed to fetch|ERR_CONNECTION|ECONNRESET|ETIMEDOUT/i.test(message);
     throw new ExportFailureError(createExportFailure({
       stage: aborted ? 'cancel' : timedOut ? 'timeout' : failureStage,
       code: aborted ? 'export_cancelled' : timedOut ? 'export_timeout'
@@ -135,7 +136,9 @@ export async function renderExportPlan(
       targetPath: filepath,
       message: oom
         ? '导出时内存不足。请关闭其他程序、缩短导出范围或降低分辨率后重试；若仍失败，重启应用后再试。'
-        : message,
+        : networkErr
+          ? `导出时网络连接失败（通常是加载在线字体或远程素材时网络波动/超时，详情：${message}）。请检查网络或代理设置后重试，或在工程中改用本地已安装字体。`
+          : message,
     }));
   }
 }

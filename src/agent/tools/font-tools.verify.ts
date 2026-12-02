@@ -23,6 +23,7 @@ import { execOfflineEditItemTool } from '../../../server/external-agent/offline-
 import { execCoreTool } from './core-tools';
 import { execCaptionsTool } from './captions-tools';
 import { searchLocalFontEntries } from '../../fonts/fontLookup';
+import { createBrowserFontResolver } from '../fontResolver';
 import type { DesktopFontFace } from '../../../shared/desktop-fonts';
 
 assert.ok(FONT_TOOL_NAMES.has('search_fonts'));
@@ -277,6 +278,83 @@ assert.strictEqual(validateTextClipProps({ text: '空字体', fontFamily: '   ' 
     items: [localDraft.getState().items[0]!],
     captions: null,
   }, false), null);
+}
+
+// Local system/imported Source Han Serif SC must take precedence over online Google Noto Serif SC,
+// while falling back to source: 'google' only when no local copy exists (and bundled Noto Sans SC stays 'bundled').
+{
+  const serifFace: DesktopFontFace = {
+    faceId: 'sys-serif-bold',
+    family: 'Source Han Serif SC',
+    fullName: 'Source Han Serif SC Bold',
+    postscriptName: 'SourceHanSerifSC-Bold',
+    subfamily: 'Bold',
+    weight: 700,
+    style: 'normal',
+    faceIndex: 0,
+    source: 'system',
+    filename: 'SourceHanSerifSC-Bold.otf',
+    aliases: ['思源宋体', 'Noto Serif SC'],
+  };
+  const serifAsset: MediaAsset = {
+    id: 'font_source_han_serif_bold',
+    kind: 'file',
+    name: 'Source Han Serif SC Bold',
+    sourceFilename: 'SourceHanSerifSC-Bold.otf',
+    src: '/media/uploads/font-source-han-serif-bold.otf',
+    durationInFrames: 0,
+    sourceContentHash: 'serif-bold-hash',
+    props: {
+      resourceType: 'font',
+      font: {
+        family: 'Source Han Serif SC',
+        fullName: 'Source Han Serif SC Bold',
+        postscriptName: 'SourceHanSerifSC-Bold',
+        subfamily: 'Bold',
+        weight: 700,
+        style: 'normal',
+        faceIndex: 0,
+        source: 'system',
+        format: 'opentype',
+        aliases: ['思源宋体', 'Noto Serif SC'],
+      },
+    },
+  };
+
+  const withLocalDesktop = createBrowserFontResolver({
+    listSystemFonts: async () => ({ faces: [serifFace], unreadableFiles: 0 }),
+    listImportedFonts: async () => [],
+    chooseFontFile: async () => null,
+    importFontFiles: async () => ({ assets: [], imported: [], failed: 0 }),
+    previewFont: async () => ({ face: serifFace, bytes: new Uint8Array() }),
+    materializeFont: async () => serifAsset,
+  });
+
+  const resolvedFromSystem = await withLocalDesktop.resolveFont('Noto Serif SC', [], 700);
+  assert.strictEqual(resolvedFromSystem?.source, 'system');
+  assert.strictEqual(resolvedFromSystem?.fontAssetId, serifAsset.id);
+
+  const resolvedFromZhAlias = await withLocalDesktop.resolveFont('思源宋体', [], 700);
+  assert.strictEqual(resolvedFromZhAlias?.source, 'system');
+  assert.strictEqual(resolvedFromZhAlias?.fontAssetId, serifAsset.id);
+
+  const resolvedBundledSans = await withLocalDesktop.resolveFont('Noto Sans SC', [], 400);
+  assert.strictEqual(resolvedBundledSans?.source, 'bundled');
+  assert.strictEqual(resolvedBundledSans?.fontAssetId, undefined);
+
+  const withoutLocalDesktop = createBrowserFontResolver({
+    listSystemFonts: async () => ({ faces: [], unreadableFiles: 0 }),
+    listImportedFonts: async () => [],
+    chooseFontFile: async () => null,
+    importFontFiles: async () => ({ assets: [], imported: [], failed: 0 }),
+    previewFont: async () => ({ face: serifFace, bytes: new Uint8Array() }),
+    materializeFont: async () => serifAsset,
+  });
+
+  const fallbackGoogle = await withoutLocalDesktop.resolveFont('Noto Serif SC', [], 700);
+  assert.strictEqual(fallbackGoogle?.source, 'google');
+  assert.strictEqual(fallbackGoogle?.fontFamily, 'Noto Serif SC');
+  assert.strictEqual(fallbackGoogle?.fontAssetId, undefined);
 }
 
 console.log('font-tools.check: ok');

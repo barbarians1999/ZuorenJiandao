@@ -6,6 +6,7 @@ import {
   materializeServerExportMedia,
   type ServerExportMediaOptions,
 } from './export-media-plan.ts';
+import { resolveExportLocalFonts } from './export-local-fonts.ts';
 
 export interface AcceptedExportSubmission {
   readonly plan: ExportPlan;
@@ -27,9 +28,13 @@ export async function acceptExportSubmission(
     throw new ExportFailureError(createSequenceGraphExportFailure(error), { cause: error });
   }
   mediaOptions.signal?.throwIfAborted();
-  const mediaSnapshot = plan.project && plan.timelineId
+  const rawMediaSnapshot = plan.project && plan.timelineId
     ? { ...plan.project, activeTimelineId: plan.timelineId }
     : plan.state;
+  const mediaSnapshot = await resolveExportLocalFonts(rawMediaSnapshot, {
+    uploadDirectory: mediaOptions.uploadDirectory,
+    signal: mediaOptions.signal,
+  });
   const materialized = await materializeServerExportMedia(mediaSnapshot, mediaOptions);
   try {
     mediaOptions.signal?.throwIfAborted();

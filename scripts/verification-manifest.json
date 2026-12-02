@@ -466,6 +466,7 @@
       "server/plugins/export-media-plan.verify.ts",
       "server/plugins/export-reference-materialization.verify.ts",
       "server/plugins/export-product-assets.verify.ts",
+      "server/plugins/export-local-fonts.verify.ts",
       "server/plugins/export-submission.verify.ts"
     ],
     "test:serial": [
@@ -1045,6 +1046,7 @@
       "src/multicam/sync.verify.ts",
       "src/reframe/detect.verify.ts",
       "src/script/script.verify.ts",
+      "src/fonts/googleFontShards.verify.ts",
       "src/fonts/notoSansOffline.verify.ts"
     ],
     "verify:filmstrip": [
@@ -2017,6 +2019,13 @@
       "id": "server/plugins/export-stage.verify.ts",
       "file": "server/plugins/export-stage.verify.ts",
       "command": "npx tsx server/plugins/export-stage.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/plugins/export-local-fonts.verify.ts",
+      "file": "server/plugins/export-local-fonts.verify.ts",
+      "command": "npx tsx server/plugins/export-local-fonts.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },
@@ -5020,6 +5029,13 @@
       "id": "src/fonts/fontWorkflow.verify.ts",
       "file": "src/fonts/fontWorkflow.verify.ts",
       "command": "tsx --tsconfig tsconfig.app.json src/fonts/fontWorkflow.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/fonts/googleFontShards.verify.ts",
+      "file": "src/fonts/googleFontShards.verify.ts",
+      "command": "npx tsx src/fonts/googleFontShards.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

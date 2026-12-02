@@ -8,10 +8,13 @@ import {
   searchLocalFontEntries,
 } from '../fonts/fontLookup';
 import {
+  expandCatalogFontQueries,
   isGenericFontFamily,
   isLoadableFontFamily,
   resolveCanonicalFamily,
 } from '../fonts/googleFontCatalog';
+import { findLocalFont } from '../fonts/localFonts';
+import type { DesktopFontsApi } from '../../shared/desktop-fonts';
 import type { AgentContext } from './context';
 
 export interface ResolvedAgentFont {
@@ -45,10 +48,15 @@ async function tryEnsureBrowserAssetFont(asset: MediaAsset): Promise<void> {
   }
 }
 
-export function createBrowserFontResolver(): AgentFontResolver {
+export function createBrowserFontResolver(
+  desktopFontsOverride?: DesktopFontsApi,
+): AgentFontResolver {
+  const getDesktop = (): DesktopFontsApi | undefined =>
+    desktopFontsOverride ?? (typeof window === 'undefined' ? undefined : window.openChatCutDesktop?.fonts);
+
   return {
     async searchLocalFonts(query, projectAssets, limit = 25) {
-      const desktop = typeof window === 'undefined' ? undefined : window.openChatCutDesktop?.fonts;
+      const desktop = getDesktop();
       const [importedAssets, systemCatalog] = await Promise.all([
         desktop?.listImportedFonts?.().catch(() => []) ?? Promise.resolve([]),
         desktop?.listSystemFonts?.(false).catch(() => ({ faces: [], unreadableFiles: 0 })) ?? Promise.resolve({ faces: [], unreadableFiles: 0 }),
@@ -61,7 +69,8 @@ export function createBrowserFontResolver(): AgentFontResolver {
       const first = primaryFamily(trimmed);
       if (!first) return null;
 
-      if (BUNDLED_UI_FONTS.has(first.toLowerCase()) || isLoadableFontFamily(first)) {
+      // Only offline bundled UI/local fonts and generic CSS families bypass local asset resolution.
+      if (BUNDLED_UI_FONTS.has(first.toLowerCase()) || isGenericFontFamily(first) || findLocalFont(first)) {
         const canonical = resolveCanonicalFamily(first);
         return {
           fontFamily: canonical ?? trimmed,
@@ -69,32 +78,51 @@ export function createBrowserFontResolver(): AgentFontResolver {
         };
       }
 
-      const projectHit = matchFontAsset(projectAssets, first, preferredWeight);
-      if (projectHit) {
-        const meta = fontAssetMetadata(projectHit)!;
-        return { fontFamily: meta.family, fontAssetId: projectHit.id, source: 'project' };
+      const queries = expandCatalogFontQueries(first);
+
+      for (const query of queries) {
+        const projectHit = matchFontAsset(projectAssets, query, preferredWeight);
+        if (projectHit) {
+          const meta = fontAssetMetadata(projectHit)!;
+          return { fontFamily: meta.family, fontAssetId: projectHit.id, source: 'project' };
+        }
       }
 
-      const desktop = typeof window === 'undefined' ? undefined : window.openChatCutDesktop?.fonts;
-      if (!desktop) return null;
+      const desktop = getDesktop();
+      if (desktop) {
+        const importedAssets = await desktop.listImportedFonts?.().catch(() => []) ?? [];
+        for (const query of queries) {
+          const importedHit = matchFontAsset(importedAssets, query, preferredWeight);
+          if (importedHit) {
+            await tryEnsureBrowserAssetFont(importedHit);
+            const meta = fontAssetMetadata(importedHit)!;
+            return { fontFamily: meta.family, fontAssetId: importedHit.id, asset: importedHit, source: 'imported' };
+          }
+        }
 
-      const importedAssets = await desktop.listImportedFonts?.().catch(() => []) ?? [];
-      const importedHit = matchFontAsset(importedAssets, first, preferredWeight);
-      if (importedHit) {
-        await tryEnsureBrowserAssetFont(importedHit);
-        const meta = fontAssetMetadata(importedHit)!;
-        return { fontFamily: meta.family, fontAssetId: importedHit.id, asset: importedHit, source: 'imported' };
+        const catalog = await desktop.listSystemFonts?.(false).catch(() => null);
+        if (catalog?.faces.length) {
+          for (const query of queries) {
+            const systemHit = matchDesktopFontFace(catalog.faces, query, preferredWeight);
+            if (systemHit) {
+              const asset = await desktop.materializeFont(systemHit.faceId);
+              await tryEnsureBrowserAssetFont(asset);
+              const meta = fontAssetMetadata(asset)!;
+              return { fontFamily: meta.family, fontAssetId: asset.id, asset, source: 'system' };
+            }
+          }
+        }
       }
 
-      const catalog = await desktop.listSystemFonts?.(false).catch(() => null);
-      if (!catalog?.faces.length) return null;
-      const systemHit = matchDesktopFontFace(catalog.faces, first, preferredWeight);
-      if (!systemHit) return null;
+      if (isLoadableFontFamily(first)) {
+        const canonical = resolveCanonicalFamily(first);
+        return {
+          fontFamily: canonical ?? trimmed,
+          source: 'google',
+        };
+      }
 
-      const asset = await desktop.materializeFont(systemHit.faceId);
-      await tryEnsureBrowserAssetFont(asset);
-      const meta = fontAssetMetadata(asset)!;
-      return { fontFamily: meta.family, fontAssetId: asset.id, asset, source: 'system' };
+      return null;
     },
   };
 }

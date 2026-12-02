@@ -31,6 +31,23 @@ import {
 import { localVideoPath } from './native-video.mjs';
 import { summarizeExportPreflight } from '../shared/export-route-plan.mjs';
 import { binariesDirectory, currentRenderConcurrency, remotionFfmpegPath, remotionCancelSignal } from './render-runtime.mjs';
+import { linkGoogleFontCacheIntoServeDir, prefetchGoogleFontsForTimeline } from './google-font-cache.mjs';
+
+function isNonGlRenderError(error) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /NetworkError|A network error occurred|Failed to fetch|在线字体|缺少字体|无法读取字体|compile error|Received a status code of 404|ENOENT/i.test(message);
+}
+
+async function googleFontPropsFor(state, project, serveUrl, signal) {
+  try {
+    const { cacheMap } = await prefetchGoogleFontsForTimeline(state, { project, serveUrl, signal });
+    return cacheMap && Object.keys(cacheMap).length ? { __googleFontCacheMap: cacheMap } : {};
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn(`[google-font-cache] prefetch skipped: ${error instanceof Error ? error.message : String(error)}`);
+    return {};
+  }
+}
 
 export { assertMaterializedRenderSnapshot } from './render-contract.mjs';
 export { withAbortableCompositionSelection } from './render-browser.mjs';
@@ -273,6 +290,7 @@ async function relinkUploads(serveUrl) {
   } catch {
     uploadsLive = false; // symlink unavailable → getServeUrl falls back to per-call copy
   }
+  await linkGoogleFontCacheIntoServeDir(serveUrl).catch(() => {});
 }
 
 // True when <serveUrl>/media/uploads is a symlink to the live uploads dir.
@@ -359,6 +377,7 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
     state: overlayState,
     transparent: true,
     disableAudio: true,
+    ...await googleFontPropsFor(overlayState, undefined, serveUrl, signal),
     ...await nativeVideoInput(overlayState, undefined, signal),
   };
   const opaqueRanges = computeOpaqueOverlayRanges(overlayState, plan);
@@ -439,7 +458,7 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
       },
     });
   } catch (error) {
-    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
     await collectCompletedOverlayPlates(platesDir, plateFiles);
     const remainingFrames = computedSpans
       ? framesToRender.filter((f) => !plateFiles.has(f))
@@ -522,6 +541,7 @@ async function renderSpritePlates({ sprites, baseState, spritesDir, signal, acce
     state: spriteState,
     transparent: true,
     disableAudio: true,
+    ...await googleFontPropsFor(spriteState, undefined, serveUrl, signal),
     ...await nativeVideoInput(spriteState, undefined, signal),
   };
   const framesList = uniqueSprites.map((_, i) => i);
@@ -535,7 +555,7 @@ async function renderSpritePlates({ sprites, baseState, spritesDir, signal, acce
     browserExecutable: browserExecutable(),
     timeoutInMilliseconds: renderTimeoutInMilliseconds(),
   };
-  const concurrency = Math.max(currentRenderConcurrency(accelMode), Math.min(8, uniqueSprites.length));
+  const concurrency = Math.max(1, Math.min(uniqueSprites.length, currentRenderConcurrency(accelMode)));
   const runSpriteBatch = async (composition, browser, pending, glMode) => {
     if (!pending.length) return;
     await renderFrames({
@@ -582,7 +602,7 @@ async function renderSpritePlates({ sprites, baseState, spritesDir, signal, acce
       run: (composition, browser) => runSpriteBatch(composition, browser, framesList, preferredGl),
     });
   } catch (error) {
-    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
     const completed = await collectSpritesByIndex();
     const pending = framesList.filter((i) => !completed.has(i));
     if (pending.length > 0) {
@@ -706,7 +726,13 @@ export async function renderTimeline({
       sessionPromise = (async () => {
         const serveUrl = await getServeUrl();
         signal?.throwIfAborted();
-        const inputProps = { state, project, timelineId, ...await nativeVideoInput(state, project, signal) };
+        const inputProps = {
+          state,
+          project,
+          timelineId,
+          ...await googleFontPropsFor(state, project, serveUrl, signal),
+          ...await nativeVideoInput(state, project, signal),
+        };
         const browser = await openBrowser('chrome', {
           browserExecutable: browserExecutable(),
           chromiumOptions: { gl: glMode },
@@ -763,7 +789,7 @@ export async function renderTimeline({
         try {
           await attemptRender(activeGl);
         } catch (err) {
-          if (compatSignal?.aborted || activeGl === 'swangle') throw err;
+          if (compatSignal?.aborted || activeGl === 'swangle' || isNonGlRenderError(err)) throw err;
           console.warn(`[render] compat span [${compatRange[0]}, ${compatRange[1]}] GL (${activeGl}) failed; falling back to swangle for this span: ${err instanceof Error ? err.message : String(err)}`);
           glFallback = true;
           await closeCurrent();
@@ -853,7 +879,13 @@ export async function renderTimeline({
 
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
-  const inputProps = { state, project, timelineId, ...await nativeVideoInput(state, project, signal) };
+  const inputProps = {
+    state,
+    project,
+    timelineId,
+    ...await googleFontPropsFor(state, project, serveUrl, signal),
+    ...await nativeVideoInput(state, project, signal),
+  };
   // Full-timeline mezzanine: ProRes 422 HQ (not 4444 alpha — that is clip/MG only).
   const proresOptions = codec === 'prores'
     ? { proResProfile: 'hq', imageFormat: 'png' }
@@ -906,7 +938,7 @@ export async function renderTimeline({
   try {
     rendered = await runRemotionAttempt(preferredGl);
   } catch (error) {
-    if (signal?.aborted || preferredGl === 'swangle') throw error;
+    if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
     console.warn(`[render] Remotion GL (${preferredGl}) failed; retrying with swangle: ${error instanceof Error ? error.message : String(error)}`);
     usedGlMode = 'swangle';
     rendered = await runRemotionAttempt('swangle');
@@ -965,7 +997,12 @@ export async function renderClip({
   const cancelSignal = remotionCancelSignal(signal);
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
-  const inputProps = { state, transparent, ...await nativeVideoInput(state, undefined, signal) };
+  const inputProps = {
+    state,
+    transparent,
+    ...await googleFontPropsFor(state, undefined, serveUrl, signal),
+    ...await nativeVideoInput(state, undefined, signal),
+  };
   await withAbortableCompositionSelection({
     signal,
     selectionOptions: {
@@ -1033,7 +1070,13 @@ export async function renderTimelineStills({
   if (project) assertMaterializedRenderSnapshot(project, 'renderTimelineStills', timelineId);
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
-  const inputProps = { state, project, timelineId, ...await nativeVideoInput(state, project, signal) };
+  const inputProps = {
+    state,
+    project,
+    timelineId,
+    ...await googleFontPropsFor(state, project, serveUrl, signal),
+    ...await nativeVideoInput(state, project, signal),
+  };
   // Reuse one browser for the batch when caller doesn't pass one — opening Chrome
   // per frame was the dominant cost of view_*_frames.
   const ownBrowser = !puppeteerInstance;

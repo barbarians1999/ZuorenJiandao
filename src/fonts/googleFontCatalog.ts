@@ -78,6 +78,40 @@ export function resolveCanonicalFamily(name: string): string | null {
   return null;
 }
 
+export function getGoogleFontCatalogEntry(name: string): GoogleFontCatalogEntry | undefined {
+  const key = normalizeFontKey(name.split(',')[0]?.trim().replace(/^["']|["']$/g, '') ?? '');
+  if (!key) return undefined;
+  return GOOGLE_FONT_CATALOG.find(
+    (entry) =>
+      normalizeFontKey(entry.family) === key ||
+      entry.aliases.some((alias) => normalizeFontKey(alias) === key),
+  );
+}
+
+export function expandCatalogFontQueries(rawFamily: string): string[] {
+  const primary = rawFamily.split(',')[0]?.trim().replace(/^["']|["']$/g, '') ?? '';
+  if (!primary) return [];
+  const entry = FONT_CATALOG.find((candidate) => {
+    const key = normalizeFontKey(primary);
+    return (
+      normalizeFontKey(candidate.family) === key ||
+      candidate.aliases.some((alias) => normalizeFontKey(alias) === key)
+    );
+  });
+  if (!entry) return [primary];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of [primary, entry.family, ...entry.aliases]) {
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    const norm = normalizeFontKey(trimmed);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 export function isLoadableFontFamily(family: string): boolean {
   return isGenericFontFamily(family) || resolveCanonicalFamily(family) !== null;
 }
