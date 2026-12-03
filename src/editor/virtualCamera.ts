@@ -209,13 +209,47 @@ export function formatCameraRigTransform(surfaces: readonly CameraRigSurface[]):
   return parts.length ? parts.join(' ') : undefined;
 }
 
+interface CameraRigIndex {
+  byId: Map<string, TimelineItem>;
+  broadcastCams: TimelineItem[];
+}
+
+const cameraRigIndexCache = new WeakMap<readonly TimelineItem[], CameraRigIndex>();
+
+function getCameraRigIndex(items: readonly TimelineItem[]): CameraRigIndex {
+  let cached = cameraRigIndexCache.get(items);
+  if (cached) return cached;
+  const byId = new Map<string, TimelineItem>();
+  const broadcastCams: TimelineItem[] = [];
+  for (const entry of items) {
+    byId.set(entry.id, entry);
+    if (isVirtualCameraItem(entry) && resolveCameraScope(entry) === 'all-below') {
+      broadcastCams.push(entry);
+    }
+  }
+  cached = { byId, broadcastCams };
+  cameraRigIndexCache.set(items, cached);
+  return cached;
+}
+
+/** O(1) fast check so timelines without virtual cameras or parent rigs skip per-frame subscriptions completely. */
+export function hasPotentialCameraRig(
+  state: Pick<TimelineState, 'items' | 'tracks' | 'trackOrder'> | null | undefined,
+  item: TimelineItem,
+): boolean {
+  if (!state) return false;
+  if (item.transform?.parentId?.trim()) return true;
+  if (isVirtualCameraItem(item)) return false;
+  return getCameraRigIndex(state.items).broadcastCams.length > 0;
+}
+
 /** Collect ancestor controllers `[outermost, ..., directParent]` active at `globalFrame`. */
 export function collectItemCameraAncestors(
   state: Pick<TimelineState, 'items' | 'tracks' | 'trackOrder'>,
   item: TimelineItem,
   globalFrame: number,
 ): TimelineItem[] {
-  const byId = new Map(state.items.map((entry) => [entry.id, entry]));
+  const { byId, broadcastCams: allBroadcastCams } = getCameraRigIndex(state.items);
   const visited = new Set<string>([item.id]);
   const chainInnerFirst: TimelineItem[] = [];
 
@@ -235,16 +269,15 @@ export function collectItemCameraAncestors(
   // Outermost explicit ancestor sits at root; apply any active 'all-below' virtual cameras strictly above it.
   const ordered = chainInnerFirst.reverse();
   if (isVirtualCameraItem(item)) return ordered;
+  if (!allBroadcastCams.length) return ordered;
 
   const trackOrder = timelineTrackIds(state as TimelineState);
   const rootItem = ordered[0] ?? item;
   const rootTrackIdx = trackOrder.indexOf(rootItem.track);
   if (rootTrackIdx > 0) {
-    const broadcastCams = state.items
+    const broadcastCams = allBroadcastCams
       .filter((candidate) => (
-        isVirtualCameraItem(candidate)
-        && resolveCameraScope(candidate) === 'all-below'
-        && !visited.has(candidate.id)
+        !visited.has(candidate.id)
         && isControllerActiveAt(candidate, state, globalFrame)
       ))
       .map((cam) => ({ cam, idx: trackOrder.indexOf(cam.track) }))

@@ -115,17 +115,21 @@ export const PreviewPanel = memo(function PreviewPanel({
 }: PreviewPanelProps) {
   const t = useT();
   const [playing, setPlaying] = useState(false);
-  const renderProject = useMemo<ProjectDoc>(
-    () => resolvePreviewRenderProject(project, timelineId, state),
-    [project, state, timelineId],
-  );
-  const preview = usePreviewProjectDoc(renderProject, timelineId, { playing });
-  const duration = preview.plan.durationInFrames;
   const hasItems = state.items.length > 0;
   const savedPlayhead = useMemo(
     () => hasItems ? loadTimelineView(projectId, timelineId)?.playhead ?? 0 : 0,
     [hasItems, projectId, timelineId],
   );
+  const [proxyPriorityFrame, setProxyPriorityFrame] = useState<number>(savedPlayhead);
+  useEffect(() => {
+    setProxyPriorityFrame(savedPlayhead);
+  }, [projectId, timelineId, savedPlayhead]);
+  const renderProject = useMemo<ProjectDoc>(
+    () => resolvePreviewRenderProject(project, timelineId, state),
+    [project, state, timelineId],
+  );
+  const preview = usePreviewProjectDoc(renderProject, timelineId, { playing, priorityFrame: proxyPriorityFrame });
+  const duration = preview.plan.durationInFrames;
   const [hiddenCaptionKeys, setHiddenCaptionKeys] = useState<Record<string, string | null>>({});
   const selectedPreviewTargetId = useMemo(
     () => resolveSelectedPreviewTargetId(selectedItem, preview.state.transitions),
@@ -276,7 +280,18 @@ export const PreviewPanel = memo(function PreviewPanel({
       setPlaying(true);
       ensureUnmutedWhenHiddenControls();
     };
-    const onPause = () => { setPlaying(false); setPlaybackRate(1); };
+    const onPause = () => {
+      setPlaying(false);
+      setPlaybackRate(1);
+      try {
+        const frame = player.getCurrentFrame?.();
+        if (typeof frame === 'number' && Number.isFinite(frame)) {
+          setProxyPriorityFrame(frame);
+        }
+      } catch {
+        // Ignore detached Player errors.
+      }
+    };
     const onMuteChange: CallbackListener<'mutechange'> = (e) => {
       if (e.detail.isMuted && !fullscreenRef.current) {
         try {

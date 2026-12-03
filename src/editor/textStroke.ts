@@ -1,3 +1,5 @@
+export type TextStrokeQuality = 'high' | 'preview';
+
 export interface TextStrokeSpec {
   /** Visible outer stroke thickness in CSS px (beyond the glyph fill edge). */
   widthPx: number;
@@ -6,6 +8,8 @@ export interface TextStrokeSpec {
   opacity?: number;
   /** When true, punch out the glyph interior so only the outer stroke renders. */
   hollow?: boolean;
+  /** Rendering tier: `'high'` (default, export-grade circular AA) or `'preview'` (fast live playback). */
+  quality?: TextStrokeQuality;
 }
 
 export interface TextStrokeOffset {
@@ -23,16 +27,18 @@ export interface TextStrokeFilterModel {
   color: string;
   opacity: number;
   hollow: boolean;
+  quality: TextStrokeQuality;
+  coreDilatePx: number;
   preGate: {
     slope: number;
     intercept: number;
-  };
+  } | null;
   stages: readonly TextStrokeStage[];
   aa: {
     blurPx: number;
     slope: number;
     intercept: number;
-  };
+  } | null;
   region: {
     x: string;
     y: string;
@@ -119,6 +125,28 @@ function buildCircularDilationStages(totalRadiusPx: number): TextStrokeStage[] {
   return stages;
 }
 
+function buildPreviewCircularDilationStages(totalRadiusPx: number): {
+  coreDilatePx: number;
+  stages: TextStrokeStage[];
+} {
+  if (totalRadiusPx <= 2.4) {
+    return {
+      coreDilatePx: 0,
+      stages: [{ radiusPx: round3(totalRadiusPx), offsets: circularOffsets(totalRadiusPx, 8, 0) }],
+    };
+  }
+  const r1 = round3(totalRadiusPx * 0.42);
+  const r2 = round3(Math.max(0.001, totalRadiusPx - r1));
+  const coreDilatePx = r1 > 1.8 ? round3(r1 * 0.55) : 0;
+  return {
+    coreDilatePx,
+    stages: [
+      { radiusPx: r1, offsets: circularOffsets(r1, 8, 0) },
+      { radiusPx: r2, offsets: circularOffsets(r2, 8, Math.PI / 8) },
+    ],
+  };
+}
+
 /**
  * Build a multi-stage circular Euclidean dilation + pre-gate + isotropic Gaussian AA
  * model for spike-free, smooth outer text strokes and hollow outlines.
@@ -134,6 +162,31 @@ export function buildTextStrokeFilterModel(spec: TextStrokeSpec | null | undefin
   const outerWidthPx = round3(spec.widthPx);
   if (outerWidthPx <= 0) return null;
 
+  const quality: TextStrokeQuality = spec.quality === 'preview' ? 'preview' : 'high';
+  if (quality === 'preview') {
+    const previewDilation = buildPreviewCircularDilationStages(outerWidthPx);
+    const padPct = outerWidthPx <= 4
+      ? 35
+      : Math.min(80, Math.ceil(35 + (outerWidthPx - 4) * 2.5));
+    return {
+      outerWidthPx,
+      color,
+      opacity,
+      hollow: spec.hollow === true,
+      quality,
+      coreDilatePx: previewDilation.coreDilatePx,
+      preGate: null,
+      stages: previewDilation.stages,
+      aa: null,
+      region: {
+        x: `-${padPct}%`,
+        y: `-${padPct}%`,
+        width: `${100 + padPct * 2}%`,
+        height: `${100 + padPct * 2}%`,
+      },
+    };
+  }
+
   const padPct = outerWidthPx <= 4
     ? 35
     : Math.min(120, Math.ceil(35 + (outerWidthPx - 4) * 3.5));
@@ -143,6 +196,8 @@ export function buildTextStrokeFilterModel(spec: TextStrokeSpec | null | undefin
     color,
     opacity,
     hollow: spec.hollow === true,
+    quality,
+    coreDilatePx: 0,
     preGate: { slope: 1.8, intercept: -0.22 },
     stages: buildCircularDilationStages(outerWidthPx),
     aa: {

@@ -96,7 +96,7 @@ export function CaptionStyleMenu({ state, commands, trackId, pos, error, onError
       <div className="cc-caption-style-list">
         {[BASIC_CAPTION_STYLE].map((style) => {
           const swatchStrokeSpec = style.strokeWidth
-            ? { widthPx: Math.min(1, style.strokeWidth), color: style.strokeColor, opacity: 1 }
+            ? { widthPx: Math.min(1, style.strokeWidth), color: style.strokeColor, opacity: 1, quality: 'preview' as const }
             : null;
           const swatchFilterId = `${swatchFilterIdPrefix}-${sanitizeSvgId(style.id)}`;
           return (

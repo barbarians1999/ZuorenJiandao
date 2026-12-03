@@ -29,9 +29,11 @@ for (const widthPx of widthsToCheck) {
   assert.ok(model.stages.length >= 1);
 
   // preGate suppresses faint <= 0.08 subpixel fringe
+  assert.ok(model.preGate, 'high quality stroke includes preGate');
   assert.ok(model.preGate.slope * 0.08 + model.preGate.intercept <= 0, 'preGate suppresses faint subpixel fringe');
 
   // AA transfer preserves exact 0.5 contour center
+  assert.ok(model.aa, 'high quality stroke includes Gaussian AA');
   assert.ok(
     Math.abs(model.aa.slope * 0.5 + model.aa.intercept - 0.5) < 1e-6,
     'AA linear transfer preserves exact 0.5 contour center',
@@ -121,6 +123,31 @@ async function verifyTemplatesMigrated() {
   }
 }
 
+for (const widthPx of widthsToCheck) {
+  const highModel = buildTextStrokeFilterModel({ widthPx, color: '#112233', opacity: 0.75 });
+  const previewModel = buildTextStrokeFilterModel({ widthPx, color: '#112233', opacity: 0.75, quality: 'preview' });
+  assert.ok(highModel && previewModel, `expected preview model for widthPx=${widthPx}`);
+  assert.equal(previewModel.quality, 'preview');
+  assert.equal(previewModel.preGate, null, 'preview tier skips preGate transfer');
+  assert.equal(previewModel.aa, null, 'preview tier skips Gaussian AA pass');
+
+  const highOffsets = highModel.stages.reduce((sum, s) => sum + s.offsets.length, 0);
+  const previewOffsets = previewModel.stages.reduce((sum, s) => sum + s.offsets.length, 0);
+  assert.ok(previewOffsets <= highOffsets, `preview offset count (${previewOffsets}) <= high (${highOffsets})`);
+
+  let previewRadiusSum = previewModel.stages.reduce((sum, s) => sum + s.radiusPx, 0);
+  assert.ok(
+    Math.abs(previewRadiusSum - widthPx) < 0.01,
+    `expected preview stage radii sum ~${widthPx}, got ${previewRadiusSum}`,
+  );
+  if (previewModel.coreDilatePx > 0) {
+    assert.ok(
+      previewModel.coreDilatePx < previewModel.stages[0]!.radiusPx,
+      'preview coreDilatePx stays strictly inscribed inside stage 0 radius',
+    );
+  }
+}
+
 await verifyTemplatesMigrated();
 
-console.log('textStroke.verify: circular dilation, hole-free invariants, hollow mode, and migrated templates passed');
+console.log('textStroke.verify: circular dilation, preview tier, hole-free invariants, hollow mode, and migrated templates passed');

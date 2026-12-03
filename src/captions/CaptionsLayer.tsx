@@ -1,5 +1,5 @@
 import { memo, useId, useMemo } from 'react';
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, getRemotionEnvironment, useCurrentFrame, useVideoConfig } from 'remotion';
 import type { CaptionLayout, CaptionMotionPreset, CaptionPage, CaptionsData, CaptionTemplate } from './types';
 import type { CaptionStyle } from './styles';
 import { currentWordIndex, activeTranslation, joinCaptionWords } from './types';
@@ -7,9 +7,12 @@ import type { TimelineItem } from '../editor/types';
 import { laneGroupsFromPages, type LanePage } from './lanes';
 import { activeCaptionPages, buildCaptionPages } from './captionPages';
 import {
+  canHoistCaptionStrokeFilter,
   captionBoxStyle,
   captionFlowStyle,
   captionGlyphStyle,
+  captionNeedsWordActiveState,
+  captionResolvedTextShadow,
   captionStrokeSpec,
   captionTypographyStyle,
   containerStyle,
@@ -19,7 +22,7 @@ import { buildCaptionWordRuns } from './captionWordRuns';
 import { captionPageMotionStyle, captionWordMotionStyle } from './captionMotion';
 import { isManualCaptionEntry } from './manualCaptions';
 import { TextStrokeFilterDefs } from '../editor/TextStrokeFilterDefs';
-import { sanitizeSvgId } from '../editor/textStroke';
+import { composeTextFilterCss, sanitizeSvgId } from '../editor/textStroke';
 
 const CAPTION_OVERLAY_STYLE = { pointerEvents: 'none', zIndex: 1 } as const;
 const CAPTION_WORD_RUN_STYLE = {
@@ -45,10 +48,16 @@ function SingleStreamCaptions({ captions, items, ms, width, height, fps, hiddenK
 
   const pages = useMemo(() => buildCaptionPages(captions, items, fps), [captions, items, fps]);
   const identity = activeCaptionPages(pages, ms, fps)[0];
+  const preset = useMemo(
+    () => (identity?.fontOverride ? { ...basePreset, ...identity.fontOverride } : basePreset),
+    [basePreset, identity?.fontOverride],
+  );
   const page = identity?.page;
   if (!page || !identity || (hiddenKey && hiddenKey === `single:${identity.id}`)) return null;
-  const preset = identity?.fontOverride ? { ...basePreset, ...identity.fontOverride } : basePreset;
   const curIdx = currentWordIndex(page, ms);
+  const hasWordMotion = Boolean(captions.motionPreset && captions.motionPreset !== 'none');
+  const effectiveCurrentIndex = captionNeedsWordActiveState(preset) ? curIdx : -1;
+  const effectiveWordMs = hasWordMotion ? ms : 0;
   const translated = captions.bilingual && captions.translation ? activeTranslation(captions.translation, ms) : null;
 
   return (
@@ -61,16 +70,16 @@ function SingleStreamCaptions({ captions, items, ms, width, height, fps, hiddenK
               preset={preset}
               height={height}
               motionPreset={captions.motionPreset}
-              ms={!captions.motionPreset || captions.motionPreset === 'none' ? 0 : ms}
+              ms={effectiveWordMs}
             />
           ) : (
             <CaptionWordFlow
               page={page}
               preset={preset}
               height={height}
-              currentIndex={curIdx}
+              currentIndex={effectiveCurrentIndex}
               motionPreset={captions.motionPreset}
-              ms={ms}
+              ms={effectiveWordMs}
             />
           )}
           {translated?.text && <div style={translationStyle(captions.template)}>{translated.text}</div>}
@@ -94,7 +103,8 @@ const WholeLineCaption = memo(function WholeLineCaption({
   ms: number;
 }) {
   const strokeFilterId = `cc-cap-stroke-${sanitizeSvgId(useId())}`;
-  const strokeSpec = captionStrokeSpec(preset);
+  const strokeQuality = getRemotionEnvironment().isRendering ? 'high' : 'preview';
+  const strokeSpec = captionStrokeSpec(preset, 1, strokeQuality);
   const typography = captionTypographyStyle(preset, height);
   return (
     <div style={{ ...typography, ...captionBoxStyle(preset, false, true), whiteSpace: 'pre-wrap' }}>
@@ -114,7 +124,7 @@ const WholeLineCaption = memo(function WholeLineCaption({
   );
 });
 
-function CaptionWordFlow({
+const CaptionWordFlow = memo(function CaptionWordFlow({
   page,
   preset,
   height,
@@ -130,44 +140,54 @@ function CaptionWordFlow({
   ms: number;
 }) {
   const strokeFilterId = `cc-cap-stroke-${sanitizeSvgId(useId())}`;
-  const strokeSpec = captionStrokeSpec(preset);
+  const strokeQuality = getRemotionEnvironment().isRendering ? 'high' : 'preview';
+  const strokeSpec = captionStrokeSpec(preset, 1, strokeQuality);
+  const hoistStroke = Boolean(strokeSpec) && canHoistCaptionStrokeFilter(preset, motionPreset);
+  const containerFilter = hoistStroke
+    ? composeTextFilterCss(strokeFilterId, captionResolvedTextShadow(preset))
+    : undefined;
   const typography = captionTypographyStyle(preset, height);
   const runs = buildCaptionWordRuns(page.words, preset.displayMode === 'stacked');
   return (
-    <div style={captionFlowStyle(preset)}>
+    <>
       <TextStrokeFilterDefs id={strokeFilterId} spec={strokeSpec} />
-      {runs.map((run) => (
-        <span key={run.words[0]?.id ?? run.startIndex} style={CAPTION_WORD_RUN_STYLE}>
-          {run.words.map((word, runIndex) => {
-            const index = run.startIndex + runIndex;
-            const isActive = index === currentIndex;
-            return (
-              <span
-                key={word.id ?? index}
-                style={{
-                  position: 'relative',
-                  ...typography,
-                  ...captionBoxStyle(preset, isActive),
-                  ...captionWordMotionStyle(motionPreset, word, ms),
-                }}
-              >
+      <div style={{ ...captionFlowStyle(preset), ...(containerFilter ? { filter: containerFilter } : {}) }}>
+        {runs.map((run) => (
+          <span key={run.words[0]?.id ?? run.startIndex} style={CAPTION_WORD_RUN_STYLE}>
+            {run.words.map((word, runIndex) => {
+              const index = run.startIndex + runIndex;
+              const isActive = index === currentIndex;
+              const glyphStyle = hoistStroke
+                ? { color: isActive ? preset.highlightColor : preset.color, textShadow: 'none' }
+                : captionGlyphStyle(preset, isActive, strokeSpec ? strokeFilterId : null);
+              return (
                 <span
+                  key={word.id ?? index}
                   style={{
-                    display: 'inline-block',
-                    textDecorationLine: typography.textDecorationLine,
-                    ...captionGlyphStyle(preset, isActive, strokeSpec ? strokeFilterId : null),
+                    position: 'relative',
+                    ...typography,
+                    ...captionBoxStyle(preset, isActive),
+                    ...captionWordMotionStyle(motionPreset, word, ms),
                   }}
                 >
-                  {word.text}
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      textDecorationLine: typography.textDecorationLine,
+                      ...glyphStyle,
+                    }}
+                  >
+                    {word.text}
+                  </span>
                 </span>
-              </span>
-            );
-          })}
-        </span>
-      ))}
-    </div>
+              );
+            })}
+          </span>
+        ))}
+      </div>
+    </>
   );
-}
+});
 
 // The translated second line: smaller, non-uppercase, sits under the original.
 function translationStyle(template: CaptionTemplate): React.CSSProperties {
@@ -245,23 +265,29 @@ function LaneCaption({
   motionPreset: CaptionsData['motionPreset'];
   ms: number;
 }) {
-  const preset: CaptionStyle = { ...basePreset, ...lane.entry.style, ...lane.fontOverride };
+  const preset = useMemo<CaptionStyle>(
+    () => ({ ...basePreset, ...lane.entry.style, ...lane.fontOverride }),
+    [basePreset, lane.entry.style, lane.fontOverride],
+  );
+  const hasWordMotion = Boolean(motionPreset && motionPreset !== 'none');
+  const effectiveCurrentIndex = captionNeedsWordActiveState(preset) ? lane.curIdx : -1;
+  const effectiveWordMs = hasWordMotion ? ms : 0;
   const content = preset.wholeLine ? (
     <WholeLineCaption
       page={lane.page}
       preset={preset}
       height={height}
       motionPreset={motionPreset}
-      ms={!motionPreset || motionPreset === 'none' ? 0 : ms}
+      ms={effectiveWordMs}
     />
   ) : (
     <CaptionWordFlow
       page={lane.page}
       preset={preset}
       height={height}
-      currentIndex={lane.curIdx}
+      currentIndex={effectiveCurrentIndex}
       motionPreset={motionPreset}
-      ms={ms}
+      ms={effectiveWordMs}
     />
   );
   return <div style={captionPageMotionStyle(motionPreset, lane.page, ms)}>{content}</div>;

@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, getRemotionEnvironment, useCurrentFrame, useVideoConfig } from 'remotion';
 import { getCompiledTemplate } from '../template-host';
 import type { AspectFit, TimelineItem, Watermark } from './types';
 import { VisualClipSurface } from './TimelineMediaLayer';
@@ -297,8 +297,9 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
   const cardBg = textBackgroundColor(style);
   const shadowCss = textShadowValue(style);
   const strokeFilterId = `cc-text-stroke-${sanitizeSvgId(useId())}`;
+  const strokeQuality = getRemotionEnvironment().isRendering ? 'high' : 'preview';
   const strokeSpec: TextStrokeSpec | null = style.strokeWidth > 0
-    ? { widthPx: style.strokeWidth, color: style.strokeColor, opacity: 1 }
+    ? { widthPx: style.strokeWidth, color: style.strokeColor, opacity: 1, quality: strokeQuality }
     : null;
   const accentLeft = style.accentBarPosition === 'left' ? style.accentBarWidth : 0;
   const accentTop = style.accentBarPosition === 'top' ? style.accentBarWidth : 0;

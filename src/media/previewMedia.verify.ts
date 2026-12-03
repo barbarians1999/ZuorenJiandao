@@ -6,6 +6,7 @@ import {
   projectForPreview,
   memoizePreviewProjectDoc,
   memoizePreviewTimelineState,
+  orderPreviewVideoSources,
   isPreviewSourceSilent,
   isPreviewSourceAlpha,
   isBrowserPlayableNativeAlpha,
@@ -146,5 +147,22 @@ await requestPreviewProxy(silentNotNeededSrc);
 unsubscribeMeta();
 assert.ok(metaNotifications >= 1, 'metadata subscribers are notified when silent/alpha probe resolves even with status=not-needed');
 assert.ok(getPreviewSourceMetaVersion() > versionBefore, 'meta version bumps on silent/alpha probe resolution');
+
+const unorderedItems = [
+  { id: 'late', name: 'late', kind: 'video' as const, track: 'V1', src: '/media/uploads/000-far-late.mp4', startFrame: 9000, durationInFrames: 300 },
+  { id: 'early-past', name: 'early-past', kind: 'video' as const, track: 'V1', src: '/media/uploads/aaa-early.mp4', startFrame: 0, durationInFrames: 200 },
+  { id: 'at-playhead', name: 'at-playhead', kind: 'video' as const, track: 'V1', src: '/media/uploads/zzz-current.mp4', startFrame: 400, durationInFrames: 300 },
+  { id: 'next-up', name: 'next-up', kind: 'video' as const, track: 'V1', src: '/media/uploads/mmm-next.mp4', startFrame: 700, durationInFrames: 200 },
+];
+assert.deepEqual(
+  orderPreviewVideoSources(unorderedItems, 450),
+  [
+    '/media/uploads/zzz-current.mp4',
+    '/media/uploads/mmm-next.mp4',
+    '/media/uploads/000-far-late.mp4',
+    '/media/uploads/aaa-early.mp4',
+  ],
+  'playhead-active and upcoming clips prioritize ahead of alphabetically earlier far-away or already-passed clips',
+);
 
 console.log('previewMedia.verify: ok');

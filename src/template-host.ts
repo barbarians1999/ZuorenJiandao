@@ -20,9 +20,17 @@ import * as React from 'react';
 import {
   useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
   spring, Easing, random, Img as RemotionImg, Video, Audio, Sequence, AbsoluteFill, staticFile,
+  getRemotionEnvironment,
 } from 'remotion';
 import { TextStrokeFilterDefs } from './editor/textStrokeFilterElement';
-import { composeTextFilterCss } from './editor/textStroke';
+import { composeTextFilterCss, type TextStrokeSpec } from './editor/textStroke';
+
+const HostTextStrokeFilterDefs: React.FC<{ id: string; spec: TextStrokeSpec | null | undefined }> = ({ id, spec }) => {
+  const effectiveSpec = spec && !spec.quality
+    ? { ...spec, quality: getRemotionEnvironment().isRendering ? ('high' as const) : ('preview' as const) }
+    : spec;
+  return React.createElement(TextStrokeFilterDefs, { id, spec: effectiveSpec });
+};
 
 export type MgItem = { props: Record<string, unknown>; width: number; height: number; durationInFrames?: number; frameOffset?: number };
 export type MgComponent = React.FC<{ item: MgItem }>;
@@ -79,7 +87,7 @@ const HostReact = new Proxy(React, {
 const WHITELIST: Record<string, unknown> = {
   React: HostReact, useCurrentFrame, useVideoConfig, interpolate, interpolateColors,
   spring, Easing, random, Img, Video, Audio, Sequence, AbsoluteFill, staticFile,
-  TextStrokeFilterDefs, composeTextFilterCss,
+  TextStrokeFilterDefs: HostTextStrokeFilterDefs, composeTextFilterCss,
 };
 
 // Everything reachable that a template must NOT touch → shadowed to undefined.

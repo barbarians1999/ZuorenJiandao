@@ -273,7 +273,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     whiteSpace: 'pre-wrap' as const,
   };
   const strokeScale = box.h / Math.max(1, state.height);
-  const strokeSpec = captionStrokeSpec(preset, strokeScale);
+  const strokeSpec = captionStrokeSpec(preset, strokeScale, 'preview');
   const isPainted = drag !== null || selected || widthDrag !== null;
   const editingTextShadow = strokeSpec && !preset.background && !preset.highlightBackground && (!textCss.textShadow || textCss.textShadow === 'none')
     ? `0 1px 4px ${strokeSpec.color}`

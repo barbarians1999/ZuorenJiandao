@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
-import type { CaptionLayout, CaptionsData, CaptionTemplate } from './types';
+import type { CaptionLayout, CaptionMotionPreset, CaptionsData, CaptionTemplate } from './types';
 import { captionStyleFor, type CaptionStyle, type CaptionStyleOverride } from './styles';
 import { runtimeFontFamily } from '../../shared/desktop-fonts';
-import { composeTextFilterCss, splitCssShadowLayers, type TextStrokeSpec } from '../editor/textStroke';
+import { composeTextFilterCss, splitCssShadowLayers, type TextStrokeQuality, type TextStrokeSpec } from '../editor/textStroke';
 
 /** Template preset merged with the caption's explicit style override. */
 export function effectivePreset(captions: CaptionsData): CaptionStyle {
@@ -90,7 +90,11 @@ function shadowWithBlurSize(shadow: string | undefined, size: number | undefined
 }
 
 /** Resolve outer stroke spec for SVG filter rendering (half of previous centered WebkitTextStroke). */
-export function captionStrokeSpec(preset: CaptionStyle, scale = 1): TextStrokeSpec | null {
+export function captionStrokeSpec(
+  preset: CaptionStyle,
+  scale = 1,
+  quality?: TextStrokeQuality,
+): TextStrokeSpec | null {
   const strokeWidth = nonNegativeNumber(preset.strokeWidth);
   const opacity = clampedOpacity(preset.strokeOpacity);
   const positiveScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
@@ -100,7 +104,36 @@ export function captionStrokeSpec(preset: CaptionStyle, scale = 1): TextStrokeSp
     widthPx,
     color: preset.strokeColor,
     opacity,
+    ...(quality !== undefined ? { quality } : {}),
   };
+}
+
+/**
+ * True when an outer SVG stroke filter can be applied once to the whole caption
+ * flow container instead of once per word span (visually identical when there
+ * are no per-word boxes/borders/shadows or per-word motion transforms).
+ */
+export function canHoistCaptionStrokeFilter(
+  preset: CaptionStyle,
+  motionPreset?: CaptionMotionPreset,
+): boolean {
+  if (motionPreset && motionPreset !== 'none') return false;
+  if (preset.background || preset.highlightBackground) return false;
+  if (nonNegativeNumber(preset.boxBorderWidth) > 0) return false;
+  const boxShadow = shadowWithBlurSize(preset.boxShadow, preset.boxShadowSize, '0 4px 12px #00000088');
+  return boxShadow === 'none';
+}
+
+/**
+ * True when active karaoke word highlighting actually changes the rendered look
+ * of a word (color or highlight background). When false, frame-by-frame changes
+ * in `curIdx` do not require re-rendering the caption page.
+ */
+export function captionNeedsWordActiveState(preset: CaptionStyle): boolean {
+  if (preset.highlightBackground) return true;
+  const baseColor = (preset.color ?? '').trim().toLowerCase();
+  const highlightColor = (preset.highlightColor ?? '').trim().toLowerCase();
+  return baseColor !== highlightColor;
 }
 
 export function captionResolvedTextShadow(preset: CaptionStyle): string {

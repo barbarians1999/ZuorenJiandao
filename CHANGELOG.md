@@ -6,6 +6,20 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.6] - 2026-12-03
+
+### 修复与播放性能优化
+- **预览与导出文字/图层外描边质量分档与滤镜缓存（`src/editor/textStroke.ts`、`src/editor/textStrokeFilterElement.ts`、`src/editor/LayerEffectsSurface.tsx`、`src/editor/TimelineGraphicLayers.tsx`、`src/template-host.ts`、`src/captions/CaptionStyleMenu.tsx`、`src/captions/CaptionPreviewEditor.tsx`）**：
+  - 实时预览自动切换为轻量圆角描边并缓存 SVG `<filter>` 定义，避免 30fps 逐帧重建滤镜 DOM；正式导出继续保留满精度多级圆形外扩 + 高斯抗锯齿。
+- **字幕渲染整行描边提升与空闲帧零重绘（`src/captions/CaptionsLayer.tsx`、`src/captions/renderStyles.ts`）**：
+  - 无底框且无逐字动效时将描边滤镜整体提升到整句容器一次完成（避免中文单字逐字重复滤镜），修复多轨字幕每帧重建 `preset` 导致缓存失效的问题，无高亮变化时零重绘。
+- **连续同强度局部高斯模糊合并复用（`src/gl/fx/uniforms.ts`）**：
+  - 同一片段上连续叠放且模糊强度一致的多个局部高斯模糊共享同一份水平/垂直模糊纹理（例如 3 层模糊由 12 轮 GPU Pass 降为 6 轮、重模糊由 6 次降为 2 次）。
+- **预览代理按播放指针优先排队 & 虚拟镜头未启用零开销跳过（`src/media/previewMedia.ts`、`src/components/PreviewPanel.tsx`、`src/editor/virtualCamera.ts`、`src/editor/CameraRiggedSurface.tsx`）**：
+  - 后台预览代理优先为播放指针处及后续临近大视频准备代理（并在暂停切点时动态重排未开始的队列），同时在工程未启用虚拟镜头与父子绑定时直接跳过 `useCurrentFrame()` 订阅与全轴扫描。
+- **播放热路径性能预算门禁（`src/editor/playbackPerformanceBudget.verify.ts`、`scripts/verification-manifest.json`）**：
+  - 新增自动化性能预算体检脚本并纳入逻辑校验清单，防止后续新功能引入播放回退。
+
 ## [0.6.5] - 2026-12-02
 
 ### 修复与体验优化

@@ -823,6 +823,7 @@
       "src/library/explainerTemplates.verify.ts",
       "src/editor/archivalSuite.verify.ts",
       "src/editor/overlayMotionProbe.verify.ts",
+      "src/editor/playbackPerformanceBudget.verify.ts",
       "src/editor/textStroke.verify.ts",
       "src/editor/textStyles.verify.ts",
       "src/editor/compositionPlan.verify.ts",
@@ -4826,6 +4827,13 @@
       "id": "src/editor/subdraftOperations.verify.ts",
       "file": "src/editor/subdraftOperations.verify.ts",
       "command": "tsx --tsconfig tsconfig.app.json src/editor/subdraftOperations.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/editor/playbackPerformanceBudget.verify.ts",
+      "file": "src/editor/playbackPerformanceBudget.verify.ts",
+      "command": "tsx --tsconfig tsconfig.app.json src/editor/playbackPerformanceBudget.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

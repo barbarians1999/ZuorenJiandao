@@ -6,7 +6,7 @@ import {
   shouldPreferMasterPreview,
   subscribeQualityMode,
 } from './qualityPolicy';
-import type { ProjectDoc, TimelineState } from '../editor/types';
+import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import { resolveTimelineRenderPlan } from '../editor/sequenceGraph';
 import { isPreviewable } from './clipPreview';
 
@@ -168,25 +168,44 @@ export function usePreviewSourceAlpha(src: string | undefined): boolean {
 }
 
 const MAX_AUTO_PROXY_CONCURRENCY = 2;
-const pendingAutoProxies = new Set<() => void>();
+const pendingAutoProxies = new Map<string, () => void>();
 let activeAutoProxies = 0;
 
 function startNextAutoProxy(): void {
   if (activeAutoProxies >= MAX_AUTO_PROXY_CONCURRENCY) return;
-  const next = pendingAutoProxies.values().next().value;
+  const next = pendingAutoProxies.entries().next().value as [string, () => void] | undefined;
   if (!next) return;
-  pendingAutoProxies.delete(next);
-  next();
+  pendingAutoProxies.delete(next[0]);
+  next[1]();
 }
 
-function enqueueAutoProxy<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+function reprioritizePendingAutoProxies(orderedSources: readonly string[]): void {
+  if (pendingAutoProxies.size <= 1) return;
+  const reordered = new Map<string, () => void>();
+  for (const src of orderedSources) {
+    const start = pendingAutoProxies.get(src);
+    if (start) {
+      reordered.set(src, start);
+      pendingAutoProxies.delete(src);
+    }
+  }
+  for (const [src, start] of pendingAutoProxies) {
+    reordered.set(src, start);
+  }
+  pendingAutoProxies.clear();
+  for (const [src, start] of reordered) {
+    pendingAutoProxies.set(src, start);
+  }
+}
+
+function enqueueAutoProxy<T>(src: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
       return;
     }
     const onAbort = () => {
-      pendingAutoProxies.delete(start);
+      if (pendingAutoProxies.get(src) === start) pendingAutoProxies.delete(src);
       reject(signal.reason);
     };
     const start = () => {
@@ -197,7 +216,7 @@ function enqueueAutoProxy<T>(signal: AbortSignal, task: () => Promise<T>): Promi
         startNextAutoProxy();
       });
     };
-    pendingAutoProxies.add(start);
+    pendingAutoProxies.set(src, start);
     signal.addEventListener('abort', onAbort, { once: true });
     startNextAutoProxy();
   });
@@ -217,7 +236,7 @@ async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry =
   const controller = new AbortController();
   entry.controller = controller;
   const runFetch = () => fetch(`/api/preview-proxy?${query}`, { signal: controller.signal });
-  const request = (force || retry) ? runFetch() : enqueueAutoProxy(controller.signal, runFetch);
+  const request = (force || retry) ? runFetch() : enqueueAutoProxy(src, controller.signal, runFetch);
   entry.promise = request
     .then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
@@ -307,27 +326,87 @@ function useStableSources(sources: readonly string[]): string[] {
   return useMemo(() => (key ? key.split('\u0000') : EMPTY_SOURCES), [key]);
 }
 
-function useProxySources(sources: readonly string[], playing = false): number {
+/**
+ * Order previewable video sources by proximity to `priorityFrame` (clips under the
+ * playhead first, then upcoming clips in timeline order, then earlier clips, then
+ * secondary nested sequences) so large opening/upcoming videos never stall behind
+ * alphabetically earlier far-away clips.
+ */
+export function orderPreviewVideoSources(
+  items: readonly TimelineItem[],
+  priorityFrame = 0,
+  extraItems: readonly TimelineItem[] = [],
+): string[] {
+  const anchor = Number.isFinite(priorityFrame) ? Math.max(0, priorityFrame) : 0;
+  const primaryStats = new Map<string, { score: number; firstStart: number }>();
+  for (const item of items) {
+    if (item.kind !== 'video' || !isPreviewable(item.src)) continue;
+    const src = item.src!;
+    const start = item.startFrame;
+    const end = start + Math.max(1, item.durationInFrames);
+    const score = start <= anchor && end > anchor
+      ? 0
+      : start >= anchor
+        ? start - anchor
+        : 1_000_000_000 + (anchor - end);
+    const existing = primaryStats.get(src);
+    if (!existing) {
+      primaryStats.set(src, { score, firstStart: start });
+    } else {
+      if (score < existing.score) existing.score = score;
+      if (start < existing.firstStart) existing.firstStart = start;
+    }
+  }
+  const ordered = [...primaryStats.entries()]
+    .sort((a, b) => (a[1].score - b[1].score) || (a[1].firstStart - b[1].firstStart) || a[0].localeCompare(b[0]))
+    .map(([src]) => src);
+
+  if (extraItems.length) {
+    const extraStats = new Map<string, number>();
+    for (const item of extraItems) {
+      if (item.kind !== 'video' || !isPreviewable(item.src)) continue;
+      const src = item.src!;
+      if (primaryStats.has(src)) continue;
+      const existing = extraStats.get(src);
+      if (existing === undefined || item.startFrame < existing) {
+        extraStats.set(src, item.startFrame);
+      }
+    }
+    const orderedExtra = [...extraStats.entries()]
+      .sort((a, b) => (a[1] - b[1]) || a[0].localeCompare(b[0]))
+      .map(([src]) => src);
+    ordered.push(...orderedExtra);
+  }
+  return ordered;
+}
+
+function useProxySources(
+  subscriptionSources: readonly string[],
+  orderedSources: readonly string[],
+  playing = false,
+): number {
   const [revision, setRevision] = useState(0);
   const quality = useQualitySnapshot();
   useEffect(() => {
     const bump = () => setRevision((value) => value + 1);
-    return subscribe(sources, bump);
-  }, [sources]);
+    return subscribe(subscriptionSources, bump);
+  }, [subscriptionSources]);
   useEffect(() => {
     // Only fetch proxies when idle/paused and policy/source mode expects them.
     // Defer background auto-proxy probing slightly so initial video, poster, and waveform requests win connection slots.
-    if (playing || !shouldAutoRequestPreviewProxy(quality.mode, quality.preview) || !sources.length) return undefined;
+    if (playing || !shouldAutoRequestPreviewProxy(quality.mode, quality.preview) || !orderedSources.length) return undefined;
     const force = quality.preview === 'proxy';
     if (force) {
-      for (const src of sources) void requestPreviewProxy(src, true);
+      for (const src of orderedSources) void requestPreviewProxy(src, true);
       return undefined;
     }
+    reprioritizePendingAutoProxies(orderedSources);
     const timer = window.setTimeout(() => {
-      for (const src of sources) void requestPreviewProxy(src, false);
+      reprioritizePendingAutoProxies(orderedSources);
+      for (const src of orderedSources) void requestPreviewProxy(src, false);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [sources, playing, quality.mode, quality.preview]);
+  }, [orderedSources, playing, quality.mode, quality.preview]);
   // Re-resolve preview src when quality/preview-source mode flips even if proxy cache is quiet.
   useEffect(() => {
     setRevision((value) => value + 1);
@@ -367,7 +446,7 @@ export function usePreviewMediaSource(src: string | undefined, enabled = true) {
   const rawSource = isPreviewable(src) ? src : '';
   const source = enabled ? rawSource : '';
   const sources = useMemo(() => source ? [source] : [], [source]);
-  const revision = useProxySources(sources);
+  const revision = useProxySources(sources, sources);
   const proxy = stateFor(source || undefined, shouldAutoRequestPreviewProxy());
   const previewSrc = resolvePreviewSrc(src, proxy);
   return {
@@ -412,20 +491,27 @@ export function memoizePreviewProjectDoc(
   return { input: project, urls, output: projectForPreview(project, urls) };
 }
 
-export function usePreviewTimelineState(state: TimelineState, options?: { playing?: boolean }) {
+export function usePreviewTimelineState(
+  state: TimelineState,
+  options?: { playing?: boolean; priorityFrame?: number },
+) {
   const playing = options?.playing ?? false;
-  const rawSources = useMemo(() => [...new Set(state.items
-    .filter((item) => item.kind === 'video' && isPreviewable(item.src))
-    .map((item) => item.src!))].sort(), [state.items]);
-  const sources = useStableSources(rawSources);
-  const revision = useProxySources(sources, playing);
+  const priorityFrame = options?.priorityFrame ?? 0;
+  const rawOrderedSources = useMemo(
+    () => orderPreviewVideoSources(state.items, priorityFrame),
+    [state.items, priorityFrame],
+  );
+  const orderedSources = useStableSources(rawOrderedSources);
+  const rawSubscriptionSources = useMemo(() => [...orderedSources].sort(), [orderedSources]);
+  const subscriptionSources = useStableSources(rawSubscriptionSources);
+  const revision = useProxySources(subscriptionSources, orderedSources, playing);
   const resolvedCacheRef = useRef<Map<string, string>>(new Map());
   const memoRef = useRef<{ input: TimelineState; urls: Map<string, string>; output: TimelineState } | null>(null);
   const previewState = useMemo<TimelineState>(() => {
     void revision; // recompute when the proxy cache bumps (proxies live in module state)
     const nextCache = new Map<string, string>();
     const autoRequest = shouldAutoRequestPreviewProxy();
-    for (const src of sources) {
+    for (const src of orderedSources) {
       if (playing && resolvedCacheRef.current.has(src) && !hasReadyForcedProxy(src)) {
         nextCache.set(src, resolvedCacheRef.current.get(src)!);
       } else {
@@ -436,8 +522,8 @@ export function usePreviewTimelineState(state: TimelineState, options?: { playin
     resolvedCacheRef.current = nextCache;
     memoRef.current = memoizePreviewTimelineState(memoRef.current, state, nextCache);
     return memoRef.current.output;
-  }, [state, sources, revision, playing]);
-  const proxies = sources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) }));
+  }, [state, orderedSources, revision, playing]);
+  const proxies = orderedSources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) }));
   return {
     state: previewState,
     proxies,
@@ -446,24 +532,37 @@ export function usePreviewTimelineState(state: TimelineState, options?: { playin
 }
 
 /** Resolve preview proxies across the complete reachable nested-sequence graph. */
-export function usePreviewProjectDoc(project: ProjectDoc, timelineId: string, options?: { playing?: boolean }) {
+export function usePreviewProjectDoc(
+  project: ProjectDoc,
+  timelineId: string,
+  options?: { playing?: boolean; priorityFrame?: number },
+) {
   const playing = options?.playing ?? false;
+  const priorityFrame = options?.priorityFrame ?? 0;
   const plan = useMemo(() => resolveTimelineRenderPlan(project, timelineId), [project, timelineId]);
   const reachable = useMemo(() => new Set(plan.timelineIds), [plan.timelineIds]);
-  const rawSources = useMemo(() => [...new Set(project.timelines
-    .filter((timeline) => reachable.has(timeline.id))
-    .flatMap((timeline) => timeline.items)
-    .filter((item) => item.kind === 'video' && isPreviewable(item.src))
-    .map((item) => item.src!))].sort(), [project.timelines, reachable]);
-  const sources = useStableSources(rawSources);
-  const revision = useProxySources(sources, playing);
+  const activeTimeline = useMemo(
+    () => project.timelines.find((timeline) => timeline.id === timelineId),
+    [project.timelines, timelineId],
+  );
+  const rawOrderedSources = useMemo(() => orderPreviewVideoSources(
+    activeTimeline?.items ?? [],
+    priorityFrame,
+    project.timelines
+      .filter((timeline) => timeline.id !== timelineId && reachable.has(timeline.id))
+      .flatMap((timeline) => timeline.items),
+  ), [activeTimeline, priorityFrame, project.timelines, timelineId, reachable]);
+  const orderedSources = useStableSources(rawOrderedSources);
+  const rawSubscriptionSources = useMemo(() => [...orderedSources].sort(), [orderedSources]);
+  const subscriptionSources = useStableSources(rawSubscriptionSources);
+  const revision = useProxySources(subscriptionSources, orderedSources, playing);
   const resolvedCacheRef = useRef<Map<string, string>>(new Map());
   const memoRef = useRef<{ input: ProjectDoc; urls: Map<string, string>; output: ProjectDoc } | null>(null);
   const previewProject = useMemo<ProjectDoc>(() => {
     void revision; // recompute when the proxy cache bumps (proxies live in module state)
     const nextCache = new Map<string, string>();
     const autoRequest = shouldAutoRequestPreviewProxy();
-    for (const src of sources) {
+    for (const src of orderedSources) {
       if (playing && resolvedCacheRef.current.has(src) && !hasReadyForcedProxy(src)) {
         nextCache.set(src, resolvedCacheRef.current.get(src)!);
       } else {
@@ -473,13 +572,13 @@ export function usePreviewProjectDoc(project: ProjectDoc, timelineId: string, op
     resolvedCacheRef.current = nextCache;
     memoRef.current = memoizePreviewProjectDoc(memoRef.current, project, nextCache);
     return memoRef.current.output;
-  }, [project, revision, sources, playing]);
+  }, [project, revision, orderedSources, playing]);
   const state = previewProject.timelines.find((timeline) => timeline.id === timelineId)!;
   return {
     project: previewProject,
     state,
     plan,
-    proxies: sources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) })),
+    proxies: orderedSources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) })),
     requestFallback: (src: string) => { reportPreviewPlaybackFailure(src); },
   };
 }

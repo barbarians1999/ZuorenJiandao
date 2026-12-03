@@ -20,22 +20,35 @@ export function CircularDilationPrimitives({
   model: TextStrokeFilterModel;
   resultName: string;
 }): React.ReactElement {
-  const finalStageResult = `stage_${model.stages.length}`;
+  const stage0Input = model.preGate ? 'stage_0' : 'SourceAlpha';
+  const finalStageResult = model.aa ? `stage_${model.stages.length}` : resultName;
   return React.createElement(
     React.Fragment,
     null,
-    React.createElement(
-      'feComponentTransfer',
-      { in: 'SourceAlpha', result: 'stage_0' },
-      React.createElement('feFuncA', {
-        type: 'linear',
-        slope: model.preGate.slope,
-        intercept: model.preGate.intercept,
-      }),
-    ),
+    model.preGate
+      ? React.createElement(
+          'feComponentTransfer',
+          { in: 'SourceAlpha', result: 'stage_0' },
+          React.createElement('feFuncA', {
+            type: 'linear',
+            slope: model.preGate.slope,
+            intercept: model.preGate.intercept,
+          }),
+        )
+      : null,
+    model.coreDilatePx > 0
+      ? React.createElement('feMorphology', {
+          in: stage0Input,
+          operator: 'dilate',
+          radius: model.coreDilatePx,
+          result: 'coreMask',
+        })
+      : null,
     ...model.stages.map((stage, stageIdx) => {
-      const inputName = `stage_${stageIdx}`;
-      const outputName = `stage_${stageIdx + 1}`;
+      const inputName = stageIdx === 0 ? stage0Input : `stage_${stageIdx}`;
+      const baseNode = stageIdx === 0 && model.coreDilatePx > 0 ? 'coreMask' : inputName;
+      const isLastStage = stageIdx === model.stages.length - 1;
+      const outputName = isLastStage && !model.aa ? finalStageResult : `stage_${stageIdx + 1}`;
       return React.createElement(
         React.Fragment,
         { key: `stage-${stageIdx}` },
@@ -51,7 +64,7 @@ export function CircularDilationPrimitives({
         React.createElement(
           'feMerge',
           { result: outputName },
-          React.createElement('feMergeNode', { in: inputName }),
+          React.createElement('feMergeNode', { in: baseNode }),
           ...stage.offsets.map((_, offsetIdx) =>
             React.createElement('feMergeNode', {
               key: `m-${stageIdx}-${offsetIdx}`,
@@ -61,31 +74,50 @@ export function CircularDilationPrimitives({
         ),
       );
     }),
-    React.createElement('feGaussianBlur', {
-      in: finalStageResult,
-      stdDeviation: model.aa.blurPx,
-      result: 'softOutline',
-    }),
-    React.createElement(
-      'feComponentTransfer',
-      { in: 'softOutline', result: resultName },
-      React.createElement('feFuncA', {
-        type: 'linear',
-        slope: model.aa.slope,
-        intercept: model.aa.intercept,
-      }),
-    ),
+    model.aa
+      ? React.createElement('feGaussianBlur', {
+          in: finalStageResult,
+          stdDeviation: model.aa.blurPx,
+          result: 'softOutline',
+        })
+      : null,
+    model.aa
+      ? React.createElement(
+          'feComponentTransfer',
+          { in: 'softOutline', result: resultName },
+          React.createElement('feFuncA', {
+            type: 'linear',
+            slope: model.aa.slope,
+            intercept: model.aa.intercept,
+          }),
+        )
+      : null,
   );
 }
 
-/**
- * Renders an invisible SVG `<filter>` definition referenced via CSS `filter: url(#id)`
- * so multi-word captions, titles, and hollow outlines share a single smooth, spike-free outer stroke filter.
- */
-export function TextStrokeFilterDefs({ id, spec }: {
+type StrokeFilterProps = {
   id: string;
   spec: TextStrokeSpec | null | undefined;
-}): React.ReactElement | null {
+};
+
+function areStrokeSpecsEqual(
+  a: TextStrokeSpec | null | undefined,
+  b: TextStrokeSpec | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.widthPx === b.widthPx
+    && a.color === b.color
+    && a.opacity === b.opacity
+    && Boolean(a.hollow) === Boolean(b.hollow)
+    && (a.quality ?? 'high') === (b.quality ?? 'high');
+}
+
+function areStrokeFilterPropsEqual(prev: StrokeFilterProps, next: StrokeFilterProps): boolean {
+  return prev.id === next.id && areStrokeSpecsEqual(prev.spec, next.spec);
+}
+
+function TextStrokeFilterDefsImpl({ id, spec }: StrokeFilterProps): React.ReactElement | null {
   const model = buildTextStrokeFilterModel(spec);
   if (!model) return null;
 
@@ -140,3 +172,9 @@ export function TextStrokeFilterDefs({ id, spec }: {
     ),
   );
 }
+
+/**
+ * Renders an invisible SVG `<filter>` definition referenced via CSS `filter: url(#id)`
+ * so multi-word captions, titles, and hollow outlines share a single smooth, spike-free outer stroke filter.
+ */
+export const TextStrokeFilterDefs = React.memo(TextStrokeFilterDefsImpl, areStrokeFilterPropsEqual);

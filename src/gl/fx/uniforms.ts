@@ -75,6 +75,20 @@ export function fxUniforms(def: FxDef, overrides?: Record<string, UniformValue>)
   return out;
 }
 
+function appendRebasedPasses(out: FxPass[], local: readonly FxPass[]): number {
+  const offset = out.length;
+  for (const pass of local) {
+    out.push({
+      ...pass,
+      inputFrom: pass.inputFrom == null ? undefined : pass.inputFrom + offset,
+      samplers: pass.samplers
+        ? Object.fromEntries(Object.entries(pass.samplers).map(([name, index]) => [name, index + offset]))
+        : undefined,
+    });
+  }
+  return offset;
+}
+
 /** Flatten effect-local pass graphs into one clip-local chain, rebasing every
  * explicit pass reference so effect N consumes effect N-1's output. */
 export function fxPasses(
@@ -82,6 +96,7 @@ export function fxPasses(
   time: number,
 ): FxPass[] {
   const out: FxPass[] = [];
+  let sharedLocalGaussianBlur: { blurFrag: string; blurredPassIndex: number } | null = null;
   for (const { def, overrides } of effects) {
     const uniforms: Record<string, UniformValue> = { ...fxUniforms(def, overrides), u_time: time };
     let lut3d;
@@ -94,16 +109,22 @@ export function fxPasses(
     const local: FxPass[] = def.pipeline?.(uniforms)
       ?? def.passes?.map((frag) => ({ frag, uniforms }))
       ?? [{ frag: def.frag, uniforms, lut3d }];
-    const offset = out.length;
-    for (const pass of local) {
-      out.push({
-        ...pass,
-        inputFrom: pass.inputFrom == null ? undefined : pass.inputFrom + offset,
-        samplers: pass.samplers
-          ? Object.fromEntries(Object.entries(pass.samplers).map(([name, index]) => [name, index + offset]))
-          : undefined,
-      });
+    if (def.id === 'builtin:fx-local-gaussian-blur' && local.length === 4 && local[1] && local[3]) {
+      const blurFrag = local[1].frag;
+      if (sharedLocalGaussianBlur && sharedLocalGaussianBlur.blurFrag === blurFrag) {
+        out.push({
+          ...local[3],
+          inputFrom: undefined,
+          samplers: { u_blurred: sharedLocalGaussianBlur.blurredPassIndex },
+        });
+        continue;
+      }
+      const offset = appendRebasedPasses(out, local);
+      sharedLocalGaussianBlur = { blurFrag, blurredPassIndex: offset + 2 };
+      continue;
     }
+    sharedLocalGaussianBlur = null;
+    appendRebasedPasses(out, local);
   }
   return out;
 }

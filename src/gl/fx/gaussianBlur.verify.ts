@@ -28,4 +28,27 @@ assert.equal(passes[4]?.inputFrom, 1);
 assert.deepEqual(passes[4]?.samplers, { u_blurred: 3 });
 assert.equal(passes[8]?.inputFrom, 5);
 assert.deepEqual(passes[8]?.samplers, { u_blurred: 7 });
-console.log('gaussianBlur.verify: normalized Gaussian, bilinear pairs, bounded cache and stacked pipelines passed');
+
+// Consecutive same-sigma local Gaussian blurs share a single blur pyramid (3 regions -> 6 passes, 2 blur passes)
+const fusedPasses = fxPasses([
+  { def: definition, overrides: { strength: 100, center_x: 0.88, center_y: 0.06 } },
+  { def: definition, overrides: { strength: 100, center_x: 0.18, center_y: 0.11 } },
+  { def: definition, overrides: { strength: 100, center_x: 0.5, center_y: 0.91 } },
+], 1);
+assert.equal(fusedPasses.length, 6, '3 same-strength local Gaussian blurs fuse into 6 passes');
+assert.deepEqual(fusedPasses[3]?.samplers, { u_blurred: 2 });
+assert.deepEqual(fusedPasses[4]?.samplers, { u_blurred: 2 });
+assert.deepEqual(fusedPasses[5]?.samplers, { u_blurred: 2 });
+assert.equal(fusedPasses[4]?.inputFrom, undefined);
+assert.equal(fusedPasses[5]?.inputFrom, undefined);
+
+// Non-blur effect in between resets sharing so later regions sample post-effect pixels
+const interruptedPasses = fxPasses([
+  { def: definition, overrides: { strength: 100 } },
+  { def: { id: 'mid', name: '', desc: '', props: [], frag: 'mid' } },
+  { def: definition, overrides: { strength: 100 } },
+], 1);
+assert.equal(interruptedPasses.length, 9, 'intervening effect resets shared blur');
+assert.deepEqual(interruptedPasses[8]?.samplers, { u_blurred: 7 });
+
+console.log('gaussianBlur.verify: normalized Gaussian, bilinear pairs, bounded cache and stacked/fused pipelines passed');
