@@ -95,12 +95,14 @@ export function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoP
     return () => {
       watchdogCleanupRef.current?.();
       watchdogCleanupRef.current = null;
-      if (videoElRef.current) {
+      const released = videoElRef.current;
+      if (released) {
         releaseNativeVideoElement(videoElRef.current);
         videoElRef.current = null;
       }
       if (environment.isPlayer && container) {
-        releaseNativeVideoElement(container.querySelector('video'));
+        const leftover = container.querySelector('video');
+        if (leftover && leftover !== released) releaseNativeVideoElement(leftover);
       }
     };
   }, [environment.isPlayer]);

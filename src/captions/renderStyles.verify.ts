@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   captionBoxStyle,
   captionGlyphStyle,
+  captionNeedsWordActiveState,
   captionPreviewTextColor,
   captionStrokeSpec,
   captionTextStyle,
@@ -147,5 +148,37 @@ assert.equal(new Set(builtinLooks.map((look) => JSON.stringify(look))).size, bui
 
 const widened = containerStyle(preset, 'plain', 1_920, 1_080, { anchor: 'bottom-center', widthRatio: 0.94 });
 assert.equal(widened.padding, '0 3%');
+
+assert.equal(
+  captionNeedsWordActiveState({ ...CAPTION_STYLE_BY_ID.plain, color: '#ffffff' }),
+  false,
+  'plain with #ffffff override matches #fff highlightColor and stays static per page',
+);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID['bold-outline']), false);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID.netflix), false);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID.dogme), false);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID['deyi-card']), false);
+assert.equal(
+  captionNeedsWordActiveState({ ...CAPTION_STYLE_BY_ID.plain, color: 'rgb(255, 255, 255)', highlightColor: '#fff' }),
+  false,
+  'rgb(255, 255, 255) equals #fff',
+);
+assert.equal(
+  captionNeedsWordActiveState({ ...CAPTION_STYLE_BY_ID.story, wholeLine: true }),
+  false,
+  'wholeLine disables per-word active state even when highlightColor differs',
+);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID.story), true);
+assert.equal(captionNeedsWordActiveState(CAPTION_STYLE_BY_ID.bili), true);
+assert.equal(
+  captionNeedsWordActiveState({ ...CAPTION_STYLE_BY_ID.plain, boxBorderWidth: 2 }),
+  true,
+  'non-wholeLine box border without global background activates per word',
+);
+assert.equal(
+  captionNeedsWordActiveState({ ...CAPTION_STYLE_BY_ID.plain, boxShadow: '0 4px 12px #00000088' }),
+  true,
+  'non-wholeLine box shadow without global background activates per word',
+);
 
 console.log('renderStyles.verify: caption render style controls remain aligned');

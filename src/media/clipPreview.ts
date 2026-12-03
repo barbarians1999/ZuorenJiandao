@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SOUND_EFFECTS } from '../audio/soundLibrary';
 import { sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from '../editor/sourceLimit';
+import { isPlaybackBusy, subscribePlaybackActivity } from './playbackActivity';
 
 // Timeline clip previews: waveform peaks and video thumbnail strips. The server generates and caches
 // /api/waveform and /api/filmstrip (see server/plugins/media-preview.ts); this module only handles
@@ -48,18 +49,23 @@ type Entry = {
 const MAX_IDLE_PREVIEW_ENTRIES = 40;
 const entries = new Map<string, Entry>();
 
-// Cold derivative requests can hold their HTTP connections until FFmpeg finishes.
-// Leave connections available for video, audio and project assets.
+// Keep idle derivative concurrency at 1 and pause new background fetches while playing/scrubbing
+// so HTTP/1.1 connections stay free for playback video/audio Range requests.
+const MAX_IDLE_DERIVATIVES = 1;
 const pendingDerivatives = new Set<() => void>();
 let activeDerivatives = 0;
 
 function startNextDerivative(): void {
-  if (activeDerivatives >= 2) return;
+  if (isPlaybackBusy() || activeDerivatives >= MAX_IDLE_DERIVATIVES) return;
   const next = pendingDerivatives.values().next().value;
   if (!next) return;
   pendingDerivatives.delete(next);
   next();
 }
+
+subscribePlaybackActivity(() => {
+  if (!isPlaybackBusy()) startNextDerivative();
+});
 
 function requestDerivative<T>(signal: AbortSignal, request: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {

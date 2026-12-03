@@ -28,7 +28,13 @@ export function seekTimelineFromPointer(
 }
 
 export interface TimelineScrubContainer extends EventTarget {
-  querySelectorAll?(selector: string): Iterable<{ seeking?: boolean; readyState?: number }>;
+  querySelectorAll?(selector: string): Iterable<{
+    seeking?: boolean;
+    readyState?: number;
+    networkState?: number;
+    currentSrc?: string;
+    src?: string;
+  }>;
 }
 
 export type TimelineScrubPlayer = TimelinePointerSeekPlayer & {
@@ -51,7 +57,9 @@ function findSeekingVideoContainer(player: TimelineScrubPlayer | null): Timeline
   const container = player?.getContainerNode?.() ?? null;
   if (!container?.querySelectorAll) return null;
   for (const video of container.querySelectorAll('video')) {
-    if (video.seeking === true && (video.readyState ?? 0) >= 1) return container;
+    const readyState = video.readyState ?? 0;
+    if (video.seeking === true && readyState >= 1) return container;
+    if (readyState === 0 && video.networkState === 2 && Boolean(video.currentSrc || video.src)) return container;
   }
   return null;
 }

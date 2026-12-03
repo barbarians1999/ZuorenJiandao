@@ -146,12 +146,14 @@ function attachMediaMetadataSync(
   player: MediaMetadataSyncPlayer | null,
   getDesiredFrame: () => number,
   metadataFrames?: FrameCoalescer<void>,
+  shouldSkipSeek?: () => boolean,
 ): () => void {
   const target = player?.getContainerNode() ?? null;
   if (!player || !target) return () => undefined;
   const options = { capture: true };
   const frames = metadataFrames ?? createFrameCoalescer<void>(requestAnimationFrame, cancelAnimationFrame);
   const onLoadedMetadata = () => frames.schedule(undefined, () => {
+    if (shouldSkipSeek?.()) return;
     const desired = getDesiredFrame();
     if (player.isPlaying?.() && typeof player.getCurrentFrame === 'function' && player.getCurrentFrame() === desired) {
       return;
@@ -175,8 +177,9 @@ export function attachPlayheadMediaSync(
   getDesiredFrame: () => number,
   onFrame: CallbackListener<'frameupdate'>,
   metadataFrames?: FrameCoalescer<void>,
+  shouldSkipSeek?: () => boolean,
 ): () => void {
-  const detachMetadataSync = attachMediaMetadataSync(player, getDesiredFrame, metadataFrames);
+  const detachMetadataSync = attachMediaMetadataSync(player, getDesiredFrame, metadataFrames, shouldSkipSeek);
   player.addEventListener('frameupdate', onFrame);
   return () => {
     detachMetadataSync();
@@ -343,6 +346,8 @@ export function usePlayheadPaint({ playerRef, projectId, timelineId, fps, total,
         player,
         () => (scrubSeek.pending || player.isPlaying?.()) ? player.getCurrentFrame() : playheadRef.current,
         onFrame,
+        undefined,
+        () => scrubSeek.pending,
       );
       const onPlay = () => {
         if (!isCurrentTimeline()) return;

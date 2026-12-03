@@ -22,7 +22,13 @@ try {
   await run(ffmpeg, [
     '-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=24:d=0.75',
-    '-t', '0.75', '-c:v', 'libx264', '-an', '-y', input,
+    '-t', '0.75', '-c:v', 'libx264', '-an',
+    '-metadata', 'title=SecretTitle',
+    '-metadata', 'artist=RealName',
+    '-metadata', 'comment=SecretComment',
+    '-metadata', 'creation_time=2025-01-02T03:04:05Z',
+    '-metadata', 'location=+39.9042+116.4074/',
+    '-y', input,
   ]);
   await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i',
     'aevalsrc=0.2*sin(2*PI*(400*t+60*t*t)):s=48000:d=0.5', '-c:a', 'pcm_s16le', '-y', audio]);
@@ -43,11 +49,22 @@ try {
   assert.equal(renderOptions.separateAudioTo, `${output}.direct-hardware.wav`);
   assert.equal(renderOptions.binariesDirectory, binaries);
   const { stdout } = await run(ffprobe, [
-    '-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', output,
+    '-v', 'error', '-show_entries', 'stream=codec_name,codec_type:format_tags:stream_tags:chapters', '-of', 'json', output,
   ]);
-  const streams = JSON.parse(stdout).streams;
+  const probed = JSON.parse(stdout);
+  const streams = probed.streams;
   assert.ok(streams.some((stream) => stream.codec_type === 'video' && stream.codec_name === 'h264'));
   assert.ok(streams.some((stream) => stream.codec_type === 'audio' && stream.codec_name === 'aac'));
+  const sensitiveKeys = new Set(['title', 'artist', 'comment', 'creation_time', 'location']);
+  for (const key of Object.keys(probed.format?.tags ?? {})) {
+    assert.ok(!sensitiveKeys.has(key.toLowerCase()), `format tag ${key} must be stripped`);
+  }
+  for (const stream of streams) {
+    for (const key of Object.keys(stream.tags ?? {})) {
+      assert.ok(!sensitiveKeys.has(key.toLowerCase()), `stream tag ${key} must be stripped`);
+    }
+  }
+  assert.equal((probed.chapters ?? []).length, 0, 'chapters must be stripped');
   const pcm = async (file) => {
     const { stdout } = await run(ffmpeg, ['-v', 'error', '-i', file, '-vn', '-af', 'pan=mono|c0=c0',
       '-ar', '48000', '-f', 'f32le', 'pipe:1'], { encoding: 'buffer', maxBuffer: 500000 });

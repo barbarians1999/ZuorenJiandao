@@ -4,7 +4,7 @@ import path from 'node:path';
 import { statfsSync } from 'node:fs';
 import { localVideoPath, opaqueNativeVideo } from './native-video.mjs';
 import { normalizeH264Profile } from './render-contract.mjs';
-import { h264FfmpegOverride, renderFfmpegOverride, resolveH264VideoBitrate, withEncoderProfileFallback } from './performance.mjs';
+import { h264FfmpegOverride, renderFfmpegOverride, resolveH264VideoBitrate, STRIP_METADATA_ARGS, withEncoderProfileFallback } from './performance.mjs';
 import { neutralPictureProps, pictureOnlyProps, pictureAnimationWindows } from '../shared/picture-animation-timing.mjs';
 import { resolveClipSourceWindow, resolveTrackRouting } from '../shared/timeline-media-schedule.mjs';
 
@@ -356,11 +356,11 @@ export async function tryDirectCutExport(options, dependencies = {}) {
         else args.push('-crf', '18');
         // Keep audio on its exact sample clock. Muxing short PCM cuts into MKV
         // quantizes timestamps to milliseconds and can truncate cut boundaries.
-        args.push('-progress', 'pipe:1', '-nostats', '-video_track_timescale', String(plan.fps * 1000), file);
+        args.push('-progress', 'pipe:1', '-nostats', '-video_track_timescale', String(plan.fps * 1000), ...STRIP_METADATA_ARGS, file);
         if (audioFrames) args.push(
           '-map', `${(composite ? 1 : 0) + (audible ? 0 : 1)}:a:0`, '-vn',
           '-af', `aresample=48000,aformat=channel_layouts=stereo,atrim=start_sample=${audible ? preroll * 48000 / plan.fps : 0},volume=${segment.volume},apad=whole_len=${samples},atrim=end_sample=${samples},asetpts=N/SR/TB`,
-          '-c:a', 'pcm_f32le', '-ar', '48000', '-ac', '2', path.join(temporary, audioPart));
+          '-c:a', 'pcm_f32le', '-ar', '48000', '-ac', '2', ...STRIP_METADATA_ARGS, path.join(temporary, audioPart));
         const encodedArgs = encoder.hardware ? h264FfmpegOverride(encoder.id, { vaapiDevice })({ args }) : renderFfmpegOverride()({ args });
         await run(ffmpegExecutable, encodedArgs, { signal, checkResources, timeoutMs: Math.max(120000, duration * 10000), collect: false,
           onFrame: (frame) => onProgress?.(Math.min(0.95, (completed + Math.min(segment.frames, frame)) / plan.frames * 0.95)) });
@@ -387,7 +387,7 @@ export async function tryDirectCutExport(options, dependencies = {}) {
       }
       filters.push(`${labels.join('')}amix=inputs=${labels.length}:duration=first:dropout_transition=0:normalize=0[mix]`);
       mux.push('-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[mix]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '320k',
-        '-t', String(seconds), '-video_track_timescale', String(plan.fps * 1000), '-movflags', '+faststart', joined);
+        '-t', String(seconds), '-video_track_timescale', String(plan.fps * 1000), ...STRIP_METADATA_ARGS, '-movflags', '+faststart', joined);
       await run(ffmpegExecutable, mux, {
         signal, checkResources, timeoutMs: Math.max(120000, seconds * 2000),
       });

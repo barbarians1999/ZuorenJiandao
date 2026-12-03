@@ -5,6 +5,7 @@ import {
   attachNativeVideoStallWatchdog,
   extractOriginalPreviewSrc,
   nativeAcceptableTimeShiftSeconds,
+  releaseNativeVideoElement,
   withOpenEndedPreviewHash,
 } from '../media/nativePlaybackGuard';
 import { audioPlaybackWindows, selectActivePlayerAudioWindows } from './audioPlaybackWindow';
@@ -319,6 +320,25 @@ assert.equal(nativeAcceptableTimeShiftSeconds(2, 2), 8.8);
   const runtimeSource = readFileSync(new URL('./RuntimeVideo.tsx', import.meta.url), 'utf8');
   assert.match(runtimeSource, /releaseNativeVideoElement\(videoElRef\.current\)/,
     'RuntimeVideo must release unmounted <video> elements directly via element ref (React 19 clears containerRef.current before cleanup)');
+
+  // releaseNativeVideoElement pauses + clears src synchronously without blocking the UI thread with synchronous load().
+  let pausedCalls = 0;
+  let removedSrc = false;
+  let loadCalls = 0;
+  const fakeVideo = {
+    isConnected: false,
+    src: '/media/uploads/slow.mp4',
+    pause: () => { pausedCalls += 1; },
+    removeAttribute: (name: string) => { if (name === 'src') removedSrc = true; },
+    getAttribute: (name: string) => (name === 'src' && !removedSrc ? '/media/uploads/slow.mp4' : null),
+    load: () => { loadCalls += 1; },
+  };
+  releaseNativeVideoElement(fakeVideo as unknown as HTMLVideoElement);
+  assert.equal(pausedCalls, 1);
+  assert.equal(removedSrc, true);
+  assert.equal(loadCalls, 0, 'unmount does not synchronously stall on video.load()');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(loadCalls, 1, 'detached video.load() still runs asynchronously to free decoder slots');
 }
 
 console.log('timelinePlaybackStability.verify: all playback stability regressions passed');

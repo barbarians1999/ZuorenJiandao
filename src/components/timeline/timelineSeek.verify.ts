@@ -241,6 +241,21 @@ assert.deepEqual(
   assert.equal(painted, 45);
   assert.equal(scrub.pending, false);
   assert.equal(container.seekedListenerCount, 0);
+
+  // Unloaded video (readyState=0, networkState=2) also triggers scrub backpressure instead of flooding 60Hz seeks.
+  const coldVideo = { seeking: false, readyState: 0, networkState: 2, currentSrc: '/media/uploads/unproxied.mp4' };
+  container.videos.splice(0, container.videos.length, coldVideo as unknown as { seeking: boolean; readyState: number });
+  nowMs = 1500;
+  scrub.move(60, paint);
+  runFrame();
+  assert.deepEqual(seeks, [10, 30, 40, 45, 60]);
+  nowMs = 1530;
+  scrub.move(70, paint);
+  runFrame();
+  assert.deepEqual(seeks, [10, 30, 40, 45, 60], 'unloaded loading video throttles rapid scrub seeks');
+  assert.equal(scrub.pending, true);
+  scrub.commit(75, paint);
+  assert.deepEqual(seeks, [10, 30, 40, 45, 60, 75], 'commit still jumps immediately on pointer release');
 }
 
 type FrameListener = (event: { detail: { frame: number } }) => void;

@@ -95,7 +95,7 @@ function previewMaxBytes(): number {
 }
 
 export function isPreviewDerivative(name: string): boolean {
-  return /\.(?:peaks(?:-v\d+)?\.json|strip(?:-v\d+)?\.jpg|frame-\d+\.jpg|poster\.jpg|proxy(?:-720-v\d+)?\.mp4|proxy(?:-720-v\d+)?-status\.json|proxy-720-alpha-v\d+\.webm|proxy-720-alpha-v\d+-status\.json)$/.test(name);
+  return /\.(?:peaks(?:-v\d+)?\.json|strip(?:-v\d+)?\.jpg|frame-\d+\.jpg|poster\.jpg|probe-v\d+\.json|proxy(?:-720-v\d+)?\.mp4|proxy(?:-720-v\d+)?-status\.json|proxy-720-alpha-v\d+\.webm|proxy-720-alpha-v\d+-status\.json)$/.test(name);
 }
 
 async function previewEntries(): Promise<PreviewCacheEntry[]> {

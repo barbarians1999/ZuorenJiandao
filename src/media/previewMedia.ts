@@ -9,6 +9,7 @@ import {
 import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import { resolveTimelineRenderPlan } from '../editor/sequenceGraph';
 import { isPreviewable } from './clipPreview';
+import { isPlaybackBusy, subscribePlaybackActivity } from './playbackActivity';
 
 export interface PreviewProxySource {
   src: string;
@@ -23,6 +24,7 @@ export interface PreviewProxySource {
 
 export type PreviewProxyReadiness =
   | { status: 'not-needed'; reason: string }
+  | { status: 'deferred'; reason: string }
   | { status: 'ready'; reason: string; previewSrc: string }
   | { status: 'failed'; reason: string; error: string };
 
@@ -31,7 +33,7 @@ export interface PreviewProxyResponse {
   proxy: PreviewProxyReadiness;
 }
 
-export type PreviewProxyState = PreviewProxyReadiness
+export type PreviewProxyState = Exclude<PreviewProxyReadiness, { status: 'deferred' }>
   | { status: 'loading'; reason: string }
   | { status: 'unavailable'; reason: string };
 
@@ -41,6 +43,7 @@ interface ProxyEntry {
   controller: AbortController | null;
   listeners: Set<() => void>;
   force: boolean;
+  probeOnly: boolean;
 }
 
 const proxyEntries = new Map<string, ProxyEntry>();
@@ -48,7 +51,7 @@ const proxyEntries = new Map<string, ProxyEntry>();
 function proxyEntry(src: string): ProxyEntry {
   let entry = proxyEntries.get(src);
   if (!entry) {
-    entry = { response: null, promise: null, controller: null, listeners: new Set(), force: false };
+    entry = { response: null, promise: null, controller: null, listeners: new Set(), force: false, probeOnly: false };
     proxyEntries.set(src, entry);
   }
   return entry;
@@ -167,76 +170,147 @@ export function usePreviewSourceAlpha(src: string | undefined): boolean {
   return isPreviewSourceAlpha(src);
 }
 
-const MAX_AUTO_PROXY_CONCURRENCY = 2;
+const MAX_AUTO_PROXY_CONCURRENCY = 1;
+const MAX_AUTO_PROBE_CONCURRENCY = 2;
+const AUTO_PROXY_WINDOW_LIMIT = 8;
 const pendingAutoProxies = new Map<string, () => void>();
+const pendingAutoProbes = new Map<string, () => void>();
 let activeAutoProxies = 0;
+let activeAutoProbes = 0;
 
 function startNextAutoProxy(): void {
-  if (activeAutoProxies >= MAX_AUTO_PROXY_CONCURRENCY) return;
+  if (isPlaybackBusy() || activeAutoProxies >= MAX_AUTO_PROXY_CONCURRENCY) return;
   const next = pendingAutoProxies.entries().next().value as [string, () => void] | undefined;
   if (!next) return;
   pendingAutoProxies.delete(next[0]);
   next[1]();
 }
 
-function reprioritizePendingAutoProxies(orderedSources: readonly string[]): void {
-  if (pendingAutoProxies.size <= 1) return;
+function startNextAutoProbe(): void {
+  if (isPlaybackBusy() || activeAutoProbes >= MAX_AUTO_PROBE_CONCURRENCY) return;
+  const next = pendingAutoProbes.entries().next().value as [string, () => void] | undefined;
+  if (!next) return;
+  pendingAutoProbes.delete(next[0]);
+  next[1]();
+}
+
+subscribePlaybackActivity(() => {
+  if (!isPlaybackBusy()) {
+    startNextAutoProbe();
+    startNextAutoProxy();
+  }
+});
+
+function reprioritizeMap(map: Map<string, () => void>, orderedSources: readonly string[]): void {
+  if (map.size <= 1) return;
   const reordered = new Map<string, () => void>();
   for (const src of orderedSources) {
-    const start = pendingAutoProxies.get(src);
+    const start = map.get(src);
     if (start) {
       reordered.set(src, start);
-      pendingAutoProxies.delete(src);
+      map.delete(src);
     }
   }
-  for (const [src, start] of pendingAutoProxies) {
+  for (const [src, start] of map) {
     reordered.set(src, start);
   }
-  pendingAutoProxies.clear();
+  map.clear();
   for (const [src, start] of reordered) {
-    pendingAutoProxies.set(src, start);
+    map.set(src, start);
   }
 }
 
-function enqueueAutoProxy<T>(src: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+function reprioritizePendingAutoProxies(orderedSources: readonly string[]): void {
+  reprioritizeMap(pendingAutoProxies, orderedSources);
+  reprioritizeMap(pendingAutoProbes, orderedSources);
+}
+
+function enqueueQueuedRequest<T>(
+  queue: Map<string, () => void>,
+  isFull: () => boolean,
+  onStart: () => void,
+  onDone: () => void,
+  src: string,
+  signal: AbortSignal,
+  task: () => Promise<T>,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
       return;
     }
     const onAbort = () => {
-      if (pendingAutoProxies.get(src) === start) pendingAutoProxies.delete(src);
+      if (queue.get(src) === start) queue.delete(src);
       reject(signal.reason);
     };
     const start = () => {
       signal.removeEventListener('abort', onAbort);
-      activeAutoProxies += 1;
-      void Promise.resolve().then(task).then(resolve, reject).finally(() => {
-        activeAutoProxies -= 1;
-        startNextAutoProxy();
-      });
+      onStart();
+      void Promise.resolve().then(task).then(resolve, reject).finally(onDone);
     };
-    pendingAutoProxies.set(src, start);
+    queue.set(src, start);
     signal.addEventListener('abort', onAbort, { once: true });
-    startNextAutoProxy();
+    if (!isFull()) {
+      const next = queue.entries().next().value as [string, () => void] | undefined;
+      if (next) {
+        queue.delete(next[0]);
+        next[1]();
+      }
+    }
   });
 }
 
-async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry = false): Promise<void> {
+function enqueueAutoProxy<T>(src: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+  return enqueueQueuedRequest(
+    pendingAutoProxies,
+    () => isPlaybackBusy() || activeAutoProxies >= MAX_AUTO_PROXY_CONCURRENCY,
+    () => { activeAutoProxies += 1; },
+    () => { activeAutoProxies -= 1; startNextAutoProxy(); },
+    src,
+    signal,
+    task,
+  );
+}
+
+function enqueueAutoProbe<T>(src: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+  return enqueueQueuedRequest(
+    pendingAutoProbes,
+    () => isPlaybackBusy() || activeAutoProbes >= MAX_AUTO_PROBE_CONCURRENCY,
+    () => { activeAutoProbes += 1; },
+    () => { activeAutoProbes -= 1; startNextAutoProbe(); },
+    src,
+    signal,
+    task,
+  );
+}
+
+async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry = false, probeOnly = false): Promise<void> {
   if (entry.promise) {
     await entry.promise;
-    if (force && !entry.force && isUpgradeableNotNeeded(entry.response?.proxy)) await loadProxy(src, true, entry);
+    const needsUpgrade = (force && !entry.force && isUpgradeableNotNeeded(entry.response?.proxy))
+      || (!probeOnly && entry.probeOnly && entry.response?.proxy.status === 'deferred');
+    if (needsUpgrade) await loadProxy(src, force, entry, false, false);
     return;
   }
-  if (!retry && entry.response && (!force || !isUpgradeableNotNeeded(entry.response.proxy))) return;
+  const hasUsableCached = !retry && entry.response && (
+    probeOnly
+    || (entry.response.proxy.status !== 'deferred' && (!force || !isUpgradeableNotNeeded(entry.response.proxy)))
+  );
+  if (hasUsableCached) return;
+  const effectiveProbeOnly = !force && !retry && probeOnly;
   entry.force = force;
+  entry.probeOnly = effectiveProbeOnly;
   entry.response = null;
   notify(entry);
-  const query = `src=${encodeURIComponent(src)}${force ? '&force=1' : ''}${retry ? '&retry=1' : ''}`;
+  const query = `src=${encodeURIComponent(src)}${force ? '&force=1' : ''}${retry ? '&retry=1' : ''}${effectiveProbeOnly ? '&probeOnly=1' : ''}`;
   const controller = new AbortController();
   entry.controller = controller;
   const runFetch = () => fetch(`/api/preview-proxy?${query}`, { signal: controller.signal });
-  const request = (force || retry) ? runFetch() : enqueueAutoProxy(src, controller.signal, runFetch);
+  const request = (force || retry)
+    ? runFetch()
+    : effectiveProbeOnly
+      ? enqueueAutoProbe(src, controller.signal, runFetch)
+      : enqueueAutoProxy(src, controller.signal, runFetch);
   entry.promise = request
     .then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
@@ -255,9 +329,9 @@ async function loadProxy(src: string, force: boolean, entry: ProxyEntry, retry =
   await entry.promise;
 }
 
-export function requestPreviewProxy(src: string, force = false, retry = false): Promise<void> {
+export function requestPreviewProxy(src: string, force = false, retry = false, probeOnly = false): Promise<void> {
   if (!isPreviewable(src)) return Promise.resolve();
-  return loadProxy(src, force, proxyEntry(src), retry);
+  return loadProxy(src, force, proxyEntry(src), retry, probeOnly);
 }
 
 /** Explicit user action only: failed results remain cached until this is called. */
@@ -287,9 +361,13 @@ export function previewProxyState(src: string | undefined, autoRequest = shouldA
   if (!isPreviewable(src)) return { status: 'unavailable', reason: 'non-local-source' };
   const entry = proxyEntry(src);
   if (!entry.response) {
-    return autoRequest
+    if (!autoRequest) return { status: 'not-needed', reason: 'preview-source-original' };
+    return entry.promise && !entry.probeOnly
       ? { status: 'loading', reason: 'checking-source' }
-      : { status: 'not-needed', reason: 'preview-source-original' };
+      : { status: 'not-needed', reason: 'deferred-offscreen' };
+  }
+  if (entry.response.proxy.status === 'deferred') {
+    return { status: 'not-needed', reason: entry.response.proxy.reason };
   }
   return entry.response.proxy;
 }
@@ -403,8 +481,10 @@ function useProxySources(
     reprioritizePendingAutoProxies(orderedSources);
     const timer = window.setTimeout(() => {
       reprioritizePendingAutoProxies(orderedSources);
-      for (const src of orderedSources) void requestPreviewProxy(src, false);
-    }, 150);
+      orderedSources.forEach((src, index) => {
+        void requestPreviewProxy(src, false, false, index >= AUTO_PROXY_WINDOW_LIMIT);
+      });
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [orderedSources, playing, quality.mode, quality.preview]);
   // Re-resolve preview src when quality/preview-source mode flips even if proxy cache is quiet.

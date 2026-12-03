@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { setPlaybackBusy } from '../media/playbackActivity';
 import { theme } from '../theme';
 import { TopBar } from '../components/TopBar';
 import { ExternalControlHost } from '../components/ExternalControlHost';
@@ -194,6 +195,10 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   useWorkspaceDialogPrefetch();
   const rightPanel = useRightPanelRouting(props);
   const [timelineScrubbing, setTimelineScrubbing] = useState(false);
+  useEffect(() => {
+    setPlaybackBusy({ scrubbing: timelineScrubbing });
+  }, [timelineScrubbing]);
+  useEffect(() => () => setPlaybackBusy({ scrubbing: false }), []);
   const content = (
     <div
       className="cc-editor-shell"

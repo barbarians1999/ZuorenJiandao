@@ -9,6 +9,7 @@ export interface PreviewMaskOverlayProps {
   state: TimelineState;
   playerRef: RefObject<PlayerRef | null>;
   playing?: boolean;
+  scrubbing?: boolean;
   onSetItemMask: (id: string, mask: ClipMask | null) => void;
   onSetItemKeyframe: (id: string, prop: KeyframeProp, frame: number, value: number, easing?: KeyframeEasing) => void;
   onRemoveItemKeyframe: (id: string, prop: KeyframeProp, frame: number) => void;
@@ -25,16 +26,16 @@ const labels = { nw: '蒙版左上角', n: '蒙版上边', ne: '蒙版右上角'
   se: '蒙版右下角', s: '蒙版下边', sw: '蒙版左下角', w: '蒙版左边' };
 
 export function PreviewMaskOverlay(props: PreviewMaskOverlayProps) {
-  const { state, playerRef, playing = false } = props;
+  const { state, playerRef, playing = false, scrubbing = false } = props;
   const [frame, setFrame] = useState(() => Math.round(playerRef.current?.getCurrentFrame() ?? 0));
   const root = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
-  const playingRef = useRef(playing);
-  playingRef.current = playing;
+  const playingRef = useRef(playing || scrubbing);
+  playingRef.current = playing || scrubbing;
   const pending = useRef<ClipMask | null>(null);
   const raf = useRef(0);
   const latest = useRef(props); latest.current = props;
-  const overlaySleeping = playing && !gesture.current;
+  const overlaySleeping = (playing || scrubbing) && !gesture.current;
   const item = overlaySleeping ? undefined : previewMaskTarget(state, frame);
   const geometry = item && previewMaskGeometry(state, item, frame - item.startFrame);
 
@@ -57,8 +58,8 @@ export function PreviewMaskOverlay(props: PreviewMaskOverlayProps) {
     };
   }, [playerRef]);
   useEffect(() => {
-    if (!playing && playerRef.current) setFrame(Math.round(playerRef.current.getCurrentFrame()));
-  }, [playing, playerRef]);
+    if (!playing && !scrubbing && playerRef.current) setFrame(Math.round(playerRef.current.getCurrentFrame()));
+  }, [playing, scrubbing, playerRef]);
 
   const isValid = useCallback((g: Gesture) => {
     const live = latest.current.state;

@@ -12,7 +12,9 @@ import {
   isBrowserPlayableNativeAlpha,
   subscribePreviewSourceMeta,
   getPreviewSourceMetaVersion,
+  previewProxyState,
 } from './previewMedia';
+import { resetPlaybackActivityForTests, setPlaybackBusy } from './playbackActivity';
 import { setPreviewSourceMode } from './qualityPolicy';
 import { docFromTimeline } from '../persist/projectStore';
 
@@ -164,5 +166,40 @@ assert.deepEqual(
   ],
   'playhead-active and upcoming clips prioritize ahead of alphabetically earlier far-away or already-passed clips',
 );
+
+// Deferred probeOnly upgrades cleanly to a full proxy request and respects playback busy gating.
+resetPlaybackActivityForTests();
+setPreviewSourceMode('auto');
+const deferredSrc = '/media/uploads/far-away-clip.mp4';
+const deferredUrls: string[] = [];
+globalThis.fetch = async (input) => {
+  const url = String(input);
+  deferredUrls.push(url);
+  if (url.includes('probeOnly=1')) {
+    return Response.json({
+      source: { src: deferredSrc, durationMs: 60_000, width: 3840, height: 2160, codec: 'h264', longGop: false, hasAlpha: false, hasAudio: false },
+      proxy: { status: 'deferred', reason: 'deferred-offscreen' },
+    });
+  }
+  return Response.json({
+    source: { src: deferredSrc, durationMs: 60_000, width: 3840, height: 2160, codec: 'h264', longGop: false, hasAlpha: false, hasAudio: false },
+    proxy: { status: 'ready', reason: 'high-resolution', previewSrc: '/api/preview-proxy-file?src=far-away-clip' },
+  });
+};
+await requestPreviewProxy(deferredSrc, false, false, true);
+assert.equal(deferredUrls.length, 1);
+assert.match(deferredUrls[0]!, /probeOnly=1/);
+assert.equal(isPreviewSourceSilent(deferredSrc), true, 'probeOnly still resolves silent/alpha metadata');
+assert.equal(previewProxyState(deferredSrc).status, 'not-needed', 'deferred offscreen clip does not show loading');
+
+setPlaybackBusy({ playing: true }, 0);
+const pausedAutoPromise = requestPreviewProxy(deferredSrc, false, false, false);
+await Promise.resolve();
+assert.equal(deferredUrls.length, 1, 'queued auto-proxy waits while playback is busy');
+setPlaybackBusy({ playing: false }, 0);
+await pausedAutoPromise;
+assert.equal(deferredUrls.length, 2, 'queued auto-proxy resumes automatically when playback becomes idle');
+assert.doesNotMatch(deferredUrls[1]!, /probeOnly=1/);
+resetPlaybackActivityForTests();
 
 console.log('previewMedia.verify: ok');

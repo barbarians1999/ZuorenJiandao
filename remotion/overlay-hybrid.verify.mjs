@@ -10,6 +10,7 @@ import {
   buildOverlaySpriteFilterChain,
   buildClipFilterChain,
   buildSparseOverlayPlan,
+  computeHybridPlateWeight,
   computeOpaqueOverlayRanges,
   encodeChunk,
   exportFinalizationTimeoutMs,
@@ -388,6 +389,9 @@ const complexState = () => ({
     assert.match(joinedRuns, /scale=1280:720:flags=lanczos,setsar=1\[scaledv\]/);
     assert.match(joinedRuns, /fade=t=in:s=0:n=12:c=black/);
     assert.match(joinedRuns, /afade=t=in/);
+    const finalMuxRun = runs.at(-1);
+    assert.ok(finalMuxRun.includes('-map_metadata') && finalMuxRun[finalMuxRun.indexOf('-map_metadata') + 1] === '-1', 'final mux strips metadata');
+    assert.ok(finalMuxRun.includes('-map_chapters') && finalMuxRun[finalMuxRun.indexOf('-map_chapters') + 1] === '-1', 'final mux strips chapters');
 
     // Cancellation stops cleanly with caller AbortSignal
     const abortCtrl = new AbortController();
@@ -2266,6 +2270,12 @@ const complexState = () => ({
   assert.equal(heavySummary.animatedCaptionWarning, true);
   assert.equal(heavySummary.heavyOverlayWarnings?.length, 2);
   assert.equal(heavySummary.heavyOverlayWarnings[0].id, 'mg1');
+
+  assert.equal(computeHybridPlateWeight(0, 36_040, true), 0);
+  const hwWeight = computeHybridPlateWeight(680, 36_040, true);
+  const swWeight = computeHybridPlateWeight(680, 36_040, false);
+  assert.ok(hwWeight > swWeight, 'hardware encoding makes fixed plate rasterization a larger fraction of export');
+  assert.ok(hwWeight >= 0.2 && hwWeight <= 0.35, `unexpected Hengshui-scale hardware plate weight: ${hwWeight}`);
 }
 
 console.log('[verify] overlay-hybrid unit checks passed');

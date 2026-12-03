@@ -870,6 +870,7 @@
       "src/captions/exportCaptions.verify.ts",
       "src/captions/presetStore.verify.ts",
       "src/captions/renderStyles.verify.ts",
+      "src/captions/overlaySpans.verify.ts",
       "src/captions/segmenter.verify.ts",
       "src/captions/styles.verify.ts",
       "src/transcript/edit.verify.ts",
@@ -3784,6 +3785,13 @@
       "id": "src/captions/renderStyles.verify.ts",
       "file": "src/captions/renderStyles.verify.ts",
       "command": "tsx src/captions/renderStyles.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/captions/overlaySpans.verify.ts",
+      "file": "src/captions/overlaySpans.verify.ts",
+      "command": "tsx src/captions/overlaySpans.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

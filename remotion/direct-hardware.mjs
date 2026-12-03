@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { STRIP_METADATA_ARGS } from './performance.mjs';
 
 const MAX_ERROR_OUTPUT = 32_768;
 
@@ -16,6 +17,7 @@ export function remuxHardwareOutputToAac({ input, audio, output, binariesDirecto
     '-c:v', 'copy', '-c:a', 'aac', '-b:a', audioBitrate,
     '-ar', String(sampleRate),
     '-af', `apad=whole_len=${samples},atrim=end_sample=${samples},asetpts=N/SR/TB`,
+    ...STRIP_METADATA_ARGS,
     '-movflags', '+faststart', output,
   ];
   return new Promise((resolve, reject) => {

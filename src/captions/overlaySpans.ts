@@ -2,7 +2,7 @@ import type { TimelineState } from '../editor/timelineTypes.js';
 import { captionTrackEntries } from '../editor/timelineTypes.js';
 import { activeCaptionPages, buildCaptionPages, type CaptionPageIdentity } from './captionPages.js';
 import { laneGroupsFromPages } from './lanes.js';
-import { effectivePreset } from './renderStyles.js';
+import { captionNeedsWordActiveState, effectivePreset } from './renderStyles.js';
 import { activeTranslation, currentWordIndex, LINGER_MS, type CaptionsData } from './types.js';
 
 export interface OverlayCaptionTimingSummary {
@@ -34,13 +34,13 @@ function captionSignatureForTrack(
     if (!groups?.length) return '';
     return groups.map((group) => group.lanes.map((lane) => {
       const preset = { ...basePreset, ...lane.entry.style, ...lane.fontOverride };
-      return `${lane.entry.id}:${lane.pageId}:${preset.wholeLine ? 'w' : lane.curIdx}`;
+      return `${lane.entry.id}:${lane.pageId}:${captionNeedsWordActiveState(preset) ? lane.curIdx : 'w'}`;
     }).join(',')).join('|');
   }
   const active = activeCaptionPages(pages, ms, fps)[0];
   if (!active) return '';
   const preset = active.fontOverride ? { ...basePreset, ...active.fontOverride } : basePreset;
-  const wordPart = preset.wholeLine ? 'w' : String(currentWordIndex(active.page, ms));
+  const wordPart = captionNeedsWordActiveState(preset) ? String(currentWordIndex(active.page, ms)) : 'w';
   const tr = captions.bilingual && captions.translation
     ? activeTranslation(captions.translation, ms)
     : null;
@@ -103,9 +103,10 @@ export function collectOverlayCaptionTiming(
       for (const f of msToCandidateFrames(page.start)) probeFrames.add(f);
       for (const f of msToCandidateFrames(page.end)) probeFrames.add(f);
       for (const f of msToCandidateFrames(page.end + LINGER_MS)) probeFrames.add(f);
-      if (!preset.wholeLine || isWordMotion) {
+      const needsWord = captionNeedsWordActiveState(preset);
+      if (needsWord || isWordMotion) {
         for (const word of page.words) {
-          if (!preset.wholeLine) {
+          if (needsWord) {
             for (const f of msToCandidateFrames(word.start)) probeFrames.add(f);
             for (const f of msToCandidateFrames(word.end)) probeFrames.add(f);
           }

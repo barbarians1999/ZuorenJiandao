@@ -172,6 +172,10 @@ try {
   assert.equal(runs[1][runs[1].indexOf('-colorspace') + 1], 'bt709');
   assert.match(runs[0][runs[0].indexOf('-c:a') + 1], /pcm_f32le/);
   assert.ok(runs[2].includes('aac')); assert.equal(progress.at(-1), 1);
+  for (const [idx, cmd] of runs.entries()) {
+    assert.ok(cmd.includes('-map_metadata') && cmd[cmd.indexOf('-map_metadata') + 1] === '-1', `run ${idx} strips metadata`);
+    assert.ok(cmd.includes('-map_chapters') && cmd[cmd.indexOf('-map_chapters') + 1] === '-1', `run ${idx} strips chapters`);
+  }
   assert.equal(await readFile(options.outputLocation, 'utf8'), 'fake-codec-output');
   assert.deepEqual(await readdir(directory), ['output.mp4'], 'owned temporaries cleaned, caller output retained');
   for (const phase of ['probe', 'render']) {

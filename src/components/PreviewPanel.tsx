@@ -33,6 +33,7 @@ import { useT } from '../i18n/locale';
 import { invokeAction } from '../shortcuts/actionRegistry';
 import { type ReviewOpenRequest } from '../review/ReviewCommentsButton';
 import { usePreviewProjectDoc } from '../media/previewMedia';
+import { setPlaybackBusy } from '../media/playbackActivity';
 import { loadTimelineView } from '../persist/sessionPrefs';
 import { PreviewProxyStatus } from './preview/PreviewSourceControls';
 import { PreviewMonitorBar } from './preview/PreviewMonitorBar';
@@ -135,6 +136,10 @@ export const PreviewPanel = memo(function PreviewPanel({
     () => resolveSelectedPreviewTargetId(selectedItem, preview.state.transitions),
     [selectedItem, preview.state.transitions],
   );
+  useEffect(() => {
+    setPlaybackBusy({ playing });
+  }, [playing]);
+  useEffect(() => () => setPlaybackBusy({ playing: false }), []);
   const playerInputProps = useMemo(() => ({
     state: preview.state,
     project: preview.project,
@@ -143,6 +148,7 @@ export const PreviewPanel = memo(function PreviewPanel({
     hiddenCaptionKeys,
     onSelectedPreviewStatus,
     previewAudioEnabled: !timelineScrubbing,
+    scrubbing: timelineScrubbing,
   }), [preview.state, preview.project, timelineId, selectedPreviewTargetId, hiddenCaptionKeys, onSelectedPreviewStatus, timelineScrubbing]);
   const thumbnailInputProps = useMemo(() => ({
     state: preview.state,
@@ -570,14 +576,14 @@ export const PreviewPanel = memo(function PreviewPanel({
             {pickMode && <RegionPickOverlay state={state} playerRef={playerRef} />}
             {!pickMode && !fullscreen && transformApi && (
               maskEditing && onSetItemMask
-                ? <PreviewMaskOverlay state={state} playerRef={playerRef} playing={playing} onSetItemMask={onSetItemMask} {...transformApi} />
+                ? <PreviewMaskOverlay state={state} playerRef={playerRef} playing={playing} scrubbing={timelineScrubbing} onSetItemMask={onSetItemMask} {...transformApi} />
                 : mosaicEditing && onSetItemEffects
-                  ? <PreviewMosaicOverlay state={state} playerRef={playerRef} playing={playing}
+                  ? <PreviewMosaicOverlay state={state} playerRef={playerRef} playing={playing} scrubbing={timelineScrubbing}
                       selectedEffectId={selectedMosaicEffectId}
                       onSelectEffect={onSelectMosaicEffect}
                       onSetItemEffects={onSetItemEffects}
                       onBeginHistoryGesture={transformApi.onBeginHistoryGesture} onEndHistoryGesture={transformApi.onEndHistoryGesture} />
-                : <PreviewTransformOverlay state={state} playerRef={playerRef} playing={playing} captionActive={Boolean(activeCaptionSelection)} {...transformApi} onSetItemMask={onSetItemMask} onSetCompositionMosaic={onSetCompositionMosaic} />
+                : <PreviewTransformOverlay state={state} playerRef={playerRef} playing={playing} scrubbing={timelineScrubbing} captionActive={Boolean(activeCaptionSelection)} {...transformApi} onSetItemMask={onSetItemMask} onSetCompositionMosaic={onSetCompositionMosaic} />
             )}
             {!maskEditing && !mosaicEditing && !pickMode && !fullscreen && onUpdateCaptions && captionTrackEntries(state).map(({ id, captions }) => captions?.enabled ? (
               <CaptionPreviewEditor
@@ -587,6 +593,7 @@ export const PreviewPanel = memo(function PreviewPanel({
                 captions={captions}
                 playerRef={playerRef}
                 playing={playing}
+                scrubbing={timelineScrubbing}
                 onUpdateCaptions={(patch) => onUpdateCaptions(patch, id)}
                 onLivePreview={onLiveCaptionsPreview ? (patch) => onLiveCaptionsPreview(id, patch) : undefined}
                 onActiveTargetChange={(key) => setHiddenCaptionKeys((prev) => (prev[id] ?? null) === key ? prev : { ...prev, [id]: key })}

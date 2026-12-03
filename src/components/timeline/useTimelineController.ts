@@ -700,7 +700,7 @@ export function useTimelineController({
         if (hoverPreviewFrameRef.current === frame) {
           onHoverPreviewFrameChange?.(frame);
         }
-      }, 110);
+      }, 220);
     }
   };
   useLayoutEffect(() => {

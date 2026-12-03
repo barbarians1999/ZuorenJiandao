@@ -19,6 +19,7 @@ const DIRECT_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1']);
 const ALPHA_PIX_FMT = /^(?:yuva|rgba|bgra|argb|abgr|gbrap|ya\d|ayuv|pal8)/i;
 export const PREVIEW_PROXY_KIND = 'proxy-720-v2';
 export const PREVIEW_ALPHA_PROXY_KIND = 'proxy-720-alpha-v3';
+export const PREVIEW_PROBE_KIND = 'probe-v1';
 
 export interface PreviewSourceProbe {
   durationMs: number;
@@ -293,6 +294,7 @@ interface PreviewProxyDependencies {
     work: (signal: AbortSignal) => Promise<T>,
     protectedPath?: string,
     retainUntilComplete?: boolean,
+    priority?: 'high' | 'normal' | 'low',
   ) => Promise<T>;
   serveCached: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
@@ -304,6 +306,7 @@ type ProxyPayload = {
   source: Pick<PreviewSourceProbe, 'durationMs' | 'width' | 'height' | 'codec' | 'longGop'> & { src: string; hasAlpha: boolean; hasAudio?: boolean };
   proxy:
     | { status: 'not-needed'; reason: string }
+    | { status: 'deferred'; reason: string }
     | { status: 'ready'; reason: string; previewSrc: string }
     | { status: 'failed'; reason: string; error: string };
 };
@@ -330,10 +333,52 @@ async function previousFailure(path: string): Promise<{ reason: string; error: s
   }
 }
 
-async function createProxyPayload(
+async function readCachedProbe(path: string): Promise<PreviewSourceProbe | null> {
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as Partial<PreviewSourceProbe>;
+    if (
+      typeof parsed?.durationMs === 'number'
+      && typeof parsed?.width === 'number'
+      && typeof parsed?.height === 'number'
+      && typeof parsed?.codec === 'string'
+      && typeof parsed?.longGop === 'boolean'
+    ) {
+      return parsed as PreviewSourceProbe;
+    }
+  } catch {
+    // Re-probe if cache file is unreadable
+  }
+  return null;
+}
+
+async function resolveProbeWithCache(
+  req: IncomingMessage,
+  res: ServerResponse,
+  hit: PreviewHit,
+  paths: {
+    probe: string;
+    standardProxy: string;
+  },
+  deps: PreviewProxyDependencies,
+): Promise<PreviewSourceProbe> {
+  const cached = await readCachedProbe(paths.probe);
+  if (cached) return cached;
+  return deps.runDerivative(req, res, `${paths.standardProxy}#probe`, async (signal) => {
+    const again = await readCachedProbe(paths.probe);
+    if (again) return again;
+    const probed = await probePreviewSource(hit.file, signal);
+    await deps.atomicBuild(paths.probe, (tmp) => writeFile(tmp, JSON.stringify(probed))).catch(() => undefined);
+    return probed;
+  }, paths.standardProxy, true, 'high');
+}
+
+async function createProxyPayloadFromProbe(
+  probe: PreviewSourceProbe,
   hit: PreviewHit,
   src: string,
   force: boolean,
+  probeOnly: boolean,
   paths: {
     standardProxy: string;
     standardStatus: string;
@@ -343,7 +388,6 @@ async function createProxyPayload(
   deps: PreviewProxyDependencies,
   signal: AbortSignal,
 ): Promise<ProxyPayload> {
-  const probe = await probePreviewSource(hit.file, signal);
   const source = sourcePayload(src, probe);
   const reason = previewProxyReason(probe, force);
   if (!reason) {
@@ -364,6 +408,9 @@ async function createProxyPayload(
   if (existsSync(proxyPath)) return { source, proxy: { status: 'ready', reason, previewSrc: await previewSource() } };
   const failed = await previousFailure(statusPath);
   if (failed) return { source, proxy: { status: 'failed', ...failed } };
+  if (probeOnly && !force) {
+    return { source, proxy: { status: 'deferred', reason: 'deferred-offscreen' } };
+  }
   try {
     await deps.atomicBuild(proxyPath, (tmp) => buildPreviewProxy(hit.file, tmp, signal, {
       frameRate: probe.frameRate,
@@ -393,30 +440,57 @@ export async function handlePreviewProxy(
     const src = url.searchParams.get('src') ?? '';
     const retry = url.searchParams.get('retry') === '1';
     const force = url.searchParams.get('force') === '1' || retry;
+    const probeOnly = !force && url.searchParams.get('probeOnly') === '1';
     const paths = {
+      probe: deps.cachePath(hit.name, hit.source, PREVIEW_PROBE_KIND, 'json'),
       standardProxy: deps.cachePath(hit.name, hit.source, PREVIEW_PROXY_KIND, 'mp4'),
       standardStatus: deps.cachePath(hit.name, hit.source, `${PREVIEW_PROXY_KIND}-status`, 'json'),
       alphaProxy: deps.cachePath(hit.name, hit.source, PREVIEW_ALPHA_PROXY_KIND, 'webm'),
       alphaStatus: deps.cachePath(hit.name, hit.source, `${PREVIEW_ALPHA_PROXY_KIND}-status`, 'json'),
     };
-    // Long proxy builds keep their bounded queue lease when the view disconnects.
-    let payload = await deps.runDerivative(req, res, paths.standardProxy, async (signal) => {
-      if (retry) {
-        if (signal.aborted) throw abortError();
-        // Only this source's derivative artifacts, never the master media.
-        for (const path of [paths.standardStatus, paths.standardProxy, paths.alphaStatus, paths.alphaProxy]) {
-          await unlink(path).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
-        }
+    if (retry) {
+      // Only this source's derivative artifacts, never the master media.
+      for (const path of [paths.probe, paths.standardStatus, paths.standardProxy, paths.alphaStatus, paths.alphaProxy]) {
+        await unlink(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
       }
-      return createProxyPayload(hit, src, force, paths, deps, signal);
-    }, paths.standardProxy, true);
-    if (force && payload.proxy.status === 'not-needed' && payload.proxy.reason !== 'alpha-channel-preserved') {
-      payload = await deps.runDerivative(req, res, `${paths.standardProxy}#force`, (signal) => (
-        createProxyPayload(hit, src, true, paths, deps, signal)
-      ), paths.standardProxy, true);
     }
+    const probe = await resolveProbeWithCache(req, res, hit, paths, deps);
+    const source = sourcePayload(src, probe);
+    const reason = previewProxyReason(probe, force);
+    if (!reason) {
+      if (!res.destroyed) {
+        deps.sendJson(res, 200, {
+          source,
+          proxy: { status: 'not-needed', reason: probe.hasAlpha ? 'alpha-channel-preserved' : 'source-compatible' },
+        });
+      }
+      return;
+    }
+    const preserveAlpha = Boolean(probe.hasAlpha);
+    const proxyPath = preserveAlpha ? paths.alphaProxy : paths.standardProxy;
+    const statusPath = preserveAlpha ? paths.alphaStatus : paths.standardStatus;
+    if (existsSync(proxyPath)) {
+      const formatParam = preserveAlpha ? '&format=webm' : '';
+      const previewSrc = `/api/preview-proxy-file?src=${encodeURIComponent(src)}${formatParam}&revision=${Math.floor((await stat(proxyPath)).mtimeMs * 1000)}`;
+      if (!res.destroyed) deps.sendJson(res, 200, { source, proxy: { status: 'ready', reason, previewSrc } });
+      return;
+    }
+    const failed = await previousFailure(statusPath);
+    if (failed) {
+      if (!res.destroyed) deps.sendJson(res, 200, { source, proxy: { status: 'failed', ...failed } });
+      return;
+    }
+    if (probeOnly) {
+      if (!res.destroyed) deps.sendJson(res, 200, { source, proxy: { status: 'deferred', reason: 'deferred-offscreen' } });
+      return;
+    }
+    // Long proxy builds keep their bounded queue lease when the view disconnects.
+    const transcodeKey = force ? `${paths.standardProxy}#force` : paths.standardProxy;
+    const payload = await deps.runDerivative(req, res, transcodeKey, (signal) => (
+      createProxyPayloadFromProbe(probe, hit, src, force, false, paths, deps, signal)
+    ), paths.standardProxy, true, force ? 'high' : 'normal');
     if (!res.destroyed) deps.sendJson(res, 200, payload);
   } catch (error) {
     deps.handleError(res, 'preview-proxy', error);

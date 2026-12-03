@@ -12,6 +12,7 @@ import {
   h264FfmpegOverride,
   renderFfmpegOverride,
   resolveH264VideoBitrate,
+  STRIP_METADATA_ARGS,
   withEncoderProfileFallback,
 } from './performance.mjs';
 import { normalizeH264Profile } from './render-contract.mjs';
@@ -2664,6 +2665,7 @@ export async function encodeChunk({
         '-colorspace', 'bt709',
         '-color_range', 'tv',
         ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
+        ...STRIP_METADATA_ARGS,
         '-movflags', '+faststart',
         '-progress', 'pipe:1',
         '-y', outFile,
@@ -3037,6 +3039,7 @@ export async function encodeChunk({
       '-colorspace', 'bt709',
       '-color_range', 'tv',
       ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
+      ...STRIP_METADATA_ARGS,
       '-movflags', '+faststart',
       '-progress', 'pipe:1',
       '-y', outFile,
@@ -3634,6 +3637,18 @@ export function splitOutputChunks(totalStart, totalEnd, workerCount, baseSegment
 }
 
 /**
+ * Compute fractional progress weight [0..0.55] for the sparse overlay/underlay plate render phase.
+ * Calibrated against real hardware GPU encoding (~6x faster per-frame than Chromium plate PNG rasterization)
+ * vs software libx264 (~1.8x faster) so linear ETA avoids huge early jumps.
+ */
+export function computeHybridPlateWeight(totalPlateCount, totalFrames, hardware = true) {
+  if (!Number.isFinite(totalPlateCount) || totalPlateCount <= 0) return 0;
+  const frameFactor = hardware ? 0.06 : 0.18;
+  const raw = totalPlateCount / (totalPlateCount + Math.max(1, totalFrames) * frameFactor);
+  return Math.min(0.55, Math.max(0.02, raw));
+}
+
+/**
  * Execute decoupled overlay-hybrid export:
  * 1) Render sparse overlay PNG plates (ONLY unique overlay frames, video/audio stripped) via `renderOverlayPlates`.
  * 2) Encode chunked MP4 video in parallel via FFmpeg + sparse `ffconcat` overlay + hardware encoder.
@@ -3708,7 +3723,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       plan,
       platesDir,
       onPhaseProgress: (renderedCount, totalPlateCount) => {
-        const plateWeight = totalPlateCount > 0 ? Math.min(0.45, Math.max(0.05, totalPlateCount / (totalPlateCount + plan.frames * 0.25))) : 0;
+        const plateWeight = computeHybridPlateWeight(totalPlateCount, plan.frames, Boolean(profile?.hardware));
         const frac = totalPlateCount > 0 ? renderedCount / totalPlateCount : 1;
         onProgress?.(frac * plateWeight * (plan.hasUnderlays ? 0.5 : 1));
       },
@@ -3774,9 +3789,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
 
     signal.throwIfAborted();
     const totalPlateCount = plateFiles.size + underlayPlateFiles.size + spriteFiles.size;
-    const plateWeight = totalPlateCount > 0
-      ? Math.min(0.45, Math.max(0.05, totalPlateCount / (totalPlateCount + plan.frames * 0.25)))
-      : 0;
+    const plateWeight = computeHybridPlateWeight(totalPlateCount, plan.frames, Boolean(profile?.hardware));
     onProgress?.(plateWeight);
 
     const cores = availableParallelism();
@@ -3871,6 +3884,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       }
 
       onProgressStage?.('rendering');
+      if (plateWeight > 0) onProgress?.(plateWeight);
       const customOverride = activeProfile?.hardware ? h264FfmpegOverride(activeProfile.id, { vaapiDevice }) : undefined;
       const override = renderFfmpegOverride({ hardwareOverride: customOverride });
       const chunkProgress = new Array(chunks.length).fill(0);
@@ -3990,6 +4004,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
           '-colorspace', 'bt709',
           '-color_range', 'tv',
           ...(effectiveBitrate ? ['-b:v', String(effectiveBitrate)] : ['-crf', '18', '-preset', 'medium']),
+          ...STRIP_METADATA_ARGS,
           '-movflags', '+faststart',
           '-progress', 'pipe:1',
           '-y', normFile,
@@ -4089,14 +4104,14 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         await run(ffmpegExecutable, [
           '-hide_banner', '-loglevel', 'error', '-nostdin',
           '-f', 'concat', '-safe', '0', '-i', videoConcatPath,
-          '-c', 'copy', '-y', videoOnlyFile,
+          '-c', 'copy', ...STRIP_METADATA_ARGS, '-y', videoOnlyFile,
         ], { signal, timeoutMs, collect: false, checkResources });
       }
 
       const muxArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', videoOnlyFile];
       if (audioWav) muxArgs.push('-i', audioWav, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest');
       else muxArgs.push('-map', '0:v:0', '-c:v', 'copy', '-an');
-      muxArgs.push('-movflags', '+faststart', '-y', stagingOut);
+      muxArgs.push(...STRIP_METADATA_ARGS, '-movflags', '+faststart', '-y', stagingOut);
       const timeoutMs = exportFinalizationTimeoutMs({
         frames: plan.frames, fps: plan.fps, inputBytes: await totalFileBytes([videoOnlyFile, audioWav]),
       });

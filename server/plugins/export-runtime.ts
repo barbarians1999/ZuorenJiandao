@@ -31,6 +31,7 @@ const EXPORT_JOB_FILE_PREFIX = 'openchatcut-export-job-';
 const EXPORT_JOB_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'mp3', 'wav']);
 const EXPORT_JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXPORT_JOB_FILENAME = /^openchatcut-export-job-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:mp4|webm|mov|mp3|wav)$/i;
+const STRIP_METADATA_ARGS = ['-map_metadata', '-1', '-map_chapters', '-1'] as const;
 
 function errorCode(error: unknown): string | undefined {
   return error && typeof error === 'object' && 'code' in error
@@ -242,6 +243,7 @@ export async function retimeFps(
         '-vf', `fps=${targetFps}`,
         ...retimeVideoEncodingArgs('vp8', 'libx264', targetBitrate),
         '-c:a', 'copy',
+        ...STRIP_METADATA_ARGS,
         output,
       ], signal);
       return undefined;
@@ -273,6 +275,7 @@ async function retimeH264(
         '-vf', h264FilterChain(encoder, [`fps=${targetFps}`]),
         ...retimeVideoEncodingArgs('h264', encoder, targetBitrate),
         '-c:a', 'copy',
+        ...STRIP_METADATA_ARGS,
         output,
       ];
       await runFfmpeg(args, signal);

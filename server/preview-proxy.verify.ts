@@ -259,9 +259,40 @@ try {
   assert.equal(servedPath, builtAlphaWebm, 'format=webm serves the alpha-preserving WebM proxy');
 
   const hwProxyArgs = previewProxyEncodeArgs('in.mp4', 'out.mp4', 'h264_amf', 30, ['-hwaccel', 'd3d11va']);
-assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 2], '-hwaccel');
-assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 1], 'd3d11va', 'hardware proxy encode accepts -hwaccel decode args before -i');
-console.log('preview-proxy.verify: explicit retry, alpha preservation, 720p alpha proxy, and master isolation passed');
+  assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 2], '-hwaccel');
+  assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 1], 'd3d11va', 'hardware proxy encode accepts -hwaccel decode args before -i');
+
+  // probeOnly=1 skips transcode for offscreen clips and caches probe metadata on disk, while normal request builds proxy.
+  const deferredVid = join(directory, 'offscreen-4k.mp4');
+  execFileSync(ffmpegBin(), ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=3840x2160:d=0.2',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', deferredVid], { windowsHide: true });
+  let deferredPayload: { proxy: { status: string; reason?: string; previewSrc?: string } } | undefined;
+  let deferredProbeCachePath = '';
+  const deferredDeps: Parameters<typeof handlePreviewProxy>[2] = {
+    ...dependencies,
+    resolve: async () => ({ name: 'offscreen-4k.mp4', file: deferredVid, source: { size: 99, mtimeMs: 99 } }),
+    cachePath: (name, _source, kind, ext) => {
+      const target = join(directory, `${name}.${kind}.${ext}`);
+      if (kind === 'probe-v1') deferredProbeCachePath = target;
+      return target;
+    },
+    atomicBuild: async (path, build) => { const temp = `${path}.tmp.${path.endsWith('.json') ? 'json' : 'mp4'}`; await build(temp); await rename(temp, path); },
+    sendJson: (_res, _code, body) => { deferredPayload = body as typeof deferredPayload; },
+  };
+  await handlePreviewProxy(
+    { url: '/api/preview-proxy?src=offscreen-4k.mp4&probeOnly=1' } as IncomingMessage,
+    { destroyed: false } as ServerResponse,
+    deferredDeps,
+  );
+  assert.equal(deferredPayload?.proxy.status, 'deferred');
+  assert.ok(deferredProbeCachePath && (await readFile(deferredProbeCachePath, 'utf8')).includes('"width":3840'), 'probe result cached on disk');
+  await handlePreviewProxy(
+    { url: '/api/preview-proxy?src=offscreen-4k.mp4' } as IncomingMessage,
+    { destroyed: false } as ServerResponse,
+    deferredDeps,
+  );
+  assert.equal(deferredPayload?.proxy.status, 'ready', 'subsequent active request builds proxy from cached probe');
+  console.log('preview-proxy.verify: explicit retry, alpha preservation, 720p alpha proxy, probe cache, and master isolation passed');
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

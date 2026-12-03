@@ -6,6 +6,18 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.7] - 2026-12-03
+
+### 隐私保护、流畅度与导出提速
+- **导出默认清除元数据与隐私清理（`remotion/performance.mjs`、`remotion/direct-cut.mjs`、`remotion/overlay-hybrid.mjs`、`remotion/direct-hardware.mjs`、`server/plugins/export-runtime.ts`）**：
+  - 所有视频/音频导出与转码链路默认附加 `-map_metadata -1 -map_chapters -1`，自动抹除源文件可能残留的拍摄设备、GPS 定位、作者、注释、章节等元数据，零额外耗时。
+- **长工程首播提速与时间轴拖拽防“未响应”卡死（`src/media/playbackActivity.ts`、`src/media/previewMedia.ts`、`src/media/clipPreview.ts`、`src/media/nativePlaybackGuard.ts`、`server/preview-proxy.ts`、`server/plugins/media-preview.ts`、`src/components/timeline/timelineSeek.ts`、`src/components/timeline/usePlayheadPaint.ts`、`src/components/timeline/useTimelineController.ts`、`src/editor/EditorWorkspaceView.tsx`、`src/editor/RuntimeVideo.tsx`、`src/editor/TimelineComposition.tsx`、`src/components/PreviewPanel.tsx`、`src/components/preview/PreviewTransformOverlay.tsx`、`src/components/preview/PreviewMaskOverlay.tsx`、`src/components/preview/PreviewMosaicOverlay.tsx`、`src/captions/CaptionPreviewEditor.tsx`）**：
+  - 后台预览代理将毫秒级媒体探测（`probe-v1.json` 落盘缓存）与耗时转码拆离，自动模式收敛为单路转码且仅覆盖播放头附近 8 个大片段，播放/拖拽期间自动暂停后台代理、波形与缩略图抢占资源；
+  - 拖拽时间轴经过未加载/未转码片段时增加视频解码节流、异步释放视频解码器句柄（避免阻塞界面主线程）、屏蔽 `loadedmetadata` 抢回跳转并暂停非隐私滤镜与重绘叠加层，消除“未响应”假死。
+- **静态白字字幕导出贴片去重提速与预估时间校准（`src/captions/renderStyles.ts`、`src/captions/overlaySpans.ts`、`remotion/overlay-hybrid.mjs`）**：
+  - 统一规范化 `#fff`/`#ffffff`/`rgb()` 等颜色比对并补齐外框/阴影活跃判定，修复简洁白字等无逐字高亮模板在导出时被误判为卡拉 OK 而按每个字重复截 1080p 透明图的问题（20 分钟《衡水3》实测透明图由 4,696 张降至 717 张，减少约 85%，完整保留高清圆角描边画质）；同时修复播放期间同色词切换导致的无谓重绘；
+  - 按硬件/软件编码真实耗时比例校准混合导出“透明贴片阶段”进度权重并在阶段切换时保持进度不归零，避免前期剩余时间预估大幅虚高。
+
 ## [0.6.6] - 2026-12-03
 
 ### 修复与播放性能优化

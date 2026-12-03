@@ -10,8 +10,10 @@ import {
   resolveRenderConcurrency,
   resolveRenderMemorySettings,
   renderFfmpegOverride,
+  STRIP_METADATA_ARGS,
   withHardwareEncoderFallback,
   withEncoderProfileFallback,
+  withStripMetadataArgs,
 } from './performance.mjs';
 
 const abundantMemory = 64 * 1024 ** 3;
@@ -40,11 +42,16 @@ assert.equal(resolveRenderMemorySettings({ freeMemoryBytes: NaN }).offthreadVide
   const ample=renderFfmpegOverride({cores:16,freeMemoryBytes:8*1024**3})({args});
   assert.equal(ample[ample.indexOf('-threads:v')+1],'4');
   const copy=['-i','video.mp4','-c:v','copy','out.mp4'];
-  assert.deepEqual(renderFfmpegOverride()({args:copy}),copy);
+  assert.deepEqual(renderFfmpegOverride()({args:copy}),['-i','video.mp4','-c:v','copy',...STRIP_METADATA_ARGS,'out.mp4']);
+  assert.deepEqual(copy,['-i','video.mp4','-c:v','copy','out.mp4'],'copy args stay immutable');
+  assert.deepEqual(withStripMetadataArgs(['-i','in.mp4',...STRIP_METADATA_ARGS,'out.mp4']),['-i','in.mp4',...STRIP_METADATA_ARGS,'out.mp4'],'idempotent when -map_metadata already present');
+  assert.deepEqual(withStripMetadataArgs(['-i','in.mp4','-f','null','pipe:1']),['-i','in.mp4','-f','null','pipe:1'],'pipe output skipped');
+  assert.deepEqual(withStripMetadataArgs(['-i','in.mp4','-f','null','NUL']),['-i','in.mp4','-f','null','NUL'],'NUL output skipped');
   const custom=h264FfmpegOverride('h264_amf');
   const hardware=renderFfmpegOverride({hardwareOverride:custom})({type:'stitcher',args});
   assert.equal(hardware[hardware.indexOf('-c:v')+1],'h264_amf');
   assert(!hardware.includes('-threads:v'),'hardware encoder retains its settings');
+  assert.ok(hardware.includes('-map_metadata'),'hardware render strips metadata');
 }
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '100%' }), 10);
 assert.equal(resolveRenderConcurrency({ cores: 10, override: '70%' }), 7);

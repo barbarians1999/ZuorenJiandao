@@ -96,6 +96,7 @@ export type TimelineCompositionProps = Record<string, unknown> & {
   hiddenCaptionKeys?: Record<string, string | null>;
   onSelectedPreviewStatus?: SelectedPreviewStatusListener;
   previewAudioEnabled?: boolean;
+  scrubbing?: boolean;
 };
 
 function SelectedPreviewStatusReporter({ status, listener }: {
@@ -283,7 +284,7 @@ function RenderPictureLayers({
   return <>{picture}</>;
 }
 
-function TimelineContent({ state, project, transparent, disableAudio = false, browserRenderer = false, selectedItemId, hiddenCaptionKeys, onSelectedPreviewStatus, sequenceLimits, forceMuted = false }: TimelineCompositionProps) {
+function TimelineContent({ state, project, transparent, disableAudio = false, browserRenderer = false, selectedItemId, hiddenCaptionKeys, onSelectedPreviewStatus, sequenceLimits, forceMuted = false, scrubbing = false }: TimelineCompositionProps) {
   const audioEnabled = useContext(PreviewAudioEnabled);
   const [readyGlWindows, setReadyGlWindows] = useState<Set<string>>(() => new Set());
   const setGlWindowReady = useCallback((key: string, ready: boolean) => {
@@ -340,7 +341,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
                     audioWindowActive={audioWindowActive}
                     gainAt={(frame) => gainAt(item.track, frame)} canvasW={state.width} canvasH={state.height}
                     borderRadius={borderRadius} browserRenderer={browserRenderer}
-                    exactEffects={!environment.isPlayer || item.id === selectedItemId || hasPrivacyMosaic(item)}
+                    exactEffects={!environment.isPlayer || (!scrubbing && item.id === selectedItemId) || hasPrivacyMosaic(item)}
                     onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
                       ? onSelectedPreviewStatus : undefined} />}
             </ClipWrapper>
@@ -350,7 +351,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
           <>
             {fillBackground && <BackgroundFillLayer item={item} frameOffset={-eb} canvasW={state.width}
               canvasH={state.height} browserRenderer={browserRenderer}
-              exactEffects={!environment.isPlayer || item.id === selectedItemId || hasPrivacyMosaic(item)} />}
+              exactEffects={!environment.isPlayer || (!scrubbing && item.id === selectedItemId) || hasPrivacyMosaic(item)} />}
             {foreground}
           </>
         );
@@ -486,17 +487,24 @@ export function TimelineComposition(props: TimelineCompositionProps) {
       path: [item.timelineId ?? ''],
     });
   }
-  const plan = props.project && timelineId
-    ? resolveTimelineRenderPlan(props.project, timelineId, props.sequenceLimits)
-    : null;
-  const dependencies = plan
-    ? plan.timelineIds
-        .filter((id) => id !== timelineId)
-        .map((id) => props.project!.timelines.find((timeline) => timeline.id === id))
-        .filter((timeline): timeline is Timeline => !!timeline)
-        .map((timeline) => ({ ...timeline, assets: props.project!.assets }))
-    : [];
-  const readinessState = props.project ? { ...props.state, assets: props.project.assets } : props.state;
+  const plan = useMemo(() => (
+    props.project && timelineId
+      ? resolveTimelineRenderPlan(props.project, timelineId, props.sequenceLimits)
+      : null
+  ), [props.project, timelineId, props.sequenceLimits]);
+  const dependencies = useMemo(() => (
+    plan
+      ? plan.timelineIds
+          .filter((id) => id !== timelineId)
+          .map((id) => props.project!.timelines.find((timeline) => timeline.id === id))
+          .filter((timeline): timeline is Timeline => !!timeline)
+          .map((timeline) => ({ ...timeline, assets: props.project!.assets }))
+      : []
+  ), [plan, props.project, timelineId]);
+  const readinessState = useMemo(
+    () => (props.project ? { ...props.state, assets: props.project.assets } : props.state),
+    [props.project, props.state],
+  );
   return (
     <TimelineReadinessGate key={timelineReadinessKey(readinessState, dependencies)} state={readinessState} dependencies={dependencies}>
       {() => (

@@ -124,16 +124,56 @@ export function canHoistCaptionStrokeFilter(
   return boxShadow === 'none';
 }
 
+function normalizeComparableColor(color: string | undefined): string {
+  const raw = typeof color === 'string' ? color.trim().toLowerCase() : '';
+  if (!raw) return '';
+  const hexMatch = /^#([\da-f]+)$/.exec(raw);
+  if (hexMatch) {
+    const hex = hexMatch[1]!;
+    if (hex.length === 3) {
+      return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}ff`;
+    }
+    if (hex.length === 4) {
+      return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
+    }
+    if (hex.length === 6) {
+      return `#${hex}ff`;
+    }
+    if (hex.length === 8) {
+      return `#${hex}`;
+    }
+  }
+  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(raw);
+  if (rgbMatch) {
+    const toByteHex = (value: number): string => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
+    const r = toByteHex(Number(rgbMatch[1]));
+    const g = toByteHex(Number(rgbMatch[2]));
+    const b = toByteHex(Number(rgbMatch[3]));
+    const a = rgbMatch[4] === undefined ? 255 : Math.max(0, Math.min(255, Math.round(Number(rgbMatch[4]) * 255)));
+    return `#${r}${g}${b}${a.toString(16).padStart(2, '0')}`;
+  }
+  return raw.replace(/\s+/g, ' ');
+}
+
 /**
  * True when active karaoke word highlighting actually changes the rendered look
  * of a word (color or highlight background). When false, frame-by-frame changes
  * in `curIdx` do not require re-rendering the caption page.
  */
 export function captionNeedsWordActiveState(preset: CaptionStyle): boolean {
-  if (preset.highlightBackground) return true;
-  const baseColor = (preset.color ?? '').trim().toLowerCase();
-  const highlightColor = (preset.highlightColor ?? '').trim().toLowerCase();
-  return baseColor !== highlightColor;
+  if (preset.wholeLine) return false;
+  if (
+    preset.highlightBackground
+    && (!preset.background || normalizeComparableColor(preset.highlightBackground) !== normalizeComparableColor(preset.background))
+  ) {
+    return true;
+  }
+  if (!preset.background) {
+    if (nonNegativeNumber(preset.boxBorderWidth) > 0) return true;
+    const boxShadow = shadowWithBlurSize(preset.boxShadow, preset.boxShadowSize, '0 4px 12px #00000088');
+    if (boxShadow !== 'none') return true;
+  }
+  return normalizeComparableColor(preset.color) !== normalizeComparableColor(preset.highlightColor);
 }
 
 export function captionResolvedTextShadow(preset: CaptionStyle): string {

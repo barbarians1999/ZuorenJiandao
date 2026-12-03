@@ -60,6 +60,7 @@ export interface PreviewTransformOverlayProps {
   /** True when a caption cue is actively selected/edited on the canvas. */
   captionActive?: boolean;
   playing?: boolean;
+  scrubbing?: boolean;
 }
 
 const DOUBLE_CLICK_MS = 320;
@@ -171,9 +172,10 @@ export function PreviewTransformOverlay({
   onSetCompositionMosaic,
   captionActive = false,
   playing = false,
+  scrubbing = false,
 }: PreviewTransformOverlayProps) {
-  const playingRef = useRef(playing);
-  playingRef.current = playing;
+  const playingRef = useRef(playing || scrubbing);
+  playingRef.current = playing || scrubbing;
   const rootRef = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState(() => Math.round(playerRef.current?.getCurrentFrame() ?? 0));
   const [previewSize, setPreviewSize] = useState<PreviewSize>({ width: state.width, height: state.height });
@@ -229,12 +231,12 @@ export function PreviewTransformOverlay({
     };
   }, [playerRef]);
   useEffect(() => {
-    if (!playing && playerRef.current) {
+    if (!playing && !scrubbing && playerRef.current) {
       setFrame(Math.round(playerRef.current.getCurrentFrame()));
     }
-  }, [playing, playerRef]);
+  }, [playing, scrubbing, playerRef]);
 
-  const overlaySleeping = playing && !gestureRef.current && !textAutoEdit;
+  const overlaySleeping = (playing || scrubbing) && !gestureRef.current && !textAutoEdit;
   const candidates = useMemo(() => (overlaySleeping ? [] : visiblePreviewCandidates(state, frame)), [overlaySleeping, frame, state]);
   const selectedCandidate = useMemo(
     () => state.width > 0 && state.height > 0

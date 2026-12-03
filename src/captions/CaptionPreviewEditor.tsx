@@ -57,6 +57,7 @@ interface CaptionPreviewEditorProps {
   captions: CaptionsData;
   playerRef: RefObject<PlayerRef | null>;
   playing?: boolean;
+  scrubbing?: boolean;
   onUpdateCaptions: (patch: Partial<CaptionsData>) => void;
   onLivePreview?: (patch: Partial<CaptionsData> | null) => void;
   onActiveTargetChange?: (key: string | null) => void;
@@ -85,7 +86,7 @@ interface DragRef {
   moved: boolean;
 }
 
-export function CaptionPreviewEditor({ trackId, state, captions, playerRef, playing = false, onUpdateCaptions, onLivePreview, onActiveTargetChange, onSelectCaption, activeSelection, autoEditLaneId, onAutoEditHandled }: CaptionPreviewEditorProps) {
+export function CaptionPreviewEditor({ trackId, state, captions, playerRef, playing = false, scrubbing = false, onUpdateCaptions, onLivePreview, onActiveTargetChange, onSelectCaption, activeSelection, autoEditLaneId, onAutoEditHandled }: CaptionPreviewEditorProps) {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -115,8 +116,8 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     return () => ro.disconnect();
   }, []);
 
-  const playingRef = useRef(playing);
-  playingRef.current = playing;
+  const playingRef = useRef(playing || scrubbing);
+  playingRef.current = playing || scrubbing;
   // Follow the playhead (Player frameupdate)
   useEffect(() => {
     const player = playerRef.current;
@@ -131,9 +132,8 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     };
     const onFrame = (e: { detail: { frame: number } }) => {
       pendingFrame = e.detail.frame;
-      if (playingRef.current && player.isPlaying()) return;
-      if (!player.isPlaying()) { if (raf) { cancelAnimationFrame(raf); raf = 0; } flush(); return; }
-      // Player emits frameupdate from a React effect; defer playback UI updates outside that effect chain.
+      if (playingRef.current && !dragRef.current && !widthDragRef.current) return;
+      // Player emits frameupdate from a React effect; coalesce via rAF so rapid seeks never reflow synchronously.
       if (!raf) raf = requestAnimationFrame(flush);
     };
     player.addEventListener('frameupdate', onFrame);
@@ -147,10 +147,10 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     };
   }, [playerRef]);
   useEffect(() => {
-    if (!playing && playerRef.current) setFrame(playerRef.current.getCurrentFrame());
-  }, [playing, playerRef]);
+    if (!playing && !scrubbing && playerRef.current) setFrame(playerRef.current.getCurrentFrame());
+  }, [playing, scrubbing, playerRef]);
 
-  const overlaySleeping = playing && !editing && !drag && !widthDrag;
+  const overlaySleeping = (playing || scrubbing) && !editing && !drag && !widthDrag;
   // Always build flat cues when enabled so multi-lane auto tracks still get a
   // preview hitbox (manual lanes are preferred inside findCaptionPreviewTarget).
   const rows = useMemo(

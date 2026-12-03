@@ -58,6 +58,19 @@ export function resolveRenderMemorySettings({ freeMemoryBytes = freemem(), cores
   };
 }
 
+/** Strip source metadata/chapters on export so private tags (creation_time, GPS, device) never leak. */
+export const STRIP_METADATA_ARGS = Object.freeze(['-map_metadata', '-1', '-map_chapters', '-1']);
+
+/** Insert STRIP_METADATA_ARGS before the trailing output file path when safe and not already present. */
+export function withStripMetadataArgs(args) {
+  if (!Array.isArray(args) || args.length < 2 || args.includes('-map_metadata')) return [...(args ?? [])];
+  const output = args[args.length - 1];
+  if (typeof output !== 'string' || !output || output.startsWith('-') || /^(?:pipe:|null$|nul$|\/dev\/null$)/i.test(output)) {
+    return [...args];
+  }
+  return [...args.slice(0, -1), ...STRIP_METADATA_ARGS, output];
+}
+
 /** FFmpeg has a separate thread pool from render pages and OffthreadVideo.
  * Bound its software codec/filter workers without changing quality settings. */
 export function renderFfmpegOverride({ cores = availableParallelism(), freeMemoryBytes = freemem(), hardwareOverride } = {}) {
@@ -66,14 +79,14 @@ export function renderFfmpegOverride({ cores = availableParallelism(), freeMemor
     const args = hardwareOverride ? hardwareOverride(job) : [...job.args];
     const codec = args.findIndex((arg) => arg === '-c:v');
     // Video-copy/final mux and hardware encoding retain their own codec rules.
-    if (codec < 0 || args[codec + 1] !== 'libx264') return args;
+    if (codec < 0 || args[codec + 1] !== 'libx264') return withStripMetadataArgs(args);
     const bounded = ['-filter_threads', '1', '-filter_complex_threads', '1'];
     for (let index = 0; index < args.length; index++) {
       if (args[index] === '-i') bounded.push('-threads', String(threads));
       bounded.push(args[index]);
       if (index === codec + 1) bounded.push('-threads:v', String(threads));
     }
-    return bounded;
+    return withStripMetadataArgs(bounded);
   };
 }
 

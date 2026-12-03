@@ -68,13 +68,26 @@ export function extractOriginalPreviewSrc(src: string | undefined): string | und
   return withoutHash;
 }
 
-/** Release decoded media buffers, hardware decoder sessions, and HTTP sockets held by a video element. */
+/** Release decoded media buffers, hardware decoder sessions, and HTTP sockets held by a video element without blocking UI scrub frames. */
 export function releaseNativeVideoElement(video: HTMLVideoElement | null | undefined): void {
   if (!video) return;
   try {
     video.pause();
     video.removeAttribute('src');
-    video.load();
+    const schedule = typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout : null;
+    if (schedule) {
+      schedule(() => {
+        try {
+          if (!video.isConnected && !video.getAttribute('src')) {
+            video.load();
+          }
+        } catch {
+          // Ignore teardown errors on detached nodes
+        }
+      }, 0);
+    } else {
+      video.load();
+    }
   } catch {
     // Ignore teardown errors on detached nodes
   }

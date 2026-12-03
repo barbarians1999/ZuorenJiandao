@@ -20,6 +20,7 @@ interface PreviewMosaicOverlayProps {
   state: TimelineState;
   playerRef: RefObject<PlayerRef | null>;
   playing?: boolean;
+  scrubbing?: boolean;
   selectedEffectId?: string | null;
   onSelectEffect?: (effectId: string) => void;
   onSetItemEffects: (id: string, effects: ClipEffect[]) => void;
@@ -101,6 +102,7 @@ export function PreviewMosaicOverlay({
   state,
   playerRef,
   playing = false,
+  scrubbing = false,
   selectedEffectId = null,
   onSelectEffect,
   onSetItemEffects,
@@ -110,13 +112,13 @@ export function PreviewMosaicOverlay({
   const [frame, setFrame] = useState(() => Math.round(playerRef.current?.getCurrentFrame() ?? 0));
   const root = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
-  const playingRef = useRef(playing);
-  playingRef.current = playing;
+  const playingRef = useRef(playing || scrubbing);
+  playingRef.current = playing || scrubbing;
   const pending = useRef<MosaicRegion | null>(null);
   const raf = useRef(0);
   const latest = useRef({ state, playerRef, onSetItemEffects, onBeginHistoryGesture, onEndHistoryGesture });
   latest.current = { state, playerRef, onSetItemEffects, onBeginHistoryGesture, onEndHistoryGesture };
-  const overlaySleeping = playing && !gesture.current;
+  const overlaySleeping = (playing || scrubbing) && !gesture.current;
   const target = overlaySleeping ? null : targetAndGeometries(state, frame);
   const activeTarget = target
     ? (target.entries.find(({ entry }) => entry.id === selectedEffectId) ?? target.entries[0] ?? null)
@@ -141,8 +143,8 @@ export function PreviewMosaicOverlay({
     };
   }, [playerRef]);
   useEffect(() => {
-    if (!playing && playerRef.current) setFrame(Math.round(playerRef.current.getCurrentFrame()));
-  }, [playing, playerRef]);
+    if (!playing && !scrubbing && playerRef.current) setFrame(Math.round(playerRef.current.getCurrentFrame()));
+  }, [playing, scrubbing, playerRef]);
 
   const isValid = useCallback((g: Gesture) => {
     const current = latest.current.state;
