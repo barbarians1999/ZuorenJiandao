@@ -21,6 +21,16 @@ const SESSION_ID_PROPERTY = {
   description: 'Session id returned by begin_edit_session. All editor tools run against this draft.',
 };
 
+const SESSION_ID_OPTIONAL_PROPERTY = {
+  type: 'string',
+  description: 'Optional session id from begin_edit_session. Omit to read the committed project without acquiring an edit lock; pass an active editSessionId to read or render its uncommitted draft.',
+};
+
+const AUTO_COMMIT_PROPERTY = {
+  type: 'boolean',
+  description: 'Optional single-step shortcut: when true and editSessionId is omitted, runs this edit in a temporary session and immediately commits it (rejected if another session is active or manual approval is enabled).',
+};
+
 export const EXTERNAL_SESSION_TOOLS: readonly ExternalRegisteredTool[] = [
   {
     name: 'list_edit_sessions',
@@ -104,6 +114,36 @@ function withSession(tool: AgentToolSchema, description: string): ExternalRegist
   };
 }
 
+function withDraftSession(tool: AgentToolSchema, description: string): ExternalRegisteredTool {
+  const required = (tool.input_schema.required ?? []).filter((name) => name !== 'editSessionId');
+  return {
+    ...tool,
+    description,
+    input_schema: {
+      ...tool.input_schema,
+      properties: {
+        ...tool.input_schema.properties,
+        editSessionId: SESSION_ID_PROPERTY,
+        autoCommit: AUTO_COMMIT_PROPERTY,
+      },
+      ...(required.length ? { required } : {}),
+    },
+  };
+}
+
+function withOptionalSession(tool: AgentToolSchema, description: string): ExternalRegisteredTool {
+  const required = (tool.input_schema.required ?? []).filter((name) => name !== 'editSessionId');
+  return {
+    ...tool,
+    description,
+    input_schema: {
+      ...tool.input_schema,
+      properties: { ...tool.input_schema.properties, editSessionId: SESSION_ID_OPTIONAL_PROPERTY },
+      ...(required.length ? { required } : {}),
+    },
+  };
+}
+
 export function externalGlobalReadSchemas(tools: readonly AgentToolSchema[]): ExternalRegisteredTool[] {
   return tools.filter((tool) => isExternalGlobalReadTool(tool.name)).map((tool) => ({
     ...tool,
@@ -117,12 +157,16 @@ export function externalDraftSchemas(tools: readonly AgentToolSchema[]): Externa
     const multiplexesPersistentActions = tool.name === 'manage_design_style';
     const scopeDescription = multiplexesPersistentActions
       ? 'Read and ProjectDoc actions use the edit-session draft; owned-library writes act on live local data and require one-shot OpenChatCut confirmation. Pass editSessionId.'
-      : `${readOnly ? 'Reads' : 'Edits'} the edit-session draft; pass editSessionId.`;
+      : readOnly
+        ? 'Reads the committed project without acquiring an edit lock when editSessionId is omitted, or reads the active draft when editSessionId is passed.'
+        : 'Edits the edit-session draft; pass editSessionId (or autoCommit=true for a single-step edit).';
+    const wrapped = readOnly
+      ? withOptionalSession(tool, `${tool.description ?? tool.name} ${scopeDescription}`)
+      : multiplexesPersistentActions
+        ? withSession(tool, `${tool.description ?? tool.name} ${scopeDescription}`)
+        : withDraftSession(tool, `${tool.description ?? tool.name} ${scopeDescription}`);
     return {
-      ...withSession(
-        tool,
-        `${tool.description ?? tool.name} ${scopeDescription}`,
-      ),
+      ...wrapped,
       annotations: {
         readOnlyHint: readOnly,
         destructiveHint: multiplexesPersistentActions,

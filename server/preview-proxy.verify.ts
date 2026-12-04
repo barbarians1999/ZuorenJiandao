@@ -251,12 +251,14 @@ try {
   const builtAlphaProbe = await probePreviewSource(builtAlphaWebm, new AbortController().signal);
   assert.equal(builtAlphaProbe.codec, 'vp9');
   assert.equal(builtAlphaProbe.hasAlpha, true, 'generated WebM proxy preserves alpha channel');
+  const proxyFileHeaders: Record<string, string> = {};
   await handlePreviewProxyFile(
     { url: alphaMovPayload!.proxy.previewSrc! } as IncomingMessage,
-    { setHeader: () => {}, destroyed: false } as unknown as ServerResponse,
+    { setHeader: (name: string, value: string) => { proxyFileHeaders[name] = value; }, destroyed: false } as unknown as ServerResponse,
     alphaMovDeps,
   );
   assert.equal(servedPath, builtAlphaWebm, 'format=webm serves the alpha-preserving WebM proxy');
+  assert.equal(proxyFileHeaders['Cache-Control'], 'no-store', 'proxy file streaming sets Cache-Control: no-store to avoid Chromium HTTP Range cache-lock contention');
 
   const hwProxyArgs = previewProxyEncodeArgs('in.mp4', 'out.mp4', 'h264_amf', 30, ['-hwaccel', 'd3d11va']);
   assert.equal(hwProxyArgs[hwProxyArgs.indexOf('-i') - 2], '-hwaccel');

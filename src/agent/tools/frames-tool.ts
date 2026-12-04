@@ -237,6 +237,7 @@ async function renderStills(
     prepared = await prepareBrowserRenderSnapshots({ state, project, timelineId });
     const res = await fetch('/render-still', {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         state: prepared.state,
@@ -379,9 +380,13 @@ async function viewTimelineFrames(args: Args, ctx: AgentContext): Promise<unknow
   if (total <= 0 || !state.items.length) {
     return { error: 'timeline is empty — nothing to render' };
   }
+  const syncedProject: ProjectDoc = {
+    ...project,
+    timelines: project.timelines.map((timeline) => (timeline.id === state.id ? state : timeline)),
+  };
   const frames = pickFrames(args, total, state.fps, DEFAULT_TIMELINE_SCAN);
   const note = `时间线「${state.name}」${frames.length} 帧（绝对时间线坐标 f${frames.join(', f')}，共 ${total} @${state.fps}fps）——目标时间线草稿合成画面（含未提交编辑）`;
-  const rendered = await renderStills(state, frames, note, project, state.id, {
+  const rendered = await renderStills(state, frames, note, syncedProject, state.id, {
     format: args.format === 'png' ? 'png' : undefined,
     fullResolution: args.fullResolution === true,
   });

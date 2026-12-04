@@ -121,6 +121,7 @@ try {
   assert.equal(ready.proxy.status, 'ready');
   const file = await fetch(origin + ready.proxy.previewSrc);
   assert.equal(file.status, 200, 'ready proxy above budget must actually be readable');
+  assert.equal(file.headers.get('cache-control'), 'no-store', 'proxy file avoids immutable cache headers that lock concurrent Range streams');
   const bytes = await file.arrayBuffer();
   assert(bytes.byteLength > 1, 'fixture exceeds the configured cache budget');
   const again = await request();
@@ -128,9 +129,20 @@ try {
   const scansBeforeRange = previewScans;
   const range = await fetch(origin + ready.proxy.previewSrc, { headers: { Range: 'bytes=0-31' } });
   assert.equal(range.status, 206);
+  assert.equal(range.headers.get('cache-control'), 'no-store', '206 Range proxy response avoids HTTP cache-lock contention');
   assert.equal((await range.arrayBuffer()).byteLength, 32);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(previewScans, scansBeforeRange, 'playing a cached range does not trigger cache scans');
+  const segRes = await fetch(`${origin}/api/filmstrip?src=${encodeURIComponent('/media/uploads/fixture.mp4')}&startMs=0&endMs=500&frames=4`);
+  assert.equal(segRes.status, 200, 'segment filmstrip endpoint returns 200');
+  assert.equal(segRes.headers.get('X-Filmstrip-Frame-Count'), '4');
+  assert.equal(segRes.headers.get('X-Filmstrip-Start-Ms'), '0');
+  assert.equal(segRes.headers.get('X-Filmstrip-End-Ms'), '500');
+  assert.ok((await segRes.arrayBuffer()).byteLength > 0, 'segment filmstrip returns image bytes');
+  const badSeg1 = await fetch(`${origin}/api/filmstrip?src=${encodeURIComponent('/media/uploads/fixture.mp4')}&startMs=500&endMs=100`);
+  assert.equal(badSeg1.status, 400, 'inverted segment range returns 400');
+  const badSeg2 = await fetch(`${origin}/api/filmstrip?src=${encodeURIComponent('/media/uploads/fixture.mp4')}&startMs=-1&endMs=200`);
+  assert.equal(badSeg2.status, 400, 'negative startMs returns 400');
   const peakPaths = ['peaks.json', 'peaks-v2.json', 'peaks-v12.json']
     .map((kind) => join(uploadDir(), '.preview', `fixture.mp4.preview-v3-test.${kind}`));
   await Promise.all(peakPaths.map((path) => writeFile(path, 'peak-cache')));

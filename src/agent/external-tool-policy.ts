@@ -80,6 +80,7 @@ const SERVER_DIRECT_EDIT_TOOL_NAMES: Record<string, true> = {
   import_media: true,
   finalize_uploaded_asset: true,
   manage_media_pool: true,
+  manage_versions: true,
   edit_item: true,
 };
 

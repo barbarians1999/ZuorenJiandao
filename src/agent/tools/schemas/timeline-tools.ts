@@ -4,11 +4,14 @@ export const TIMELINE_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'manage_timelines',
     description:
-      'Manage project timelines (sequences): list/create/duplicate/switch/update/delete, insert one timeline as a nested sequence instance in the active timeline, or pack_compound / unpack_compound (group clips into an editable compound clip or expand one level back to tracks). Nested instances reference the child timeline without copying it and reject missing/cyclic references.',
+      'Manage project timelines (sequences): list/create/duplicate/switch/update/delete, insert one timeline as a nested sequence instance in the active timeline, pack_compound / unpack_compound, or import_from_project (import a sequence and its deduplicated assets from another independent chapter project into this project and optionally insert it onto the active timeline as a compound sequence clip). Nested instances reference the child timeline without copying it and reject missing/cyclic references.',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'create', 'duplicate', 'switch', 'update', 'delete', 'insert', 'pack_compound', 'unpack_compound'], description: 'What to do.' },
+        action: { type: 'string', enum: ['list', 'create', 'duplicate', 'switch', 'update', 'delete', 'insert', 'pack_compound', 'unpack_compound', 'import_from_project'], description: 'What to do.' },
+        sourceProjectId: { type: 'string', description: 'import_from_project: source chapter project id (or unique prefix).' },
+        sourceTimelineId: { type: 'string', description: 'import_from_project: optional timeline id/prefix/name inside sourceProjectId (defaults to its active timeline).' },
+        insertIntoActive: { type: 'boolean', description: 'import_from_project: also insert the imported sequence onto the active timeline as a compound clip (default true).' },
         timelineId: { type: 'string', description: 'Target timeline id (prefix/name ok). insert: the child timeline to reference; update defaults to active.' },
         timelineIds: { type: 'array', items: { type: 'string' }, description: 'delete: several timeline ids (prefixes ok).' },
         name: { type: 'string', description: 'create/duplicate: the new timeline\'s name; update: rename; pack_compound: optional compound clip name.' },

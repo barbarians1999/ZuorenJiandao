@@ -2,7 +2,7 @@
 // Marquee selection in blank space (marquee), pen keyframe point drag (penDrag), selection mode reference picking (pickDrag).
 // move/up are hung on the scroll container; each gesture setsPointerCapture to the appropriate target.
 // The applySnap and multi-select click semantics are also here - they are only used by this machine.
-import { useCallback, useEffect, useRef, useState, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from 'react';
 import {
   isItemSelected, selectedIdsOf, trackKind,
   type KeyframeEasing, type KeyframeProp, type TimelineItem, type TimelineState, type TrackId,
@@ -40,6 +40,23 @@ export interface Marquee { x0: number; y0: number; x1: number; y1: number; addit
 export interface TimelineMarqueeSelection {
   itemIds: string[];
   captionSelections: CaptionSelectionRef[];
+}
+
+export interface TimelinePointerActions {
+  setPenDrag: PointerStateSetter<PenDrag | null>;
+  startDrag: (
+    e: React.PointerEvent,
+    id: string,
+    mode: DragMode,
+    baseStart: number,
+    baseDur: number,
+    baseTrack: TrackId,
+    baseSrcIn?: number,
+    foldGroupId?: string,
+  ) => void;
+  startRollDrag: (e: React.PointerEvent, leftId: string, rightId: string) => void;
+  startPick: (e: React.PointerEvent, origin: TimelinePickDrag['origin'], item?: TimelineItem) => void;
+  startMarquee: (e: React.PointerEvent) => void;
 }
 
 type PointerStateSetter<T> = (next: SetStateAction<T>, publish?: boolean) => void;
@@ -81,6 +98,7 @@ interface PointerDeps {
   onDropSelectionToChat?: (selection: TimelineMarqueeSelection) => void;
   onGestureStart?: (pointerId: number, clientX: number, clientY: number) => void;
   onGestureEnd?: () => void;
+  marqueeOverlayRef?: RefObject<HTMLDivElement | null>;
 }
 
 export function useTimelinePointer(deps: PointerDeps) {
@@ -88,7 +106,7 @@ export function useTimelinePointer(deps: PointerDeps) {
     state, commands, editMode, snapping, pickMode, px,
     playheadRef, scrollRef, frameFromClientX, trackFromClientY, selectionInMarquee,
     onMarqueeCaptionSelect, selectedCaptions, isOverChatComposer, onDropSelectionToChat,
-    onGestureStart, onGestureEnd,
+    onGestureStart, onGestureEnd, marqueeOverlayRef,
   } = deps;
   const [drag, setDrag, dragRef] = usePointerState<Drag | null>(null);
   // pen mode: one opacity keyframe dot being dragged (live preview, atomic commit on release)
@@ -106,6 +124,26 @@ export function useTimelinePointer(deps: PointerDeps) {
   const pendingSnapExcludeRef = useRef<readonly string[] | null>(null);
   const pendingMove = useRef<{ clientX: number; clientY: number } | null>(null);
   const pointerMoveRaf = useRef(0);
+
+  const syncMarqueeOverlay = useCallback((next: Marquee | null) => {
+    const el = marqueeOverlayRef?.current;
+    if (!el) return;
+    if (!next) {
+      el.style.display = 'none';
+      return;
+    }
+    const w = Math.abs(next.x1 - next.x0);
+    const h = Math.abs(next.y1 - next.y0);
+    if (w < 2 && h < 2) {
+      el.style.display = 'none';
+      return;
+    }
+    el.style.display = 'block';
+    el.style.left = `${Math.min(next.x0, next.x1)}px`;
+    el.style.top = `${Math.min(next.y0, next.y1)}px`;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+  }, [marqueeOverlayRef]);
 
   const startPick = (e: React.PointerEvent, origin: TimelinePickDrag['origin'], item?: TimelineItem) => {
     e.stopPropagation();
@@ -128,10 +166,12 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     // Capture on the scroll container so move/up keep firing (same target as handlers).
     scrollRef.current?.setPointerCapture?.(e.pointerId);
-    setMarquee({
+    const initialMarquee = {
       x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY,
       additive,
-    });
+    };
+    setMarquee(initialMarquee);
+    syncMarqueeOverlay(initialMarquee);
     onGestureStart?.(e.pointerId, e.clientX, e.clientY);
   };
 
@@ -283,7 +323,9 @@ export function useTimelinePointer(deps: PointerDeps) {
   const applyPointerMove = (clientX: number, clientY: number, publish = true) => {
     const currentMarquee = marqueeRef.current;
     if (currentMarquee) {
-      setMarquee({ ...currentMarquee, x1: clientX, y1: clientY }, publish);
+      const nextMarquee = { ...currentMarquee, x1: clientX, y1: clientY };
+      setMarquee(nextMarquee, marqueeOverlayRef ? false : publish);
+      syncMarqueeOverlay(nextMarquee);
       return;
     }
     const currentPick = pickDragRef.current;
@@ -335,6 +377,19 @@ export function useTimelinePointer(deps: PointerDeps) {
       pixelsPerFrame: px, lastPixelsPerFrame: currentDrag.lastPx ?? px,
     });
     const rawDelta = Math.round(rawDeltaF);
+    const targetTrack = currentDrag.mode === 'move' ? trackFromClientY(clientY) : currentDrag.baseTrack;
+    if (
+      publish
+      && currentDrag.activated
+      && rawDelta === Math.round(currentDrag.rawDeltaF ?? currentDrag.deltaF)
+      && targetTrack === currentDrag.targetTrack
+    ) {
+      currentDrag.rawDeltaF = rawDeltaF;
+      currentDrag.lastClientX = clientX;
+      currentDrag.lastScrollLeft = scrollLeft;
+      currentDrag.lastPx = px;
+      return;
+    }
     const updatedDrag = { ...currentDrag, activated: true, rawDeltaF, lastClientX: clientX, lastScrollLeft: scrollLeft, lastPx: px };
     if (currentDrag.mode === 'slip') {
       setDrag({ ...updatedDrag, deltaF: rawDelta, targetTrack: currentDrag.baseTrack, snapAt: null }, publish);
@@ -351,7 +406,6 @@ export function useTimelinePointer(deps: PointerDeps) {
         plannedState: plan.state, planError: plan.error, limitMessage: plan.limitMessage }, publish);
       return;
     }
-    const targetTrack = currentDrag.mode === 'move' ? trackFromClientY(clientY) : currentDrag.baseTrack;
     const draggedPrimary = state.items.find((item) => item.id === currentDrag.id);
     const validTargetTrack = currentDrag.mode !== 'move' || targetTrack === currentDrag.baseTrack
       || !draggedPrimary || canItemMoveToTrack(state, draggedPrimary, targetTrack);
@@ -401,6 +455,20 @@ export function useTimelinePointer(deps: PointerDeps) {
       : snapped.deltaF;
     const deltaF = Math.min(Math.max(selectionDelta, floor), cap);
     const snapAt = deltaF === snapped.deltaF ? snapped.snapAt : null;
+    if (
+      publish
+      && currentDrag.activated
+      && deltaF === currentDrag.deltaF
+      && targetTrack === currentDrag.targetTrack
+      && snapAt === currentDrag.snapAt
+      && currentDrag.plannedState !== undefined
+    ) {
+      currentDrag.rawDeltaF = rawDeltaF;
+      currentDrag.lastClientX = clientX;
+      currentDrag.lastScrollLeft = scrollLeft;
+      currentDrag.lastPx = px;
+      return;
+    }
     const nextDrag = { ...updatedDrag, deltaF, targetTrack, snapAt, plannedState: undefined,
       planError: undefined, limitMessage: undefined, newTrackDrop: newLaneDrop, newTrackPlacement: newLanePlacement ?? undefined };
     if (currentDrag.mode === 'move' && !newLaneDrop) {
@@ -453,9 +521,10 @@ export function useTimelinePointer(deps: PointerDeps) {
     setDrag(null);
     setPenDrag(null);
     setMarquee(null);
+    syncMarqueeOverlay(null);
     setPickDrag(null);
     onGestureEnd?.();
-  }, [onGestureEnd, setDrag, setMarquee, setPenDrag, setPickDrag]);
+  }, [onGestureEnd, setDrag, setMarquee, setPenDrag, setPickDrag, syncMarqueeOverlay]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || (
@@ -486,6 +555,7 @@ export function useTimelinePointer(deps: PointerDeps) {
     const currentMarquee = marqueeRef.current;
     if (currentMarquee) {
       setMarquee(null);
+      syncMarqueeOverlay(null);
       const dx = Math.abs(currentMarquee.x1 - currentMarquee.x0);
       const dy = Math.abs(currentMarquee.y1 - currentMarquee.y0);
       if (dx < 4 && dy < 4) {
@@ -602,11 +672,22 @@ export function useTimelinePointer(deps: PointerDeps) {
   };
   const onPointerCancel = () => cancelPointerGesture();
 
+  const actionHandlersRef = useRef({ startDrag, startRollDrag, startPick, startMarquee });
+  actionHandlersRef.current = { startDrag, startRollDrag, startPick, startMarquee };
+  const actions = useMemo<TimelinePointerActions>(() => ({
+    setPenDrag,
+    startDrag: (...args: Parameters<TimelinePointerActions['startDrag']>) => actionHandlersRef.current.startDrag(...args),
+    startRollDrag: (...args: Parameters<TimelinePointerActions['startRollDrag']>) => actionHandlersRef.current.startRollDrag(...args),
+    startPick: (...args: Parameters<TimelinePointerActions['startPick']>) => actionHandlersRef.current.startPick(...args),
+    startMarquee: (...args: Parameters<TimelinePointerActions['startMarquee']>) => actionHandlersRef.current.startMarquee(...args),
+  }), [setPenDrag]);
+
   return {
     drag,
     dragSelection: dragSelectionRef.current,
     penDrag,
     setPenDrag,
+    actions,
     marquee,
     pickDrag,
     startDrag,

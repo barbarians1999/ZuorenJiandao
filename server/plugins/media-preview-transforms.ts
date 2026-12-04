@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
@@ -23,6 +23,11 @@ export interface FilmstripSpec {
   cellWidth: number;
   cellHeight: number;
   durationMs: number;
+}
+
+export interface FilmstripSegmentSpec extends FilmstripSpec {
+  startMs: number;
+  endMs: number;
 }
 
 /** Keep the source-frame geometry deterministic so the timeline can draw the
@@ -210,6 +215,91 @@ export async function buildFilmstrip(
     await run(ffmpegBin(), [
       '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
       '-i', join(work, 'f-%03d.jpg'), '-vf', `tile=${present.length}x1`,
+      '-frames:v', '1', '-q:v', '3', out,
+    ], signal);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+export async function buildFilmstripSegment(
+  file: string,
+  spec: FilmstripSegmentSpec,
+  out: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const frameCount = Math.max(1, Math.round(spec.frameCount));
+  const { cellWidth, cellHeight } = spec;
+  const maxTimeSec = Math.max(0, spec.durationMs / 1000 - 0.08);
+  const spanMs = Math.max(1, spec.endMs - spec.startMs);
+  const times = Array.from({ length: frameCount }, (_, index) => {
+    const rawSec = (spec.startMs + ((index + 0.5) / frameCount) * spanMs) / 1000;
+    return Math.max(0, Math.min(maxTimeSec, rawSec));
+  });
+  const scaleCrop = `scale=${cellWidth}:${cellHeight}:force_original_aspect_ratio=increase,crop=${cellWidth}:${cellHeight}`;
+
+  if (frameCount === 1) {
+    await run(ffmpegBin(), [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+      ...(await resolveHwDecodeArgs(ffmpegBin(), undefined)),
+      '-ss', String(times[0]!), '-i', file, '-an', '-frames:v', '1',
+      '-vf', scaleCrop, '-q:v', '3', out,
+    ], signal);
+    return;
+  }
+
+  const inputArgs: string[] = [];
+  const filterParts: string[] = [];
+  const hstackInputs: string[] = [];
+  for (let i = 0; i < times.length; i += 1) {
+    inputArgs.push('-ss', String(times[i]!), '-i', file);
+    filterParts.push(`[${i}:v]trim=end_frame=1,${scaleCrop}[v${i}]`);
+    hstackInputs.push(`[v${i}]`);
+  }
+  const filterComplex = `${filterParts.join(';')};${hstackInputs.join('')}hstack=inputs=${times.length}[out]`;
+
+  try {
+    await run(ffmpegBin(), [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+      ...inputArgs,
+      '-filter_complex', filterComplex,
+      '-map', '[out]', '-an', '-frames:v', '1', '-q:v', '3', out,
+    ], signal);
+    return;
+  } catch (error) {
+    if (signal.aborted) throw error;
+  }
+
+  const work = await mkdtemp(join(tmpdir(), 'cc-strip-seg-'));
+  try {
+    const cells = times.map((time, index) => ({
+      time,
+      path: join(work, `f-${String(index).padStart(3, '0')}.jpg`),
+    }));
+    const hwDecodeArgs = await resolveHwDecodeArgs(ffmpegBin(), undefined);
+    for (const cell of cells) {
+      await run(ffmpegBin(), [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+        ...hwDecodeArgs,
+        '-ss', String(cell.time), '-i', file, '-an', '-frames:v', '1',
+        '-vf', scaleCrop, '-q:v', '2', cell.path,
+      ], signal).catch((error) => {
+        if (signal.aborted) throw error;
+      });
+    }
+    const presentPaths = cells.map((cell) => cell.path).filter((path) => existsSync(path));
+    if (!presentPaths.length) throw new Error('no frames extracted');
+    let lastPresent = presentPaths[0]!;
+    for (const cell of cells) {
+      if (existsSync(cell.path)) {
+        lastPresent = cell.path;
+      } else {
+        await copyFile(lastPresent, cell.path);
+      }
+    }
+    await run(ffmpegBin(), [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+      '-i', join(work, 'f-%03d.jpg'), '-vf', `tile=${frameCount}x1`,
       '-frames:v', '1', '-q:v', '3', out,
     ], signal);
   } finally {

@@ -188,6 +188,23 @@ export async function renewProjectEditOwnership(
   });
 }
 
+export async function activeExternalProjectOwner(projectId: string): Promise<ProjectEditOwnershipClaim | null> {
+  if (!projectId.trim()) return null;
+  return withSerializedProjectStore(async (store) => {
+    const entry = await store.readEntry(projectEditOwnershipKey(projectId));
+    if (!entry.found) return null;
+    const current = parseProjectEditOwnership(entry.value, projectId);
+    if (!current || current.leaseExpiresAt <= Date.now()) return null;
+    return {
+      projectId: current.projectId,
+      ownerKind: current.ownerKind,
+      ownerId: current.ownerId,
+      epoch: current.epoch,
+      baseRevision: current.baseRevision,
+    };
+  });
+}
+
 export async function releaseProjectEditOwnership(claim: ProjectEditOwnershipClaim): Promise<void> {
   await withSerializedProjectStore(async (store) => {
     const key = projectEditOwnershipKey(claim.projectId);

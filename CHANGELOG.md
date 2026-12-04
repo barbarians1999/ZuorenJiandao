@@ -6,6 +6,30 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.9] - 2026-12-04
+
+### 多 Agent / 外部 MCP 自动化剪辑工作流全面升级
+- **只读查看与抽帧免占编辑锁 + 会话内实时渲染（`src/agent/external-tool-shape.ts`、`src/agent/external-bridge-runtime.ts`、`src/agent/tools/captions-actions.ts`、`src/agent/tools/frames-tool.ts`、`server/external-agent/offline-frames-tools.ts`、`server/external-agent/edit-session-ownership.ts`、`server/external-agent/broker.ts`）**：
+  - `read_timeline`、`read_captions`、`view_timeline_frames` 等只读工具免开启 `begin_edit_session` 即可读取已提交工程状态；传入活跃 `editSessionId` 调用 `view_timeline_frames` 时实时渲染草稿中未提交的字幕样式/布局与遮罩参数，并为空闲过久的空 `drafting` 会话增加自动提示与安全清理防锁死。
+- **会话内保存版本/导入素材顺延 `baseRevision`（`src/agent/external-bridge-runtime.ts`、`server/external-agent/offline-runtime.ts`）**：
+  - 活跃编辑会话中执行 `manage_versions(action="save")` 或 `import_assets` 后自动同步最新 `baseRevision`，消除版本号冲突导致后续编辑被踢出的问题。
+- **多轨混合批量 `edit_item(adds)` 严格落轨（`src/agent/tools/edit-item-generic.ts`、`src/editor/storeCommands.ts`、`src/editor/storeCommandBuilder.ts`、`src/agent/tools/edit-item-commit.ts`、`server/external-agent/offline-edit-item.ts`）**：
+  - 为显式指定 `trackId` 的批量条目透传 `strictTrack: true`，修复单次混合添加多种媒体及 `props`/`mask`/`parallax` 时高轨素材偶发串轨到 `V1` 拉长总时长的问题。
+- **字幕样式读取与工程生命周期接口补齐（`src/agent/tools/captions-tools.ts`、`server/external-agent/mcp.ts`、`server/external-agent/projects.ts`、`server/external-agent/mcp-controls.ts`）**：
+  - `read_captions` 完整透出每条字幕轨当前的 `style`、`styleOverride` 与 `layout`；新增 `rename_project` 与带活跃会话检查及 `expectedName` 核验的 `delete_project`。
+- **跨工程序列一键拼装、时间轴摘要/筛选、参数容错、单步提交与离线增强（`src/editor/projectSequenceImport.ts`、`src/agent/tools/timeline-tools.ts`、`src/agent/tools/core-data-tools.ts`、`src/agent/tools/timeline-item-projection.ts`、`src/agent/tools/track-tools.ts`、`src/editor/imageStyling.ts`、`server/external-agent/offline-version-tools.ts`、`server/external-agent/mcp-binding.ts`）**：
+  - 新增 `manage_timelines(action="import_from_project")` 支持多 Agent 分章并行剪辑后按复合片段拼回主工程并自动去重媒体资产、重排 ID；
+  - `read_timeline` 新增画布/时长/轨道汇总、`mask` 字段透出以及 `summaryOnly` / 按轨道 / 按时间区间过滤；
+  - 支持 `mask` 的 `shape`/`centerX`/`centerY` 别名、`image`/`video`/`gif`/`svg` 的视觉属性自动归位、`edit_track` 的 `add`/`rename` 与扁平参数、非高风险草稿修改 `autoCommit: true` 一步直达落盘，以及离线 `manage_versions` / `list_edit_sessions` 与 `target_project(..., readOnly: true)` 免锁只读挂载。
+
+### 时间轴胶片缩略图、画布实时拖拽、局部模糊预览与播放流畅度优化
+- **分块 LOD 胶片缩略图与波形恢复（`src/media/filmstripLayout.ts`、`src/media/filmstripSegments.ts`、`src/components/timeline/ClipMediaLayers.tsx`、`src/components/timeline/Timeline.tsx`、`server/plugins/media-preview.ts`、`server/plugins/media-preview-transforms.ts`、`server/preview-proxy.ts`）**：
+  - 长视频胶片缩略图按视口缩放与可见区间分段按需加载、共享视频/音频条带缓存并修复长媒体波形恢复与多片段预览竞争。
+- **预览画布实时变换与播放器轻量局部高斯模糊（`src/components/preview/liveTransformPreview.ts`、`src/editor/LiveItemTransformContext.ts`、`src/components/preview/PreviewTransformOverlay.tsx`、`src/editor/PlayerLocalBlurSurface.tsx`、`src/editor/TimelineMediaLayer.tsx`、`src/editor/TimelineComposition.tsx`）**：
+  - 拖拽画面变换、蒙版与马赛克时直接驱动实时预览状态，避免高频改写工程文档引发掉帧；局部高斯模糊新增播放器轻量实时渲染表面。
+- **时间轴交互节流与原生播放稳定保护（`src/media/nativePlaybackGuard.ts`、`src/components/timeline/useTimelinePointer.ts`、`src/components/timeline/useTimelineController.ts`、`src/components/PreviewPanel.tsx`、`src/editor/EditorWorkspaceView.tsx`）**：
+  - 加固原生播放保护与指针拖动稳定性，减少复杂工程播放与缩放拖动卡顿。
+
 ## [0.6.8] - 2026-12-04
 
 ### 修复与界面打磨

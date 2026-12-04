@@ -160,6 +160,12 @@ export async function renameExternalProject(
   projectId: string,
   patch: { name?: string; description?: string | null },
 ): Promise<ExternalProjectMeta> {
+  if (patch.name !== undefined && !patch.name.trim()) {
+    throw new Error('name must be a non-empty string');
+  }
+  if (patch.name === undefined && patch.description === undefined) {
+    throw new Error('rename_project requires name and/or description');
+  }
   const meta = await resolveExternalProjectMeta(projectId, true);
   const nextName = typeof patch.name === 'string' && patch.name.trim()
     ? patch.name.trim()

@@ -1,7 +1,7 @@
 // Track header unit: highlighted track label + show/mute/lock/caption menu/dodge/delete actions,
 // plus the "Auto-dodge · mix role" popover. Cross-track menu exclusivity stays in Timeline;
 // this component only renders and forwards commands.
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { theme } from '../../theme';
 import { Icon } from '../icons';
 import type { EditorCommands } from '../../editor/store';
@@ -68,7 +68,7 @@ function trackDeleteTitle(
   return t('删除轨道');
 }
 
-export function TrackHead({
+export const TrackHead = memo(function TrackHead({
   trackId, kind, isText = false, isEffect = false, trackName, customName, config, deleteBlockedReason, onDelete, onStartReorder, isReorderSource = false,
   canMoveUp = false, canMoveDown = false, onMoveUp, onMoveDown, onOpenContextMenu, selected = false, onSelect, menuElevated, width,
   commands, onToggleCaptions, onToggleCaptionMenu, onToggleDuckMenu, duckMenuPos, onCloseDuckMenu, onBackDuckMenu, children,
@@ -222,7 +222,7 @@ export function TrackHead({
       )}
     </div>
   );
-}
+});
 
 // Duck (auto-dodge) role menu is a track-head menu item, not a
 // permanent widget. Sets the per-track role (anchor speech / follower music) + duck depth;

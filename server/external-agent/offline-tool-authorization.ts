@@ -11,6 +11,7 @@ const OFFLINE_PERSISTENT_LOCAL_TOOLS = new Set([
   'import_asset',
   'import_assets',
   'import_folder',
+  'manage_versions',
 ]);
 
 export function assertOfflineToolAllowed(

@@ -71,6 +71,28 @@ export function timelineFrameWindow(
   return { startFrame, endFrame };
 }
 
+export function visibleWindowCoversViewport(
+  window: TimelineFrameWindow,
+  scrollLeft: number,
+  clientWidth: number,
+  pxPerFrame: number,
+  bufferPx = 180,
+  overscanPx = TIMELINE_OVERSCAN_PX,
+): boolean {
+  const safePx = Math.max(pxPerFrame, 0.001);
+  const viewStartPx = Math.max(0, scrollLeft - HEADER_W);
+  const viewEndPx = Math.max(viewStartPx, scrollLeft + clientWidth - HEADER_W);
+  const needStart = Math.max(0, Math.floor((viewStartPx - bufferPx) / safePx));
+  const needEnd = Math.max(needStart, Math.ceil((viewEndPx + bufferPx) / safePx));
+  const maxDesiredSpan = Math.ceil((clientWidth * 2 + overscanPx * 6) / safePx);
+  const prevSpan = window.endFrame - window.startFrame;
+  return (
+    window.startFrame <= needStart
+    && window.endFrame >= needEnd
+    && prevSpan <= Math.max(maxDesiredSpan, needEnd - needStart + 1)
+  );
+}
+
 export function intersectFrameRange(
   startFrame: number,
   durationInFrames: number,

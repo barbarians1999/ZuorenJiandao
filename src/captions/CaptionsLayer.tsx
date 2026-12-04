@@ -34,14 +34,14 @@ const CAPTION_WORD_RUN_STYLE = {
 
 // Renders the active caption page for the current frame. Lives inside the
 // Remotion composition, so it shows in the Player preview AND burns into export.
-export function CaptionsLayer({ captions, items, hiddenKey }: { captions: CaptionsData; items: TimelineItem[]; hiddenKey?: string | null }) {
+export const CaptionsLayer = memo(function CaptionsLayer({ captions, items, hiddenKey }: { captions: CaptionsData; items: TimelineItem[]; hiddenKey?: string | null }) {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const ms = (frame / fps) * 1000; // absolute timeline ms (words already re-timed)
   // Multi-lane scope(sourceEntries)→ lane engine; otherwise single-stream old path (bytes unchanged)
   if (captions.sourceEntries?.length) return <MultiLaneCaptions captions={captions} items={items} ms={ms} width={width} height={height} hiddenKey={hiddenKey} />;
   return <SingleStreamCaptions captions={captions} items={items} ms={ms} width={width} height={height} fps={fps} hiddenKey={hiddenKey} />;
-}
+});
 
 function SingleStreamCaptions({ captions, items, ms, width, height, fps, hiddenKey }: { captions: CaptionsData; items: TimelineItem[]; ms: number; width: number; height: number; fps: number; hiddenKey?: string | null }) {
   const basePreset = useMemo(() => effectivePreset(captions), [captions]);

@@ -203,3 +203,45 @@ assert.equal(
 const pointerSource = (await import('node:fs')).readFileSync(new URL('./useTimelinePointer.ts', import.meta.url), 'utf8');
 assert.match(pointerSource, /currentDrag\.mode === 'move' && currentDrag\.activated === false/, 'plain clicks inside 4px deadzone do not trigger clip moves');
 assert.match(pointerSource, /canItemMoveToTrack\(state, draggedPrimary, targetTrack\)/, 'vertical drags prevent video clips from jumping onto dedicated text tracks');
+
+// Regression: TrackLane/CaptionTrackLane memo stability & Ctrl+Wheel zoom viewport coverage check.
+const { visibleWindowCoversViewport, timelineFrameWindow } = await import('./timelineUtil');
+const initialWin = timelineFrameWindow(0, 1000, 1, 720);
+assert.equal(
+  visibleWindowCoversViewport(initialWin, 0, 1000, 1.15),
+  true,
+  'small Ctrl+Wheel zoom inside overscan buffer reuses existing visibleWindow without a second render pass',
+);
+assert.equal(
+  visibleWindowCoversViewport(initialWin, 0, 1000, 0.2),
+  false,
+  'large zoom-out beyond overscan buffer triggers visibleWindow expansion',
+);
+const scrolledWin = timelineFrameWindow(5000, 1000, 1, 720);
+assert.equal(
+  visibleWindowCoversViewport(scrolledWin, 5000, 1000, 1.12),
+  true,
+  'scrolled timeline 1.12x Ctrl+Wheel zoom-in notch stays inside hysteresis window without busting memo',
+);
+assert.equal(
+  visibleWindowCoversViewport(scrolledWin, 5000, 1000, 3.0),
+  false,
+  'large zoom-in >2.5x shrinks the visibleWindow so offscreen clips unmount',
+);
+
+const { readFileSync } = await import('node:fs');
+const mediaActionsSrc = readFileSync(new URL('./useTimelineMediaActions.ts', import.meta.url), 'utf8');
+assert.match(mediaActionsSrc, /const applyLibraryToClip = useCallback/, 'applyLibraryToClip must stay memoized so TrackLane memo does not bust');
+assert.match(mediaActionsSrc, /const applyLibraryToTrack = useCallback/, 'applyLibraryToTrack must stay memoized so TrackLane memo does not bust');
+
+const controllerSrc = readFileSync(new URL('./useTimelineController.ts', import.meta.url), 'utf8');
+assert.match(controllerSrc, /const pasteCaptionClipboard = useCallback/, 'pasteCaptionClipboard must stay memoized so CaptionTrackLane memo does not bust');
+assert.match(controllerSrc, /const trackFromClientY = useCallback\([\s\S]*?\}, \[\]\)/, 'trackFromClientY must not depend on state so CaptionTrackLane memo stays intact');
+assert.match(controllerSrc, /visibleWindowCoversViewport\(visibleWindow, expectedScrollLeft, meta\.clientWidth, px\)/, 'effectiveVisibleWindow reuses visibleWindow when zoom stays covered');
+
+const workspaceViewSrc = readFileSync(new URL('../../editor/EditorWorkspaceView.tsx', import.meta.url), 'utf8');
+assert.match(workspaceViewSrc, /const activateCaption = useCallback/, 'EditorWorkspaceView activateCaption must be memoized so CaptionTrackLane does not re-render on unrelated state');
+assert.match(workspaceViewSrc, /const stableTimelineSelectCaption = useCallback/, 'EditorWorkspaceView must pass stable onSelectCaption to Timeline');
+
+const timelineSrc = readFileSync(new URL('./Timeline.tsx', import.meta.url), 'utf8');
+assert.match(timelineSrc, /const captionLaneState = useMemo/, 'Timeline stabilizes captionLaneState so clip selection changes do not re-render CaptionTrackLane');

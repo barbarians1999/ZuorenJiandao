@@ -43,6 +43,7 @@ import { SlipTwoUpPreview } from './SlipTwoUpPreview';
 import { PREVIEW_SHARED_AUDIO_TAGS } from './previewAudioPool';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { PreviewTransformOverlay } from './preview/PreviewTransformOverlay';
+import { createLiveItemTransformStore, LiveItemTransformContext } from '../editor/LiveItemTransformContext';
 import { PreviewMaskOverlay } from './preview/PreviewMaskOverlay';
 import { PreviewMosaicOverlay } from './preview/PreviewMosaicOverlay';
 import { fitPreviewCanvasSize, previewPaddedClientSize, previewStageContentSize, type PreviewCanvasSize } from './preview/previewCanvasGeometry';
@@ -121,6 +122,7 @@ export const PreviewPanel = memo(function PreviewPanel({
     () => hasItems ? loadTimelineView(projectId, timelineId)?.playhead ?? 0 : 0,
     [hasItems, projectId, timelineId],
   );
+  const liveTransformStore = useMemo(() => createLiveItemTransformStore(), []);
   const [proxyPriorityFrame, setProxyPriorityFrame] = useState<number>(savedPlayhead);
   useEffect(() => {
     setProxyPriorityFrame(savedPlayhead);
@@ -190,6 +192,9 @@ export const PreviewPanel = memo(function PreviewPanel({
   const [fullscreen, setFullscreen] = useState(false);
   const fullscreenRef = useRef(fullscreen);
   fullscreenRef.current = fullscreen;
+  useEffect(() => {
+    liveTransformStore.setPreview(null);
+  }, [liveTransformStore, projectId, timelineId, maskEditing, mosaicEditing, fullscreen]);
   const playerStyle = useMemo(
     () => ({ width: '100%', height: '100%', backgroundColor: fullscreen ? '#000' : undefined }),
     [fullscreen],
@@ -298,6 +303,21 @@ export const PreviewPanel = memo(function PreviewPanel({
         // Ignore detached Player errors.
       }
     };
+    let seekTimer: ReturnType<typeof setTimeout> | null = null;
+    const onSeeked = () => {
+      if (seekTimer !== null) clearTimeout(seekTimer);
+      seekTimer = setTimeout(() => {
+        seekTimer = null;
+        try {
+          const frame = player.getCurrentFrame?.();
+          if (typeof frame === 'number' && Number.isFinite(frame)) {
+            setProxyPriorityFrame(Math.round(frame));
+          }
+        } catch {
+          // Ignore detached Player errors.
+        }
+      }, 150);
+    };
     const onMuteChange: CallbackListener<'mutechange'> = (e) => {
       if (e.detail.isMuted && !fullscreenRef.current) {
         try {
@@ -311,13 +331,16 @@ export const PreviewPanel = memo(function PreviewPanel({
     player.addEventListener('play', onPlay);
     player.addEventListener('pause', onPause);
     player.addEventListener('ended', onPause);
+    player.addEventListener('seeked', onSeeked);
     player.addEventListener('mutechange', onMuteChange);
     try { setPlaying(!!player.isPlaying?.()); } catch { setPlaying(false); }
     return () => {
+      if (seekTimer !== null) clearTimeout(seekTimer);
       player.removeEventListener('fullscreenchange', onChange);
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
       player.removeEventListener('ended', onPause);
+      player.removeEventListener('seeked', onSeeked);
       player.removeEventListener('mutechange', onMuteChange);
     };
   }, [playerRef, hasItems, timelineId]);
@@ -506,33 +529,35 @@ export const PreviewPanel = memo(function PreviewPanel({
             if (source) preview.requestFallback(source.src);
           }}>
             <PreviewPlaybackRateContext.Provider value={playbackRate}>
-              <Player
-                ref={playerRef}
-                component={TimelineComposition}
-                inputProps={playerInputProps}
-                durationInFrames={duration}
-                initialFrame={Math.min(savedPlayhead, duration - 1)}
-                fps={state.fps}
-                compositionWidth={state.width}
-                compositionHeight={state.height}
-                playbackRate={playbackRate}
-                numberOfSharedAudioTags={PREVIEW_SHARED_AUDIO_TAGS}
-                // Full screen black: WebKit legacy full screen div does not automatically blacken the background, and the page checkerboard will be revealed on both sides.
-                style={playerStyle}
-                controls={fullscreen}
-                // Playback runs only through the timeline transport
-                // (play/pause button + Space shortcut), not the player itself. clickToPlay
-                // off = clicking the frame doesn't toggle; spaceKeyToPlayOrPause off = the app
-                // shortcut is the single Space handler (the Player's own handler would
-                // double-toggle it to a no-op).
-                clickToPlay={fullscreen}
-                spaceKeyToPlayOrPause={false}
-                _experimentalKeepAudioContextAlive
-                acknowledgeRemotionLicense
-                // No loop: playback stops at the final frame (editor convention).
-                // Restart by pressing play again.
-                moveToBeginningWhenEnded={false}
-              />
+              <LiveItemTransformContext.Provider value={liveTransformStore}>
+                <Player
+                  ref={playerRef}
+                  component={TimelineComposition}
+                  inputProps={playerInputProps}
+                  durationInFrames={duration}
+                  initialFrame={Math.min(savedPlayhead, duration - 1)}
+                  fps={state.fps}
+                  compositionWidth={state.width}
+                  compositionHeight={state.height}
+                  playbackRate={playbackRate}
+                  numberOfSharedAudioTags={PREVIEW_SHARED_AUDIO_TAGS}
+                  // Full screen black: WebKit legacy full screen div does not automatically blacken the background, and the page checkerboard will be revealed on both sides.
+                  style={playerStyle}
+                  controls={fullscreen}
+                  // Playback runs only through the timeline transport
+                  // (play/pause button + Space shortcut), not the player itself. clickToPlay
+                  // off = clicking the frame doesn't toggle; spaceKeyToPlayOrPause off = the app
+                  // shortcut is the single Space handler (the Player's own handler would
+                  // double-toggle it to a no-op).
+                  clickToPlay={fullscreen}
+                  spaceKeyToPlayOrPause={false}
+                  _experimentalKeepAudioContextAlive
+                  acknowledgeRemotionLicense
+                  // No loop: playback stops at the final frame (editor convention).
+                  // Restart by pressing play again.
+                  moveToBeginningWhenEnded={false}
+                />
+              </LiveItemTransformContext.Provider>
             </PreviewPlaybackRateContext.Provider>
             {!playing && !timelineScrubbing && !fullscreen && hoverPreviewFrame !== null && (
               <div className="cc-preview-hover-frame" aria-label={t('时间线悬停预览')}>
@@ -583,7 +608,7 @@ export const PreviewPanel = memo(function PreviewPanel({
                       onSelectEffect={onSelectMosaicEffect}
                       onSetItemEffects={onSetItemEffects}
                       onBeginHistoryGesture={transformApi.onBeginHistoryGesture} onEndHistoryGesture={transformApi.onEndHistoryGesture} />
-                : <PreviewTransformOverlay state={state} playerRef={playerRef} playing={playing} scrubbing={timelineScrubbing} captionActive={Boolean(activeCaptionSelection)} {...transformApi} onSetItemMask={onSetItemMask} onSetCompositionMosaic={onSetCompositionMosaic} />
+                : <PreviewTransformOverlay state={state} playerRef={playerRef} playing={playing} scrubbing={timelineScrubbing} captionActive={Boolean(activeCaptionSelection)} {...transformApi} onSetItemMask={onSetItemMask} onSetCompositionMosaic={onSetCompositionMosaic} onLiveTransformPreview={liveTransformStore.setPreview} />
             )}
             {!maskEditing && !mosaicEditing && !pickMode && !fullscreen && onUpdateCaptions && captionTrackEntries(state).map(({ id, captions }) => captions?.enabled ? (
               <CaptionPreviewEditor

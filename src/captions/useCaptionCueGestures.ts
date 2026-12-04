@@ -741,6 +741,7 @@ export function useCaptionSelectionMove(options: {
   locked: boolean;
   selectedCaptions: readonly CaptionSelectionRef[];
   selectedItemIds: readonly string[];
+  getSelectedItemIds?: () => readonly string[];
   onPreview: (preview: TimelineSelectionMovePreview | null) => void;
   onCommit: (
     itemIds: readonly string[],
@@ -753,7 +754,7 @@ export function useCaptionSelectionMove(options: {
   onDropSelectionToChat?: (selection: { itemIds: string[]; captionSelections: CaptionSelectionRef[] }) => void;
 }) {
   const {
-    state, trackId, playheadFrame, px, snapping, locked, selectedCaptions, selectedItemIds, onBlocked,
+    state, trackId, playheadFrame, px, snapping, locked, selectedCaptions, selectedItemIds, getSelectedItemIds, onBlocked,
     onPreview, onCommit, onClickWithoutDrag, isOverChatComposer, onDropSelectionToChat,
   } = options;
   const [drag, setDrag] = useState<SelectionMoveDrag | null>(null);
@@ -820,10 +821,11 @@ export function useCaptionSelectionMove(options: {
     overrideSelectedCaptions?: readonly CaptionSelectionRef[],
   ): boolean => {
     if (locked || event.button !== 0) return false;
+    const liveSelectedItemIds = getSelectedItemIds ? getSelectedItemIds() : selectedItemIds;
     const resolved = resolveCaptionDragSelection(
       selection,
       overrideSelectedCaptions ?? selectedCaptions,
-      selectedItemIds,
+      liveSelectedItemIds,
     );
     const usesTimelineSelectionMove = captionDragMoveMode(selection, resolved) === 'timeline-selection';
     if (!usesTimelineSelectionMove) return false;

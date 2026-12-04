@@ -6,10 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { isSafeUploadName, resolveUploadFile, serveDiskFile, uploadDir, uploadReadDirs } from '../media-dir.ts';
 import { derivativeQueue, type DerivativePriority, type DerivativeWork } from '../derivative-queue.ts';
-import { handlePreviewProxy, handlePreviewProxyFile } from '../preview-proxy.ts';
+import { handlePreviewProxy, handlePreviewProxyFile, PREVIEW_PROXY_KIND } from '../preview-proxy.ts';
 import { capturePreviewGenerationEpoch, invalidatePreviewGenerations, isPreviewGenerationCurrent } from '../preview-cache-epoch.ts';
 import { editorCredentialAuthorized } from '../editor-auth.ts';
-import { PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFrame, filmstripSpec, resolveActualPeaksPerSecond } from './media-preview-transforms.ts';
+import {
+  PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFilmstripSegment,
+  buildFrame, filmstripSpec, resolveActualPeaksPerSecond, type FilmstripSegmentSpec,
+} from './media-preview-transforms.ts';
 
 const PREVIEW_TRANSFORM_VERSION = 'preview-v3';
 const DEFAULT_PREVIEW_MAX_BYTES = 512 * 1024 * 1024;
@@ -95,7 +98,7 @@ function previewMaxBytes(): number {
 }
 
 export function isPreviewDerivative(name: string): boolean {
-  return /\.(?:peaks(?:-v\d+)?\.json|strip(?:-v\d+)?\.jpg|frame-\d+\.jpg|poster\.jpg|probe-v\d+\.json|proxy(?:-720-v\d+)?\.mp4|proxy(?:-720-v\d+)?-status\.json|proxy-720-alpha-v\d+\.webm|proxy-720-alpha-v\d+-status\.json)$/.test(name);
+  return /\.(?:peaks(?:-v\d+)?\.json|strip(?:-v\d+)?(?:-seg-\d+-\d+-\d+)?\.jpg(?:\.spec\.json)?|frame-\d+\.jpg|poster\.jpg|probe-v\d+\.json|proxy(?:-720-v\d+)?\.mp4|proxy(?:-720-v\d+)?-status\.json|proxy-720-alpha-v\d+\.webm|proxy-720-alpha-v\d+-status\.json)$/.test(name);
 }
 
 async function previewEntries(): Promise<PreviewCacheEntry[]> {
@@ -305,10 +308,117 @@ async function readCachedFilmstripSpec(specCache: string): Promise<CachedFilmstr
   }
 }
 
+async function readCachedSegmentSpec(specCache: string): Promise<FilmstripSegmentSpec | null> {
+  if (!existsSync(specCache)) return null;
+  try {
+    const parsed: unknown = JSON.parse(await readFile(specCache, 'utf8'));
+    if (!isValidFilmstripSpec(parsed)) return null;
+    const seg = parsed as Partial<FilmstripSegmentSpec>;
+    if (
+      typeof seg.startMs !== 'number' || !Number.isFinite(seg.startMs) || seg.startMs < 0
+      || typeof seg.endMs !== 'number' || !Number.isFinite(seg.endMs) || seg.endMs <= seg.startMs
+    ) return null;
+    return { ...parsed, startMs: seg.startMs, endMs: seg.endMs };
+  } catch {
+    return null;
+  }
+}
+
 async function handleFilmstrip(req: IncomingMessage, res: ServerResponse, logError: (message: string) => void) {
   try {
     const hit = await resolveReq(req, res);
     if (!hit) return;
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const rawStartMs = url.searchParams.get('startMs');
+    const rawEndMs = url.searchParams.get('endMs');
+    const rawFrames = url.searchParams.get('frames');
+
+    if (rawStartMs !== null || rawEndMs !== null) {
+      const startMsNum = rawStartMs !== null && rawStartMs.trim() !== '' ? Number(rawStartMs) : Number.NaN;
+      const endMsNum = rawEndMs !== null && rawEndMs.trim() !== '' ? Number(rawEndMs) : Number.NaN;
+      const framesNum = rawFrames === null ? 8 : (rawFrames.trim() !== '' ? Number(rawFrames) : Number.NaN);
+      if (
+        !Number.isFinite(startMsNum) || startMsNum < 0
+        || !Number.isFinite(endMsNum) || endMsNum <= startMsNum
+        || !Number.isFinite(framesNum) || !Number.isInteger(framesNum) || framesNum < 1 || framesNum > 16
+      ) {
+        sendJson(res, 400, { error: 'invalid filmstrip segment parameters' });
+        return;
+      }
+      const reqStartMs = Math.max(0, Math.round(startMsNum));
+      const reqEndMs = Math.round(endMsNum);
+      const reqFrames = framesNum;
+
+      const overviewCache = previewCachePath(hit.name, hit.source, 'strip-v2', 'jpg');
+      const overviewSpecCache = `${overviewCache}.spec.json`;
+      let baseSpec = await readCachedFilmstripSpec(overviewSpecCache);
+      if (!baseSpec) {
+        const previewInfo = await runDerivative(req, res, `${overviewCache}.spec`, async (signal) => {
+          const existing = await readCachedFilmstripSpec(overviewSpecCache);
+          if (existing) return { spec: existing };
+          const result = await probe(hit.file, signal);
+          if (!result.width || !result.height) throw new Error('not a video');
+          const nextSpec = filmstripSpec(result);
+          await atomicPreviewBuild(overviewSpecCache, (tmp) => writeFile(tmp, JSON.stringify(nextSpec))).catch(() => undefined);
+          return { spec: nextSpec };
+        }, `${overviewCache}.spec`, false, 'low');
+        baseSpec = previewInfo.spec;
+      }
+
+      const startMs = Math.min(reqStartMs, Math.max(0, baseSpec.durationMs - 1));
+      const endMs = Math.min(reqEndMs, baseSpec.durationMs);
+      if (!(endMs > startMs)) {
+        sendJson(res, 400, { error: 'filmstrip segment outside media duration' });
+        return;
+      }
+
+      const cache = previewCachePath(hit.name, hit.source, `strip-v2-seg-${startMs}-${endMs}-${reqFrames}`, 'jpg');
+      const specCache = `${cache}.spec.json`;
+      let spec = existsSync(cache) ? await readCachedSegmentSpec(specCache) : null;
+      if (!spec) {
+        const segSpec: FilmstripSegmentSpec = {
+          frameCount: reqFrames,
+          cellWidth: baseSpec.cellWidth,
+          cellHeight: baseSpec.cellHeight,
+          durationMs: baseSpec.durationMs,
+          startMs,
+          endMs,
+        };
+        await runDerivative(req, res, cache, async (signal) => {
+          if (existsSync(cache) && (await readCachedSegmentSpec(specCache))) return;
+          const proxyFile = previewCachePath(hit.name, hit.source, PREVIEW_PROXY_KIND, 'mp4');
+          await atomicPreviewBuild(cache, async (tmp) => {
+            if (existsSync(proxyFile)) {
+              const releaseProxy = retainPreviewPath(proxyFile);
+              try {
+                await buildFilmstripSegment(proxyFile, segSpec, tmp, signal);
+                return;
+              } catch (error) {
+                if (signal.aborted) throw error;
+              } finally {
+                releaseProxy();
+              }
+            }
+            await buildFilmstripSegment(hit.file, segSpec, tmp, signal);
+          });
+          await atomicPreviewBuild(specCache, (tmp) => writeFile(tmp, JSON.stringify(segSpec))).catch(() => undefined);
+        }, cache, false, 'low');
+        spec = segSpec;
+      }
+      if (res.destroyed) return;
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('X-Filmstrip-Frame-Count', String(spec.frameCount));
+      res.setHeader('X-Filmstrip-Cell-Width', String(spec.cellWidth));
+      res.setHeader('X-Filmstrip-Cell-Height', String(spec.cellHeight));
+      res.setHeader('X-Filmstrip-Duration-Ms', String(spec.durationMs));
+      res.setHeader('X-Filmstrip-Start-Ms', String(spec.startMs));
+      res.setHeader('X-Filmstrip-End-Ms', String(spec.endMs));
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.end(await readCachedPreview(cache));
+      return;
+    }
+
     // Bump only the filmstrip derivative: old posters and waveform caches stay warm.
     const cache = previewCachePath(hit.name, hit.source, 'strip-v2', 'jpg');
     const specCache = `${cache}.spec.json`;

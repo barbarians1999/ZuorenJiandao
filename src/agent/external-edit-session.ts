@@ -284,6 +284,7 @@ export function externalDraftContext(session: ExternalEditSession, live: AgentCo
     templates: live.templates,
     audio: live.audio,
     getProjectId: live.getProjectId,
+    loadProjectDoc: live.loadProjectDoc,
     getOfflineMediaSrcs: live.getOfflineMediaSrcs,
     getApprovalMode: () => session.approvalMode,
   };

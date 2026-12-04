@@ -1,5 +1,5 @@
 import type { AgentContext } from '../context';
-import type { CaptionsData, CaptionTemplate, CaptionPacing, CaptionAnchor, CaptionLayout, CaptionMotionPreset } from '../../captions/types';
+import type { CaptionsData, CaptionTemplate, CaptionPacing, CaptionAnchor, CaptionLayout, CaptionMotionPreset, CaptionSourceEntry } from '../../captions/types';
 import { CAPTION_STYLES, CAPTION_STYLE_BY_ID } from '../../captions/styles';
 import { mapCaptionStyle } from '../../captions/styleMap';
 import { sourceList, sourceSet, sourceAdd, sourceRemove, languageMode, bilingual, firstTranscribedOnTrack } from './captions-sources';
@@ -207,6 +207,24 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
     const patch: Partial<CaptionsData> = { styleOverride: { ...(c.styleOverride ?? {}), ...styleOverride } };
     if (pacing) patch.pacing = pacing;
     if (!Object.keys(styleOverride).length && !pacing) return { error: 'style needs at least one recognized field in json', ...(ignored.length ? { ignored } : {}) };
+    if (c.sourceEntries?.length && Object.keys(styleOverride).length) {
+      const overwritten = new Set(Object.keys(styleOverride));
+      let touchedEntries = false;
+      const nextEntries = c.sourceEntries.map((entry): CaptionSourceEntry => {
+        if (!entry.style) return entry;
+        const retained = Object.fromEntries(
+          Object.entries(entry.style).filter(([k]) => !overwritten.has(k)),
+        );
+        if (Object.keys(retained).length === Object.keys(entry.style).length) return entry;
+        touchedEntries = true;
+        if (!Object.keys(retained).length) {
+          const { style: _removed, ...rest } = entry;
+          return rest;
+        }
+        return { ...entry, style: retained };
+      });
+      if (touchedEntries) patch.sourceEntries = nextEntries;
+    }
     ctx.commands.updateCaptions(patch);
     return { ok: true, applied: Object.keys(styleOverride), ...(pacing ? { pacing } : {}), ...(ignored.length ? { ignored } : {}) };
   }
@@ -224,7 +242,19 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
   if (action === 'layout') {
     const layout = toLayout(json, s.width, s.height);
     if (!layout) return { error: 'layout 移动整块字幕,参数例:{"preset":"bottom-center"}(3×3 锚点/top/bottom/center)或 {"offsetXRatio":0.1,"offsetYRatio":-0.05} 微调;要把多条字幕分开摆(如英文上/中文下)用 action=positions,不是 layout' };
-    ctx.commands.updateCaptions({ layout });
+    const patch: Partial<CaptionsData> = { layout };
+    if (c.sourceEntries?.length === 1) {
+      const only = c.sourceEntries[0]!;
+      const cleared: CaptionSourceEntry = { ...only };
+      if (layout.anchor !== undefined) delete cleared.anchor;
+      if (layout.offsetXRatio !== undefined) delete cleared.offsetXRatio;
+      if (layout.offsetYRatio !== undefined) delete cleared.offsetYRatio;
+      if (layout.scale !== undefined) delete cleared.scale;
+      if (layout.rotation !== undefined) delete cleared.rotation;
+      if (layout.opacity !== undefined) delete cleared.opacity;
+      patch.sourceEntries = [cleared];
+    }
+    ctx.commands.updateCaptions(patch);
     return { ok: true, layout };
   }
   if (action === 'display_text') return displayText(json, c, ctx, s);

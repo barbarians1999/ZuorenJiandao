@@ -14,6 +14,10 @@ const scalar = (value: unknown, fallback: number, min: number, max: number) =>
 export const isMosaicEffect = (effect: Pick<ClipEffect, 'assetId'>) =>
   effect.assetId === GAUSSIAN_MOSAIC_ID || effect.assetId === LOCAL_MOSAIC_ID || effect.assetId === FULL_MOSAIC_ID;
 export const hasPrivacyMosaic = (item?: Pick<TimelineItem, 'effects'>) => (item?.effects ?? []).some(isMosaicEffect);
+export const hasOnlyLocalGaussianBlur = (item?: Pick<TimelineItem, 'effects'>) => {
+  const effects = item?.effects ?? [];
+  return effects.length > 0 && effects.every((effect) => effect.assetId === GAUSSIAN_MOSAIC_ID);
+};
 export function normalizeMosaic(region: MosaicRegion): MosaicRegion {
   return { centerX: scalar(region.centerX, .5, 0, 1), centerY: scalar(region.centerY, .5, 0, 1),
     width: scalar(region.width, .35, .01, 1), height: scalar(region.height, .35, .01, 1),

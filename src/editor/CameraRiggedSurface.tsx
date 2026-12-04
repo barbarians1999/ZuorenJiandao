@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { AbsoluteFill, useCurrentFrame } from 'remotion';
 import type { TimelineItem, TimelineState } from './types';
 import { hasPotentialCameraRig, resolveItemCameraRigAt } from './virtualCamera';
+import { useLiveTransformedItem } from './LiveItemTransformContext';
 
 export type CameraRigStateSnapshot = Pick<TimelineState, 'items' | 'tracks' | 'trackOrder'>;
 
@@ -51,7 +52,7 @@ function ActiveCameraRiggedSurface({
  * against lower scene layers.
  */
 export function CameraRiggedSurface({
-  item,
+  item: rawItem,
   sequenceFrom,
   state,
   children,
@@ -61,6 +62,7 @@ export function CameraRiggedSurface({
   state?: CameraRigStateSnapshot | null;
   children: ReactNode;
 }) {
+  const item = useLiveTransformedItem(rawItem);
   const contextState = useContext(CameraRigStateContext);
   const resolvedState = state ?? contextState;
   if (!resolvedState || !hasPotentialCameraRig(resolvedState, item)) {

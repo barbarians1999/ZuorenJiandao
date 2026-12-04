@@ -8,6 +8,9 @@ import {
 import type { StoredExternalProposal } from '../persist/externalProposalStore';
 import type { ProjectDoc } from '../editor/types';
 
+export const IDLE_EMPTY_DRAFT_TTL_MS = 10 * 60 * 1000;
+export const IDLE_DRAFT_WARNING_MS = 15 * 60 * 1000;
+
 export const EXTERNAL_ACTIVE_STATUSES = new Set<ExternalEditSession['status']>([
   'drafting',
   'awaiting_review',
@@ -95,8 +98,25 @@ export function externalSessionInfo(input: {
   readonly currentDoc: ProjectDoc;
   readonly warning?: string;
   readonly runId?: string;
+  readonly idleEmptyDraftTtlMs?: number;
 }): Record<string, unknown> {
   const { session } = input;
+  const emptyTtlMs = input.idleEmptyDraftTtlMs ?? IDLE_EMPTY_DRAFT_TTL_MS;
+  const active = EXTERNAL_ACTIVE_STATUSES.has(session.status);
+  const idleMs = active ? Math.max(0, Date.now() - session.updatedAt) : undefined;
+  const idleExpired = Boolean(
+    active
+    && session.status === 'drafting'
+    && session.operationCount === 0
+    && idleMs !== undefined
+    && idleMs >= emptyTtlMs,
+  );
+  const idleThreshold = session.operationCount === 0 ? emptyTtlMs : IDLE_DRAFT_WARNING_MS;
+  const idleWarning = active && session.status === 'drafting' && idleMs !== undefined && idleMs >= idleThreshold
+    ? session.operationCount === 0
+      ? `Empty drafting session has been idle for ${Math.round(idleMs / 1000)}s and can be safely discarded or replaced by begin_edit_session.`
+      : `Drafting session has ${session.operationCount} uncommitted operation(s) and has been idle for ${Math.round(idleMs / 1000)}s. Review or discard it to release the project lock.`
+    : undefined;
   return {
     editSessionId: session.id,
     status: session.status,
@@ -107,9 +127,11 @@ export function externalSessionInfo(input: {
     agentRunId: input.runId ?? session.proposal?.agentRunId,
     appliedOperationCount: session.appliedOperationCount,
     warning: input.warning,
-    stale: EXTERNAL_ACTIVE_STATUSES.has(session.status)
+    stale: active
       ? isExternalEditSessionStale(session, input.currentDoc)
       : undefined,
+    ...(idleMs !== undefined ? { idleMs, idleExpired } : {}),
+    ...(idleWarning ? { idleWarning } : {}),
     editorUrl: typeof window === 'undefined' ? undefined : window.location.href,
     approvalLocation: session.status === 'awaiting_review' && session.approvalMode === 'manual'
       ? 'OpenChatCut project UI'

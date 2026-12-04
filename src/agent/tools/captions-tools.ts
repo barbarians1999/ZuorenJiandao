@@ -8,6 +8,7 @@ import { orderedCaptionSourceEntries } from '../../captions/sourceOrder';
 import { resolveCaptionWords, resolveCaptionWordIndices, resolveCaptionWordRefs, applyWordOverrides } from '../../captions/resolve';
 import { captionWordOverride } from '../../captions/wordOverrides';
 import { captionStyleFor } from '../../captions/styles';
+import { effectivePreset } from '../../captions/renderStyles';
 import { editCaptions } from './captions-actions';
 import { sourceList } from './captions-sources';
 import { applyCaptionAvoidance } from './caption-avoidance-tools';
@@ -86,6 +87,19 @@ function shouldSkipAvoidance(args: Args): boolean {
   return false;
 }
 
+function captionStylePayload(c: CaptionsData, canvasHeight: number) {
+  const { id: _id, label: _label, labelZh: _labelZh, hint: _hint, ...effective } = effectivePreset(c);
+  const fontSizePx = canvasHeight > 0 ? Math.round(effective.fontSize * canvasHeight * 100) / 100 : undefined;
+  return {
+    style: {
+      ...effective,
+      ...(fontSizePx !== undefined ? { fontSizePx } : {}),
+    },
+    styleOverride: c.styleOverride ?? null,
+    layout: c.layout ?? null,
+  };
+}
+
 export async function execCaptionsTool(name: string, args: Args, ctx: AgentContext): Promise<unknown | undefined> {
   const s = ctx.getState();
   const requested = String(args.captionTrackId ?? args.captionsItemId ?? '').trim();
@@ -101,10 +115,23 @@ export async function execCaptionsTool(name: string, args: Args, ctx: AgentConte
           name: s.tracks?.[entry.id]?.name ?? null,
           enabled: entry.captions?.enabled ?? false,
           hasCaptions: !!entry.captions,
+          ...(entry.captions
+            ? {
+                template: entry.captions.template,
+                ...captionStylePayload(entry.captions, s.height),
+              }
+            : { template: null, style: null, styleOverride: null, layout: null }),
         })),
       };
       if (requested && !target) return { error: `no caption track ${requested}` };
-      if (!c || !c.enabled) return { enabled: false, note: 'captions are off; call edit_captions to turn them on first' };
+      if (!c || !c.enabled) {
+        return {
+          enabled: false,
+          ...(c ? { template: c.template, ...captionStylePayload(c, s.height) } : {}),
+          note: 'captions are off; call edit_captions to turn them on first',
+        };
+      }
+      const styleInfo = captionStylePayload(c, s.height);
       const manualCues = collectManualCues(c);
       const hasManualLane = Boolean(c.sourceEntries?.some(isManualCaptionEntry));
       const words = resolveCaptionWords(c, s.items, s.fps);
@@ -115,6 +142,7 @@ export async function execCaptionsTool(name: string, args: Args, ctx: AgentConte
         template: c.template,
         pacing: c.pacing,
         motionPreset: c.motionPreset ?? 'none',
+        ...styleInfo,
         ...(c.sourceEntries?.length ? { sources: sourceList(c, s).sources } : {}),
         ...(hasManualLane ? { manualCues } : {}),
         note: hasManualLane
@@ -164,6 +192,7 @@ export async function execCaptionsTool(name: string, args: Args, ctx: AgentConte
         template: c.template,
         pacing: c.pacing,
         motionPreset: c.motionPreset ?? 'none',
+        ...styleInfo,
         track: item ? trackAlias(s, item.track) : null,
         ...(c.sourceEntries?.length ? { sources: sourceList(c, s).sources } : {}),
         ...(hasManualLane ? { manualCues } : {}),

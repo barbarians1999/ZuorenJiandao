@@ -99,6 +99,7 @@ async function renderOfflineStills(
   if (baseOrigin) {
     const res = await fetch(`${baseOrigin}/render-still`, {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         state: prepared.state,
@@ -198,9 +199,13 @@ async function execOfflineViewTimelineFrames(args: Args, ctx: AgentContext, orig
   if (total <= 0 || !state.items.length) {
     return { error: 'timeline is empty — nothing to render' };
   }
+  const syncedProject: ProjectDoc = {
+    ...project,
+    timelines: project.timelines.map((timeline) => (timeline.id === state.id ? state : timeline)),
+  };
   const frames = pickFrames(args, total, state.fps, 4);
   const note = `时间线「${state.name}」${frames.length} 帧（绝对时间线坐标 f${frames.join(', f')}，共 ${total} @${state.fps}fps）——离线合成预览画面`;
-  const rendered = await renderOfflineStills(state, frames, note, origin, project, state.id, {
+  const rendered = await renderOfflineStills(state, frames, note, origin, syncedProject, state.id, {
     format: args.format === 'png' ? 'png' : undefined,
     fullResolution: args.fullResolution === true,
     outputDir: typeof args.outputDir === 'string' ? args.outputDir : undefined,

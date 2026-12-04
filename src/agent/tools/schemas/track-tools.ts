@@ -12,12 +12,19 @@ export const TRACK_TOOL_SCHEMAS: AgentToolSchema[] = [{
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'update', 'delete', 'tighten', 'reorder_items'] },
+      action: { type: 'string', enum: ['list', 'create', 'update', 'delete', 'tighten', 'reorder_items', 'add', 'rename'], description: 'Action to perform (add aliases create; rename aliases update).' },
       json: {
         type: 'string',
         description:
-          'JSON for create/update, or for reorder_items: {"itemIds":["id1","id2",…]} (aliases orderedIds).',
+          'JSON for create/update, or for reorder_items: {"itemIds":["id1","id2",…]} (aliases orderedIds). Top-level trackType/kind/name/count/hidden/muted/locked are also accepted for create/update.',
       },
+      trackType: { type: 'string', enum: ['video', 'audio', 'caption'], description: 'create/add: track type shortcut when json is omitted.' },
+      kind: { type: 'string', enum: ['video', 'audio', 'caption'], description: 'Alias for trackType.' },
+      name: { type: 'string', description: 'create/update/rename: track display name shortcut.' },
+      count: { type: 'number', description: 'create: number of tracks to create (default 1).' },
+      hidden: { type: 'boolean', description: 'update: hide/show track.' },
+      muted: { type: 'boolean', description: 'update: mute/unmute track.' },
+      locked: { type: 'boolean', description: 'update: lock/unlock track.' },
       trackId: { type: 'string', description: 'Current Cn/Vn/An alias or stable track id (update/delete/tighten/reorder_items).' },
       trackIds: { type: 'array', items: { type: 'string' }, description: 'delete: remove several empty tracks atomically.' },
     },

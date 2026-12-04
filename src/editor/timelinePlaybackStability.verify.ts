@@ -11,7 +11,11 @@ import {
 import { audioPlaybackWindows, selectActivePlayerAudioWindows } from './audioPlaybackWindow';
 import { continuousVideoAudioGroups, sharedAudioVolume } from './transitionAudio';
 import { isMatchingAudibleAudioElement, mediaUrlMatchesItemSrc } from '../components/timeline/usePlayheadPaint';
-import type { TimelineItem } from './types';
+import type { TimelineItem, TimelineState } from './types';
+import { GAUSSIAN_MOSAIC_ID, hasOnlyLocalGaussianBlur } from './mosaic';
+import { applyLiveItemTransformPreview, applyLiveTransformToItem } from '../components/preview/liveTransformPreview';
+import { previewLayerWindow, previewPremountFrames, previewTrackLayerWindow } from './compositionPlan';
+import { createLiveItemTransformStore } from './LiveItemTransformContext';
 
 // 1. Open-ended preview URL hash prevents Remotion #t=start,end early cutoffs.
 assert.equal(withOpenEndedPreviewHash('/media/uploads/demo.mp4'), '/media/uploads/demo.mp4#preview');
@@ -339,6 +343,432 @@ assert.equal(nativeAcceptableTimeShiftSeconds(2, 2), 8.8);
   assert.equal(loadCalls, 0, 'unmount does not synchronously stall on video.load()');
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(loadCalls, 1, 'detached video.load() still runs asynchronously to free decoder slots');
+}
+
+// 8. In-flight seeking coalescing & stall watchdog protection during active seek.
+{
+  let nativeCurrentTime = 10;
+  let nativeSetCalls = 0;
+
+  class SeekingMediaElement {
+    readyState = 2;
+    seeking = false;
+    networkState = 1;
+    duration = 1200;
+    preload = 'auto';
+    src = '/media/uploads/long.mp4';
+    currentSrc = '/media/uploads/long.mp4';
+    private readonly listeners = new Map<string, Set<() => void>>();
+
+    get currentTime(): number {
+      return nativeCurrentTime;
+    }
+
+    set currentTime(value: number) {
+      nativeSetCalls += 1;
+      nativeCurrentTime = value;
+      this.seeking = true;
+    }
+
+    addEventListener(type: string, fn: () => void) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(fn);
+    }
+
+    removeEventListener(type: string, fn: () => void) {
+      this.listeners.get(type)?.delete(fn);
+    }
+
+    emit(type: string) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) {
+        fn();
+      }
+    }
+  }
+
+  const mockEl = new SeekingMediaElement();
+  const el = mockEl as unknown as HTMLMediaElement;
+  attachNativeMediaElementGuard(el);
+
+  // First seek enters seeking=true; subsequent small drift seeks within 1.5s coalesce until 'seeked'.
+  el.currentTime = 500;
+  assert.equal(nativeSetCalls, 1);
+  assert.equal(mockEl.seeking, true);
+
+  for (let i = 1; i <= 15; i += 1) {
+    el.currentTime = 500 + i * 0.066; // simulating 2x playback drift while initial keyframe seek is still decoding
+  }
+  assert.equal(nativeSetCalls, 1, 'small sequential seeks while seeking=true must NOT abort in-flight Chromium seek');
+  assert.ok(Math.abs(el.currentTime - (500 + 15 * 0.066)) < 1e-6, 'getter returns latest coalesced target while seeking');
+
+  mockEl.seeking = false;
+  mockEl.emit('seeked');
+  assert.equal(nativeSetCalls, 2, 'seeked event flushes deferred seek target once');
+  assert.ok(Math.abs(nativeCurrentTime - (500 + 15 * 0.066)) < 1e-6);
+
+  // Large jump seek (>1.5s) overrides immediately even while seeking=true.
+  el.currentTime = 900;
+  assert.equal(nativeSetCalls, 3, 'large user jump >1.5s interrupts stale seek immediately');
+  assert.equal(nativeCurrentTime, 900);
+}
+
+// 9. Watchdog skips destructive video.load() when metadata is loaded and element is still seeking/loading.
+{
+  class ActiveSeekWatchdogVideo {
+    readyState = 1;
+    seeking = true;
+    networkState = 2; // NETWORK_LOADING
+    videoWidth = 1920;
+    videoHeight = 1080;
+    currentTime = 420;
+    src = '/media/uploads/long.mp4';
+    currentSrc = '/media/uploads/long.mp4';
+    isConnected = true;
+    loadCalls = 0;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    addEventListener(type: string, fn: () => void) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(fn);
+    }
+    removeEventListener(type: string, fn: () => void) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    load() { this.loadCalls += 1; }
+  }
+  const v = new ActiveSeekWatchdogVideo();
+  const reasons: string[] = [];
+  const dispose = attachNativeVideoStallWatchdog(v as unknown as HTMLVideoElement, {
+    onFallback: (reason) => reasons.push(reason),
+    retryDelayMs: 15,
+    fallbackDelayMs: 50,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(v.loadCalls, 0, 'watchdog must not wipe buffers via load() while seeking or network-loading');
+  assert.deepEqual(reasons, [], 'no premature fallback before fallbackDelayMs');
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(v.loadCalls, 0, 'still no destructive load() while stuck seeking');
+  assert.deepEqual(reasons, ['video-decode-stalled'], 'persistent decode stall after full deadline escalates cleanly to proxy fallback');
+  dispose();
+
+  // 2x playback rate allows wider in-flight coalescing without aborting a slow 1s GOP seek.
+  {
+    let nativeTime2x = 100;
+    let setCalls2x = 0;
+    class Seeking2xMediaElement {
+      readyState = 2;
+      seeking = false;
+      playbackRate = 2;
+      paused = false;
+      duration = 1200;
+      preload = 'auto';
+      src = '/media/uploads/long2x.mp4';
+      currentSrc = '/media/uploads/long2x.mp4';
+      private readonly listeners = new Map<string, Set<() => void>>();
+      get currentTime() { return nativeTime2x; }
+      set currentTime(value: number) {
+        setCalls2x += 1;
+        nativeTime2x = value;
+        this.seeking = true;
+      }
+      addEventListener(type: string, fn: () => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(fn);
+      }
+      removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+      emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    }
+    const m2x = new Seeking2xMediaElement();
+    const el2x = m2x as unknown as HTMLMediaElement;
+    attachNativeMediaElementGuard(el2x);
+    el2x.currentTime = 500;
+    assert.equal(setCalls2x, 1);
+    for (let i = 1; i <= 45; i += 1) {
+      el2x.currentTime = 500 + i * 0.066; // ~3.0s drift over 1.5s wall time at 2x
+    }
+    assert.equal(setCalls2x, 1, '2x playback tolerates >1.5s drift during an active GOP seek without aborting');
+    m2x.seeking = false;
+    m2x.emit('seeked');
+    assert.equal(setCalls2x, 2);
+  }
+}
+
+// 10. hasOnlyLocalGaussianBlur predicate and LiveItemTransformPreview isolation.
+{
+  const blurClip: TimelineItem = {
+    id: 'blur-1',
+    name: 'blur',
+    kind: 'video',
+    track: 'V1',
+    startFrame: 0,
+    durationInFrames: 60,
+    src: '/a.mp4',
+    effects: [{ id: 'fx1', assetId: GAUSSIAN_MOSAIC_ID, overrides: {} }],
+  };
+  const mixedClip: TimelineItem = {
+    ...blurClip,
+    id: 'mixed-1',
+    effects: [
+      { id: 'fx1', assetId: GAUSSIAN_MOSAIC_ID, overrides: {} },
+      { id: 'fx2', assetId: 'builtin:fx-color-invert', overrides: {} },
+    ],
+  };
+  assert.equal(hasOnlyLocalGaussianBlur(blurClip), true);
+  assert.equal(hasOnlyLocalGaussianBlur(mixedClip), false);
+  assert.equal(hasOnlyLocalGaussianBlur({ ...blurClip, effects: [] }), false);
+
+  const baseState: TimelineState = {
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    selectedId: 'blur-1',
+    selectedIds: ['blur-1'],
+    items: [blurClip, mixedClip],
+  };
+  assert.equal(applyLiveItemTransformPreview(baseState, null), baseState, 'null live preview preserves referential identity');
+  const nextState = applyLiveItemTransformPreview(baseState, {
+    itemId: 'blur-1',
+    transformPatch: { x: 12, y: -5, scale: 1.2 },
+  });
+  assert.notEqual(nextState, baseState);
+  assert.equal(nextState.items[0]!.transform?.x, 12);
+  assert.equal(nextState.items[0]!.transform?.scale, 1.2);
+  assert.equal(nextState.items[1], mixedClip, 'untouched items keep identical object references');
+  assert.equal(baseState.items[0]!.transform, undefined, 'source state stays immutable');
+
+  // applyLiveTransformToItem only transforms matching itemId and leaves others referentially identical.
+  assert.equal(applyLiveTransformToItem(mixedClip, { itemId: 'blur-1', transformPatch: { x: 99 } }), mixedClip);
+  const patchedItem = applyLiveTransformToItem(blurClip, {
+    itemId: 'blur-1',
+    transformPatch: { rotation: 15 },
+    keyframeEntries: [{ prop: 'opacity', frame: 10, value: 0.5 }],
+  });
+  assert.equal(patchedItem.transform?.rotation, 15);
+  assert.equal(patchedItem.keyframes?.opacity?.[0]?.value, 0.5);
+}
+
+// 11. Asymmetric beforeRadius in previewLayerWindow & structural zero-recompute / mosaic-skip guards.
+{
+  const windows = [
+    { key: 'past-far', from: 0, to: 50 },
+    { key: 'past-near', from: 50, to: 92 },
+    { key: 'active', from: 100, to: 150 },
+    { key: 'future-near', from: 150, to: 200 },
+    { key: 'future-far', from: 210, to: 250 },
+  ];
+  // Current frame 100, forward premount 75, tight beforeRadius 12 -> keeps past-near (distance 8) and future-near (50), skips past-far (50 > 12).
+  assert.deepEqual(
+    previewLayerWindow(windows, 100, 75, 2, 12),
+    new Set(['past-near', 'active', 'future-near']),
+    'tight beforeRadius avoids retaining stale past decoders during 2x forward playback',
+  );
+
+  const previewPanelSrc = readFileSync(new URL('../components/PreviewPanel.tsx', import.meta.url), 'utf8');
+  assert.match(previewPanelSrc, /LiveItemTransformContext\.Provider/, 'PreviewPanel injects live transform preview via context instead of rebuilding playerInputProps');
+  assert.doesNotMatch(previewPanelSrc, /state:\s*effectivePreviewState/, 'Player inputProps must keep stable preview.state during live transform drags');
+
+  const mosaicSurfaceSrc = readFileSync(new URL('./CompositionMosaicSurface.tsx', import.meta.url), 'utf8');
+  assert.match(mosaicSurfaceSrc, /if\s*\(!active\)\s*\{/, 'TimelineMosaicBarrier short-circuits inactive frames before appearance/filter evaluation');
+
+  const blurSurfaceSrc = readFileSync(new URL('./PlayerLocalBlurSurface.tsx', import.meta.url), 'utf8');
+  assert.match(blurSurfaceSrc, /MutationObserver/, 'PlayerLocalBlurOverlay observes async/swapped <video> nodes');
+}
+
+// 12. 2x playback premount headroom, seek-latency compensation, bounded stall watchdog, and isolated transform store.
+{
+  assert.equal(previewPremountFrames(30, 1, true), 0, 'headless render never premounts');
+  assert.equal(previewPremountFrames(30, 1, false), 45, '1x playback gives 1.5s premount headroom');
+  assert.ok(previewPremountFrames(30, 2, false) >= 150, '2x playback gives >= 2.5s wall-clock premount headroom (150 timeline frames)');
+
+  // Seek-latency compensation in flushDeferredSeek during >1x playback.
+  let nativeTimeLatency = 100;
+  let setCallsLatency = 0;
+  class Latency2xMediaElement {
+    readyState = 2;
+    seeking = false;
+    playbackRate = 2;
+    paused = false;
+    duration = 1200;
+    preload = 'auto';
+    src = '/media/uploads/latency2x.mp4';
+    currentSrc = '/media/uploads/latency2x.mp4';
+    private readonly listeners = new Map<string, Set<() => void>>();
+    get currentTime() { return nativeTimeLatency; }
+    set currentTime(value: number) {
+      setCallsLatency += 1;
+      nativeTimeLatency = value;
+      this.seeking = true;
+    }
+    addEventListener(type: string, fn: () => void) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(fn);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+  }
+  const latEl = new Latency2xMediaElement();
+  const wrappedLatEl = latEl as unknown as HTMLMediaElement;
+  attachNativeMediaElementGuard(wrappedLatEl);
+  wrappedLatEl.currentTime = 500;
+  // Record a deferred seek at 501.4 while seeking, then let 120ms elapse before seeked fires.
+  wrappedLatEl.currentTime = 501.4;
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  latEl.seeking = false;
+  latEl.emit('seeked');
+  assert.equal(setCallsLatency, 2, 'seeked flushes deferred target after latency');
+  assert.ok(
+    nativeTimeLatency > 501.58,
+    `2x flushDeferredSeek compensates seek latency (got ${nativeTimeLatency.toFixed(3)} > 501.58 instead of stale 501.4)`,
+  );
+
+  // Watchdog respects bounded total deadline even when progress events fire during active seek/loading.
+  class BoundedProgressVideo {
+    readyState = 1;
+    seeking = true;
+    networkState = 2;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    currentTime = 10;
+    src = '/media/uploads/bounded.mp4';
+    currentSrc = '/media/uploads/bounded.mp4';
+    isConnected = true;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    addEventListener(type: string, fn: () => void) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(fn);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    load() {}
+  }
+  const bv = new BoundedProgressVideo();
+  const bvReasons: string[] = [];
+  const disposeBv = attachNativeVideoStallWatchdog(bv as unknown as HTMLVideoElement, {
+    onFallback: (reason) => bvReasons.push(reason),
+    retryDelayMs: 30,
+    fallbackDelayMs: 40,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  bv.emit('progress');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  bv.emit('progress');
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.deepEqual(bvReasons, ['video-decode-stalled'], 'progress events cannot postpone fallback past bounded deadline');
+  disposeBv();
+
+  const guardSrc = readFileSync(new URL('../media/nativePlaybackGuard.ts', import.meta.url), 'utf8');
+  assert.match(guardSrc, /retryDelayMs\s*\?\?\s*1500/, 'default stall retry delay is 1500ms');
+  assert.match(guardSrc, /fallbackDelayMs\s*\?\?\s*2000/, 'default stall fallback delay is 2000ms');
+
+  // External live transform store keeps PreviewPanel & unrelated items off the 60fps drag hot path.
+  const store = createLiveItemTransformStore();
+  let notifications = 0;
+  const unsub = store.subscribe(() => { notifications += 1; });
+  const itemASnapshot = () => {
+    const cur = store.getSnapshot();
+    return cur && cur.itemId === 'item-a' ? cur : null;
+  };
+  const itemBSnapshot = () => {
+    const cur = store.getSnapshot();
+    return cur && cur.itemId === 'item-b' ? cur : null;
+  };
+  assert.equal(itemBSnapshot(), null);
+  store.setPreview({ itemId: 'item-a', transformPatch: { x: 25 } });
+  assert.equal(notifications, 1);
+  assert.equal(itemASnapshot()?.transformPatch?.x, 25);
+  assert.equal(itemBSnapshot(), null, 'unrelated item snapshot stays strictly null during live drag');
+  unsub();
+
+  const previewPanelSrc = readFileSync(new URL('../components/PreviewPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(previewPanelSrc, /useState<LiveItemTransformPreview/, 'PreviewPanel must not hold liveTransformPreview in React state');
+  assert.doesNotMatch(previewPanelSrc, /effectiveOverlayState/, 'PreviewPanel must not clone state.items on every drag rAF');
+  assert.match(previewPanelSrc, /createLiveItemTransformStore/, 'PreviewPanel provides a stable external store to LiveItemTransformContext');
+  const overlaySrc = readFileSync(new URL('../components/preview/PreviewTransformOverlay.tsx', import.meta.url), 'utf8');
+  assert.match(overlaySrc, /const \[livePreview, setLivePreview\] = useState<LiveItemTransformPreview \| null>\(null\)/, 'PreviewTransformOverlay tracks live drag preview locally without scanning all candidates');
+}
+
+// 13. Round-2 audit regressions: watchdog load() emptied isolation, premount idle seek non-compensation, and per-track premounting.
+{
+  // 13a. Watchdog retry video.load() emitting 'emptied' must NOT reset stall clock or cancel fallback.
+  class EmptiedWatchdogVideo {
+    readyState = 0;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    currentTime = 5;
+    src = '/media/uploads/emptied.mp4';
+    currentSrc = '/media/uploads/emptied.mp4';
+    isConnected = true;
+    loadCalls = 0;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const wrapped = opts?.once ? () => { this.removeEventListener(type, wrapped); fn(); } : fn;
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(wrapped);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    load() {
+      this.loadCalls += 1;
+      this.emit('emptied');
+    }
+  }
+  const ev = new EmptiedWatchdogVideo();
+  const evReasons: string[] = [];
+  const disposeEv = attachNativeVideoStallWatchdog(ev as unknown as HTMLVideoElement, {
+    onFallback: (reason) => evReasons.push(reason),
+    retryDelayMs: 25,
+    fallbackDelayMs: 35,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 95));
+  assert.equal(ev.loadCalls, 1, 'watchdog performs one load() retry');
+  assert.deepEqual(evReasons, ['video-decode-stalled'], 'emptied event from watchdog load() must not wipe stall clock or cancel fallback');
+  disposeEv();
+
+  // 13b. Premounted clip (paused=true, readyState=0) must NOT compensate premount idle time on loadedmetadata.
+  let premountNativeTime = 0;
+  class PremountMetadataMediaElement {
+    readyState = 0;
+    paused = true;
+    playbackRate = 2;
+    duration = 1200;
+    preload = 'auto';
+    src = '/media/uploads/premount.mp4';
+    currentSrc = '/media/uploads/premount.mp4';
+    private readonly listeners = new Map<string, Set<() => void>>();
+    get currentTime() { return premountNativeTime; }
+    set currentTime(value: number) { premountNativeTime = value; }
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const wrapped = opts?.once ? () => { this.removeEventListener(type, wrapped); fn(); } : fn;
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(wrapped);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+  }
+  const pmEl = new PremountMetadataMediaElement();
+  const wrappedPmEl = pmEl as unknown as HTMLMediaElement;
+  attachNativeMediaElementGuard(wrappedPmEl);
+  wrappedPmEl.currentTime = 500;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  pmEl.paused = false;
+  pmEl.emit('play');
+  pmEl.readyState = 1;
+  pmEl.emit('loadedmetadata');
+  assert.equal(premountNativeTime, 500, 'premount idle wait does not shift clip start forward when loadedmetadata fires right at play');
+
+  // 13c. Upper-track overlays/text must NOT push main-track video cuts out of the 2-neighbor premount window.
+  const tracksMap = new Map([
+    ['V1', [
+      { key: 'v1-current', from: 0, to: 100, decoderSource: '/main.mp4' },
+      { key: 'v1-next', from: 120, to: 200, decoderSource: '/main.mp4' },
+    ]],
+    ['V2', [
+      { key: 'v2-overlay-1', from: 105, to: 115, decoderSource: '/overlay1.webm' },
+      { key: 'v2-overlay-2', from: 110, to: 118, decoderSource: '/overlay2.webm' },
+    ]],
+  ]);
+  const perTrackActive = previewTrackLayerWindow(tracksMap, 90, 150, 2, 12);
+  assert.equal(perTrackActive.has('v1-next'), true, 'upper-track overlays cannot starve main-track video premount');
+  assert.equal(perTrackActive.has('v2-overlay-1'), true);
 }
 
 console.log('timelinePlaybackStability.verify: all playback stability regressions passed');

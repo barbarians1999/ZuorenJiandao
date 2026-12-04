@@ -15,6 +15,8 @@ export interface FilmstripMetadata {
   cellWidth: number;
   cellHeight: number;
   durationMs: number;
+  startMs?: number;
+  endMs?: number;
 }
 
 export interface ClipPreview {
@@ -67,7 +69,22 @@ subscribePlaybackActivity(() => {
   if (!isPlaybackBusy()) startNextDerivative();
 });
 
-function requestDerivative<T>(signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+const stripRevokeListeners = new Set<(url: string) => void>();
+
+export function onStripUrlRevoked(listener: (url: string) => void): () => void {
+  stripRevokeListeners.add(listener);
+  return () => {
+    stripRevokeListeners.delete(listener);
+  };
+}
+
+export function revokeStripObjectUrl(url: string | null | undefined): void {
+  if (!url?.startsWith('blob:')) return;
+  URL.revokeObjectURL(url);
+  for (const listener of stripRevokeListeners) listener(url);
+}
+
+export function requestDerivative<T>(signal: AbortSignal, request: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     signal.throwIfAborted();
     const abort = () => {
@@ -99,7 +116,7 @@ function evictIdlePreviews(): void {
     const entry = entries.get(key);
     entry?.controller?.abort();
     const stripUrl = entry?.value?.stripUrl;
-    if (stripUrl?.startsWith('blob:')) URL.revokeObjectURL(stripUrl);
+    revokeStripObjectUrl(stripUrl);
     entries.delete(key);
   }
 }
@@ -167,7 +184,7 @@ type WaveResult = {
   error?: string;
 };
 
-type StripResult = { url: string | null; metadata?: FilmstripMetadata; error?: string };
+export type StripResult = { url: string | null; metadata?: FilmstripMetadata; error?: string };
 
 async function responseError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: unknown } | null;
@@ -185,20 +202,28 @@ async function fetchWaveform(query: string, signal: AbortSignal): Promise<WaveRe
   }
 }
 
-async function fetchFilmstrip(query: string, signal: AbortSignal): Promise<StripResult> {
+export async function fetchFilmstrip(query: string, signal: AbortSignal): Promise<StripResult> {
   try {
     const url = `/api/filmstrip?${query}`;
     const response = await fetch(url, { signal });
     if (!response.ok) return { url: null, error: await responseError(response) };
-    const metadata = {
+    const rawStartMs = response.headers.get('X-Filmstrip-Start-Ms');
+    const rawEndMs = response.headers.get('X-Filmstrip-End-Ms');
+    const startMs = rawStartMs !== null && rawStartMs.trim() !== '' ? Number(rawStartMs) : Number.NaN;
+    const endMs = rawEndMs !== null && rawEndMs.trim() !== '' ? Number(rawEndMs) : Number.NaN;
+    const baseMetadata = {
       frameCount: Number(response.headers.get('X-Filmstrip-Frame-Count')),
       cellWidth: Number(response.headers.get('X-Filmstrip-Cell-Width')),
       cellHeight: Number(response.headers.get('X-Filmstrip-Cell-Height')),
       durationMs: Number(response.headers.get('X-Filmstrip-Duration-Ms')),
     };
-    const valid = Object.values(metadata).every(Number.isFinite)
-      && metadata.frameCount > 0 && metadata.cellWidth > 0
-      && metadata.cellHeight > 0 && metadata.durationMs > 0;
+    const valid = Object.values(baseMetadata).every(Number.isFinite)
+      && baseMetadata.frameCount > 0 && baseMetadata.cellWidth > 0
+      && baseMetadata.cellHeight > 0 && baseMetadata.durationMs > 0;
+    const hasWindow = Number.isFinite(startMs) && startMs >= 0 && Number.isFinite(endMs) && endMs > startMs;
+    const metadata: FilmstripMetadata = hasWindow
+      ? { ...baseMetadata, startMs, endMs }
+      : baseMetadata;
     const imageUrl = URL.createObjectURL(await response.blob());
     return { url: imageUrl, ...(valid ? { metadata } : {}) };
   } catch (error) {
@@ -280,7 +305,7 @@ async function load(src: string, sourceRevision: string | undefined, wantStrip: 
     wantStrip ? requestDerivative(signal, () => fetchFilmstrip(query, signal)) : Promise.resolve<StripResult>({ url: null }),
   ]);
   if (signal.aborted) {
-    if (strip.url?.startsWith('blob:')) URL.revokeObjectURL(strip.url);
+    revokeStripObjectUrl(strip.url);
     return;
   }
   const peaks = wave.data?.peaks ?? [];

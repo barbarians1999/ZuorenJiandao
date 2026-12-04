@@ -267,6 +267,10 @@ export function editSessionOwnerMatches(
   return sessionOwnership.owns(ownerId, binding, editSessionId);
 }
 
+export function hasActiveEditSessionForProject(projectId: string): boolean {
+  return sessionOwnership.hasActiveSessionForProject(projectId);
+}
+
 function requireOwnedEditSession(
   ownerId: string,
   binding: EditorBinding,
@@ -313,7 +317,8 @@ export function invokeEditorTool(
 ): Promise<unknown> {
   const allowRevisionDrift = name === 'get_edit_session';
   const recoveryTool = name === 'list_edit_sessions' || name === 'recover_edit_session';
-  const ownsSession = name !== 'begin_edit_session' && !recoveryTool && 'editSessionId' in args;
+  const hasSessionId = typeof args.editSessionId === 'string' && args.editSessionId.trim().length > 0;
+  const ownsSession = name !== 'begin_edit_session' && !recoveryTool && hasSessionId;
   const latest = editorBinding(binding.projectId);
   const ownerSynced = ownsSession && Boolean(latest && editSessionOwnerMatches(ownerId, latest, args.editSessionId));
   if (ownsSession) requireOwnedEditSession(ownerId, ownerSynced && latest ? latest : binding, args);

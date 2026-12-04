@@ -6,6 +6,7 @@ import {
 } from './compositionMosaic';
 import { appearanceAt } from './clipFade';
 import { pictureAnimationAt } from './clipAnimation';
+import { useLiveTransformedItem } from './LiveItemTransformContext';
 import type { TimelineItem } from './types';
 
 const NO_TRANSFORMS: readonly MosaicMaskTransform[] = [];
@@ -125,11 +126,22 @@ export function CompositionMosaicSurface({ configuration, width, height, active,
 }
 
 /** Keep the lower tree mounted while only the adjustment's time/parameters change. */
-export function TimelineMosaicBarrier({ item, width, height, unsupportedTransition = false, children }: {
+export function TimelineMosaicBarrier({ item: rawItem, width, height, unsupportedTransition = false, children }: {
   item: TimelineItem; width: number; height: number; unsupportedTransition?: boolean; children: ReactNode;
 }) {
+  const item = useLiveTransformedItem(rawItem);
   const frame = useCurrentFrame();
   const localFrame = frame - item.startFrame;
+  const active = localFrame >= 0 && localFrame < item.durationInFrames;
+  const parsed = useMemo(() => parseCompositionMosaic(item.mosaic), [item.mosaic]);
+  if (!active) {
+    return (
+      <CompositionMosaicSurface configuration={parsed} width={width} height={height}
+        transforms={NO_TRANSFORMS} active={false}>
+        {children}
+      </CompositionMosaicSurface>
+    );
+  }
   const appearance = appearanceAt(item, localFrame, false, { width, height });
   const unsupported = unsupportedTransition || item.mask || item.zoom || item.backgroundFill || item.effects?.length
     || pictureAnimationAt(item, localFrame).blur > 0
@@ -138,10 +150,9 @@ export function TimelineMosaicBarrier({ item, width, height, unsupportedTransiti
     || item.transform?.crop && Object.values(item.transform.crop).some(value => value)
     || item.transform?.borderRadius
     || Object.entries(item.keyframes ?? {}).some(([key, values]) => !SUPPORTED_KEYFRAMES.has(key) && values?.length);
-  const parsed = parseCompositionMosaic(item.mosaic);
   const configuration = parsed && !unsupported ? { ...parsed, opacity: parsed.opacity * appearance.opacity } : null;
   return <CompositionMosaicSurface configuration={configuration} width={width} height={height}
-    transforms={appearance.transformSurfaces} active={localFrame >= 0 && localFrame < item.durationInFrames}
+    transforms={appearance.transformSurfaces} active
     failureMessage={unsupportedTransition ? '独立马赛克不支持片段转场，请先移除转场。'
       : unsupported ? '独立马赛克不支持当前附加画面处理，请还原这些设置。' : undefined}>
     {children}

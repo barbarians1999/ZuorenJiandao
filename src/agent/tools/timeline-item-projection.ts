@@ -50,6 +50,7 @@ export function projectTimelineItem(
     keyframes: item.keyframes ?? null,
     transform: item.transform ?? null,
     filters: item.filters ?? null,
+    mask: item.mask ?? null,
     mosaic: item.mosaic ?? null,
     volume: item.volume ?? null,
     fadeInFrames: item.fadeInFrames ?? null,

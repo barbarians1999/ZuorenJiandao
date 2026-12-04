@@ -12,7 +12,7 @@ import {
   type ExternalEditSessionTerminalStatus,
 } from '../../src/agent/external-edit-session.ts';
 import { assertOfflineToolAllowed } from './offline-tool-authorization.ts';
-import { isExternalReadTool } from '../../src/agent/external-tool-policy.ts';
+import { isExternalDraftTool, isExternalReadTool } from '../../src/agent/external-tool-policy.ts';
 import { EXPLAINER_TEMPLATES } from '../../src/library/explainerTemplates.js';
 import type { AgentContext } from '../../src/agent/context.ts';
 import { ExternalEditorCallError, isProjectConnected } from './broker.ts';
@@ -25,10 +25,12 @@ import {
   type ExternalSessionRunLedger,
 } from '../../src/agent/external-run-ledger.ts';
 import { redactTextForAgentRuntime } from '../../src/agent/runtime-artifact.ts';
-import type {
-  OfflineProjectCommitResult,
-  OfflineStoredProject,
+import {
+  loadOfflineStoredProject,
+  type OfflineProjectCommitResult,
+  type OfflineStoredProject,
 } from './offline-project-store.ts';
+import { resolveExternalProjectMeta } from './projects.ts';
 import type { ProjectEditOwnershipClaim } from './project-edit-ownership.ts';
 import { openOfflineSessionRun } from './offline-run-recovery.ts';
 import {
@@ -69,6 +71,7 @@ export class OfflineExternalEditRuntime {
   private expectedRevision: string;
   private baseDoc: OfflineStoredProject['doc'];
   private ownership: ProjectEditOwnershipClaim;
+  private readonly readOnly: boolean;
   private disposed = false;
   private disposal: Promise<void> | null = null;
 
@@ -77,11 +80,13 @@ export class OfflineExternalEditRuntime {
     ownership: ProjectEditOwnershipClaim,
     editorUrl: string,
     dependencies: OfflineRuntimeDependencies,
+    readOnly = false,
   ) {
     this.projectId = snapshot.projectId;
     this.expectedRevision = snapshot.revision;
     this.baseDoc = snapshot.doc;
     this.ownership = ownership;
+    this.readOnly = readOnly;
     this.editorUrl = editorUrl;
     this.persistence = dependencies.persistence ?? DEFAULT_PERSISTENCE;
     this.browserConnected = dependencies.isBrowserConnected ?? isProjectConnected;
@@ -108,10 +113,48 @@ export class OfflineExternalEditRuntime {
       throw new ExternalEditorCallError('rejected', message);
     }
     const snapshot = { projectId, doc: claimed.doc, revision: claimed.revision };
-    return new OfflineExternalEditRuntime(snapshot, claimed.claim, editorUrl, dependencies);
+    return new OfflineExternalEditRuntime(snapshot, claimed.claim, editorUrl, dependencies, false);
+  }
+
+  static async createReadOnly(
+    projectId: string,
+    editorUrl: string,
+    dependencies: OfflineRuntimeDependencies = {},
+  ): Promise<OfflineExternalEditRuntime> {
+    const snapshot = await loadOfflineStoredProject(projectId);
+    if (!snapshot) {
+      throw new ExternalEditorCallError('rejected', `Stored project ${projectId} does not exist or is invalid.`);
+    }
+    const readOnlyClaim: ProjectEditOwnershipClaim = {
+      projectId,
+      ownerKind: 'offline',
+      ownerId: `readonly-${randomUUID()}`,
+      epoch: 0,
+      baseRevision: snapshot.revision,
+    };
+    return new OfflineExternalEditRuntime(snapshot, readOnlyClaim, editorUrl, dependencies, true);
+  }
+
+  isReadOnly(): boolean {
+    return this.readOnly;
   }
   binding(): OfflineEditorBinding {
-    return { mode: 'offline', projectId: this.projectId, baseRevision: this.expectedRevision };
+    return {
+      mode: 'offline',
+      projectId: this.projectId,
+      baseRevision: this.expectedRevision,
+      ...(this.readOnly ? { readOnly: true } : {}),
+    };
+  }
+  hasActiveSession(): boolean {
+    if (this.readOnly) return false;
+    for (const { session } of this.sessions.values()) {
+      if (ACTIVE_SESSION_STATUSES[session.status] === true) return true;
+    }
+    return false;
+  }
+  ownershipOwnerId(): string {
+    return this.ownership.ownerId;
   }
   async validateAvailability(): Promise<void> {
     return this.runExclusive(() => this.validateAvailabilityLocked());
@@ -122,12 +165,27 @@ export class OfflineExternalEditRuntime {
     const terminal = name === 'get_edit_session' ? this.sessions.get(requiredSessionId(rawArgs)) : undefined;
     if (terminal && !ACTIVE_SESSION_STATUSES[terminal.session.status]) return this.info(terminal.session);
     const hasSessionId = typeof rawArgs.editSessionId === 'string' && rawArgs.editSessionId.trim().length > 0;
-    const isReadOnlyWithoutSession = !hasSessionId && isExternalReadTool(name);
-    const releaseAfter = name === 'review_edit_session' || name === 'discard_edit_session' || isReadOnlyWithoutSession;
+    const isReadOnlyWithoutSession = !hasSessionId && (isExternalReadTool(name) || name === 'list_edit_sessions');
+    const isAutoCommit = !hasSessionId && rawArgs.autoCommit === true && isExternalDraftTool(name) && !isExternalReadTool(name);
+    const releaseAfter = !this.readOnly && (
+      name === 'review_edit_session'
+      || name === 'discard_edit_session'
+      || isReadOnlyWithoutSession
+      || isAutoCommit
+    );
     return this.runExclusive(async () => {
       try {
         await this.validateAvailabilityLocked();
         const args = { ...rawArgs };
+        if (this.readOnly && name !== 'list_edit_sessions' && !isReadOnlyWithoutSession) {
+          throw new ExternalEditorCallError(
+            'rejected',
+            'This MCP session targeted the project in readOnly mode. Call target_project without readOnly=true to edit.',
+          );
+        }
+        if (name === 'list_edit_sessions') {
+          return [...this.sessions.values()].map(({ session }) => this.info(session));
+        }
         if (name === 'begin_edit_session') return await this.begin(args.clientName, args.approvalMode);
         if (isReadOnlyWithoutSession) {
           assertOfflineToolAllowed(name, args, this.editorUrl);
@@ -139,18 +197,51 @@ export class OfflineExternalEditRuntime {
             { origin: this.origin() },
           );
         }
+        if (isAutoCommit) {
+          delete args.autoCommit;
+          delete args.editSessionId;
+          assertOfflineToolAllowed(name, args, this.editorUrl);
+          const begun = await this.begin('External Agent (autoCommit)', 'auto') as { editSessionId: string };
+          const tempId = begun.editSessionId;
+          try {
+            const tempState = this.requireSession(tempId);
+            const toolResult = await this.runEditorTool(tempState, name, args);
+            const updatedState = this.requireSession(tempId);
+            if (updatedState.session.operationCount > 0) {
+              await this.review(updatedState, `autoCommit: ${name}`);
+            } else {
+              await this.discard(updatedState);
+            }
+            const wrapped = toolResult && typeof toolResult === 'object' && !Array.isArray(toolResult)
+              ? (toolResult as Record<string, unknown>)
+              : { result: toolResult };
+            return {
+              ...wrapped,
+              autoCommitted: true,
+              editSessionId: tempId,
+              status: updatedState.session.operationCount > 0 ? 'applied' : 'no_changes',
+            };
+          } catch (error) {
+            const leftover = this.sessions.get(tempId);
+            if (leftover && ACTIVE_SESSION_STATUSES[leftover.session.status] === true) {
+              await this.discard(leftover).catch(() => undefined);
+            }
+            throw error;
+          }
+        }
         const state = this.requireSession(requiredSessionId(args));
         if (name === 'get_edit_session') return this.info(state.session);
         if (name === 'discard_edit_session') return await this.discard(state);
         if (name === 'review_edit_session') return await this.review(state, args.summary);
         delete args.editSessionId;
+        delete args.autoCommit;
         return await this.runEditorTool(state, name, args);
       } catch (error) {
         if (error instanceof ExternalEditorCallError) throw error;
         const message = error instanceof Error ? error.message : String(error);
         throw new ExternalEditorCallError('failed', message);
       } finally {
-        if (releaseAfter) {
+        if (releaseAfter && !this.hasActiveSession()) {
           await this.persistence.releaseOwnership(this.ownership).catch((error: unknown) =>
             process.emitWarning(`Failed to release terminal offline project ownership: ${
               error instanceof Error ? error.message : String(error)}`));
@@ -164,6 +255,10 @@ export class OfflineExternalEditRuntime {
     this.disposed = true;
     for (const run of this.runs.values()) run.dispose();
     this.failActiveSessions('cancelled');
+    if (this.readOnly) {
+      this.disposal = Promise.resolve();
+      return this.disposal;
+    }
     this.disposal = this.persistence.releaseOwnership(this.ownership).catch((error: unknown) => {
       process.emitWarning(
         `Failed to release offline project ownership: ${error instanceof Error ? error.message : String(error)}`,
@@ -176,6 +271,18 @@ export class OfflineExternalEditRuntime {
     if (this.disposed) {
       this.failActiveSessions('cancelled');
       throw new ExternalEditorCallError('cancelled', 'The MCP transport session is closed or expired.');
+    }
+    if (this.readOnly) {
+      const latest = await loadOfflineStoredProject(this.projectId);
+      if (!latest) {
+        throw new ExternalEditorCallError(
+          'stale',
+          `Stored project ${this.projectId} is missing or unreadable.`,
+        );
+      }
+      this.baseDoc = latest.doc;
+      this.expectedRevision = latest.revision;
+      return;
     }
     if (this.browserConnected(this.projectId)) {
       this.failActiveSessions('stale');
@@ -482,6 +589,14 @@ export class OfflineExternalEditRuntime {
       templates: EXPLAINER_TEMPLATES,
       audio: [],
       getProjectId: () => this.projectId,
+      loadProjectDoc: async (id: string) => {
+        try {
+          const meta = await resolveExternalProjectMeta(id, false);
+          return (await loadOfflineStoredProject(meta.id))?.doc ?? null;
+        } catch {
+          return (await loadOfflineStoredProject(id))?.doc ?? null;
+        }
+      },
       getApprovalMode: () => 'auto',
       fontResolver: getServerFontResolver(),
     };

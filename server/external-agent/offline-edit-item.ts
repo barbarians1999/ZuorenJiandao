@@ -143,6 +143,7 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
     : { ...asset, durationInFrames: sourceFramesNeeded };
   const itemId = ctx.commands.addMediaItem(importAsset, {
     track: plan.track as string,
+    strictTrack: plan.strictTrack === true,
     startFrame: plan.startFrame as number | undefined,
     srcInFrame,
     durationInFrames,
@@ -156,6 +157,7 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   if (plan.mask && typeof plan.mask === 'object') {
     ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
   }
+  const placedItem = ctx.getState().items.find((i) => i.id === itemId);
   return {
     ok: true,
     kind: plan.kind,
@@ -164,8 +166,8 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
       itemId,
       name: asset.name,
       kind: asset.kind,
-      track: plan.track,
-      startFrame: plan.startFrame ?? 'appended',
+      track: placedItem?.track ?? plan.track,
+      startFrame: placedItem?.startFrame ?? plan.startFrame ?? 'appended',
       durationInFrames: durationInFrames ?? asset.durationInFrames,
       srcInFrame,
     },

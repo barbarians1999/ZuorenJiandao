@@ -73,7 +73,13 @@ assert.deepEqual(
   ['old.jpg'],
   'preview LRU enforces an aggregate byte budget',
 );
-for (const name of ['fixture.peaks.json', 'fixture.peaks-v2.json', 'fixture.peaks-v12.json']) {
+for (const name of [
+  'fixture.peaks.json',
+  'fixture.peaks-v2.json',
+  'fixture.peaks-v12.json',
+  'fixture.strip-v2-seg-64000-80000-8.jpg',
+  'fixture.strip-v2-seg-64000-80000-8.jpg.spec.json',
+]) {
   assert.equal(isPreviewDerivative(name), true, `${name} participates in preview cache accounting`);
   assert.deepEqual(selectPreviewEvictions([
     { path: name, bytes: 80, lastAccessedAt: cacheNow - 300_001 },

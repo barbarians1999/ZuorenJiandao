@@ -91,7 +91,13 @@ try {
     const response = await fetch(`${origin}/clip.mp4`, { headers: { range: range! } });
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('content-range'), contentRange);
+    assert.equal(response.headers.get('cache-control'), 'no-store', 'video Range responses disable HTTP cache locking');
     assert.equal(await response.text(), expected);
+  }
+  {
+    const jsRes = await fetch(`${origin}/app.js`);
+    assert.equal(jsRes.headers.get('cache-control'), null, 'non-media static files keep normal cache behavior');
+    await jsRes.text();
   }
   {
     const openEnded = await fetch(`${origin}/cancel.mp4`, { headers: { range: 'bytes=0-' } });

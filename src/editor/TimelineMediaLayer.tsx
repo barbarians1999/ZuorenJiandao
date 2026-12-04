@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type CSSProperties } from 'react';
+import { createContext, memo, useContext, useMemo, type CSSProperties } from 'react';
 import {
   Audio as BrowserAudio,
   type AudioProps as BrowserAudioProps,
@@ -21,13 +21,16 @@ import { ClipMaskSurface } from './ClipMaskSurface';
 import { LayerEffectsSurface } from './LayerEffectsSurface';
 import { hasActiveLayerEffects } from './layerStyling';
 import { CameraRigBlendHandledContext, CameraRiggedSurface } from './CameraRiggedSurface';
+import { useLiveItemTransformForId } from './LiveItemTransformContext';
+import { applyLiveTransformToItem } from '../components/preview/liveTransformPreview';
 import { sharedVisualFrame, sharedAudioVolume } from './transitionAudio';
 import { pictureAnimationAt } from './clipAnimation';
 import { RuntimeVideo, usesSeparatePlainMediaAudio } from './RuntimeVideo';
 import { SyncedGif } from './SyncedGif';
 import { hasPotentialClipAudio } from '../../shared/timeline-media-schedule.mjs';
-import { isPreviewSourceSilent, usePreviewSourceSilent } from '../media/previewMedia';
-import { hasPrivacyMosaic } from './mosaic';
+import { isBrowserPlayableNativeVideo, isPreviewSourceSilent, usePreviewSourceSilent } from '../media/previewMedia';
+import { hasOnlyLocalGaussianBlur, hasPrivacyMosaic } from './mosaic';
+import { PlayerLocalBlurOverlay, supportsBackdropBlur } from './PlayerLocalBlurSurface';
 import { usesVideoAudioRenderer } from './videoAudioRouting';
 import { audioPlaybackWindows, selectActivePlayerAudioWindows } from './audioPlaybackWindow';
 import { usePreviewPlaybackRate } from './PreviewPlaybackContext';
@@ -164,6 +167,8 @@ export function AudioClip({ item, fps: _fps, muted, gainAt, timelineItems, asset
   );
 }
 
+const MemoAudioClip = memo(AudioClip);
+
 export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_ASSETS, transitions, fps, premountFor, browserRenderer, isMuted, gainAt }: {
   items: TimelineItem[]; timelineItems: TimelineItem[]; assets?: MediaAsset[]; transitions?: TransitionItem[];
   fps: number; premountFor: number; browserRenderer: boolean;
@@ -173,8 +178,19 @@ export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_A
   const frame = useCurrentFrame();
   const windows = useMemo(() => audioPlaybackWindows(items, timelineItems, assets, transitions, fps, premountFor),
     [items, timelineItems, assets, transitions, fps, premountFor]);
+  const trackGainAt = useMemo(() => {
+    const cache = new Map<TimelineItem['track'], (at: number) => number>();
+    return (track: TimelineItem['track']) => {
+      let fn = cache.get(track);
+      if (!fn) {
+        fn = (at: number) => gainAt(track, at);
+        cache.set(track, fn);
+      }
+      return fn;
+    };
+  }, [gainAt]);
   return <>{selectActivePlayerAudioWindows(windows, frame).map(({ item }) => (
-    <AudioClip key={item.id} item={item} fps={fps} muted={isMuted(item.track)} gainAt={(at) => gainAt(item.track, at)}
+    <MemoAudioClip key={item.id} item={item} fps={fps} muted={isMuted(item.track)} gainAt={trackGainAt(item.track)}
       timelineItems={timelineItems} assets={assets} transitions={transitions} premountFor={premountFor} browserRenderer={browserRenderer} />
   ))}</>;
 }
@@ -200,6 +216,8 @@ export function ContinuousVideoAudio({ items, muted, gainAt, premountFor, browse
   );
 }
 
+const MemoContinuousVideoAudio = memo(ContinuousVideoAudio);
+
 export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, premountFor, browserRenderer }: {
   groups: TimelineItem[][];
   isMuted: (track: TimelineItem['track']) => boolean;
@@ -222,7 +240,7 @@ export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, prem
   return (
     <>
       {selectActivePlayerAudioWindows(windows, frame, 4).map(({ group }) => (
-        <ContinuousVideoAudio
+        <MemoContinuousVideoAudio
           key={`audio:${group[0]!.id}`}
           items={group}
           muted={isMuted(group[0]!.track)}
@@ -250,9 +268,14 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
   const blendHandledByRig = useContext(CameraRigBlendHandledContext);
   const first = group[0];
   const last = group.at(-1);
-  if (!first || !last || !first.src) return null;
+  const resolved = first && last && first.src ? sharedVisualFrame(group, frame) : null;
+  const liveTransform = useLiveItemTransformForId(resolved?.item.id ?? '');
+  if (!first || !last || !first.src || !resolved) return null;
   const duration = last.startFrame + last.durationInFrames - first.startFrame;
-  const { item, localFrame } = sharedVisualFrame(group, frame)!;
+  const item = liveTransform && liveTransform.itemId === resolved.item.id
+    ? applyLiveTransformToItem(resolved.item, liveTransform)
+    : resolved.item;
+  const localFrame = resolved.localFrame;
   const clampedLocalFrame = Math.max(0, Math.min(Math.max(0, item.durationInFrames - 1), localFrame));
   const appearance = appearanceAt(item, clampedLocalFrame, item.pictureDisabled === true, { width: canvasW, height: canvasH });
   const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
@@ -280,6 +303,8 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
     );
   }
   const isPlayer = getRemotionEnvironment().isPlayer;
+  const fastLocalBlur = isPlayer && !getRemotionEnvironment().isRendering && !browserRenderer
+    && hasOnlyLocalGaussianBlur(item) && supportsBackdropBlur() && isBrowserPlayableNativeVideo(first.src);
   const maskedVisual = (
     <AbsoluteFill style={{ clipPath: appearance.maskClipPath }}>
       <ClipMaskSurface mask={appearance.mask} width={canvasW} height={canvasH}>
@@ -293,6 +318,15 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
           borderRadius: resolvedRadius,
         }}>
           {visual}
+          {fastLocalBlur && (
+            <PlayerLocalBlurOverlay
+              item={item}
+              fit={fit === 'contain' ? (source.known ? 'cover' : 'contain') : fit}
+              width={Math.max(1, Math.round(rect.width))}
+              height={Math.max(1, Math.round(rect.height))}
+              localFrameOverride={clampedLocalFrame}
+            />
+          )}
         </div>
       </ClipMaskSurface>
     </AbsoluteFill>
@@ -345,8 +379,14 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
     transform: `scale(${appearance.overscanScale})`,
     filter: backgroundFillFilter(appearance, filters),
   };
-  const effect = (exactEffects || hasPrivacyMosaic(item)) && firstGlEffect(item);
-  if (hasPrivacyMosaic(item) && !effect) {
+  const fastLocalBlur = getRemotionEnvironment().isPlayer
+    && !getRemotionEnvironment().isRendering
+    && !browserRenderer
+    && hasOnlyLocalGaussianBlur(item)
+    && supportsBackdropBlur()
+    && (item.kind === 'image' || isBrowserPlayableNativeVideo(item.src));
+  const effect = !fastLocalBlur && (exactEffects || hasPrivacyMosaic(item)) && firstGlEffect(item);
+  if (hasPrivacyMosaic(item) && !effect && !fastLocalBlur) {
     if (getRemotionEnvironment().isRendering) throw new Error('Mosaic background unavailable; refusing an unredacted export');
     return <AbsoluteFill style={{ backgroundColor: '#000' }} />;
   }
@@ -357,11 +397,13 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
             <ClipFx item={item} fit="cover" width={canvasW} height={canvasH} frameOffset={frameOffset} />
           </AbsoluteFill>
         : item.kind === 'image' || item.kind === 'svg'
-          ? <Img src={item.src!} style={style} />
+          ? <><Img src={item.src!} style={style} />
+              {fastLocalBlur && <PlayerLocalBlurOverlay item={item} fit="cover" width={canvasW} height={canvasH} frameOffset={frameOffset} />}</>
           : item.kind === 'gif'
             ? <SyncedGif src={item.src!} item={item} frameOffset={frameOffset} style={style} />
-            : <RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
-                playbackRate={item.playbackRate ?? 1} volume={0} muted style={style} />}
+            : <><RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
+                playbackRate={item.playbackRate ?? 1} volume={0} muted style={style} />
+              {fastLocalBlur && <PlayerLocalBlurOverlay item={item} fit="cover" width={canvasW} height={canvasH} frameOffset={frameOffset} />}</>}
     </AbsoluteFill>
   );
 }
@@ -427,14 +469,22 @@ function EffectMediaFill({ props, trimBefore, volume }: {
   );
 }
 
-function PlainMediaFill({ props, trimBefore, volume }: {
+function PlainMediaFill({ props, trimBefore, volume, fastLocalBlur = false }: {
   props: MediaFillProps;
   trimBefore: number;
   volume: MediaVolume;
+  fastLocalBlur?: boolean;
 }) {
   const { item, assets, fit, canvasW, canvasH, borderRadius, groupedAudio, browserRenderer, muted } = props;
   usePreviewSourceSilent(item.src);
   const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
+  const frameRect = fastLocalBlur
+    ? visibleVisualFrameRect(
+        { width: canvasW, height: canvasH },
+        { width: source.width, height: source.height },
+        fit,
+      )
+    : null;
   const style: CSSProperties = { width: '100%', height: '100%', objectFit: objectFitInsideVisualFrame(fit, source.known) };
   const still = item.kind === 'image' || item.kind === 'svg';
   const isPlayer = getRemotionEnvironment().isPlayer;
@@ -442,21 +492,32 @@ function PlainMediaFill({ props, trimBefore, volume }: {
   // route live Player preview audio via MixedRuntimeAudio -> <Html5Audio preservePitch>.
   const separateAudio = item.kind !== 'gif' && usesSeparatePlainMediaAudio(item.kind, item.denoisedSrc, isPlayer);
   const mountSeparateAudio = shouldMountPlayerSeparateAudio(item, groupedAudio, muted, isPlayer) && props.audioWindowActive !== false;
+  const blurOverlay = fastLocalBlur && frameRect ? (
+    <PlayerLocalBlurOverlay
+      item={item}
+      fit={fit === 'contain' ? (source.known ? 'cover' : 'contain') : fit}
+      width={Math.max(1, Math.round(frameRect.width))}
+      height={Math.max(1, Math.round(frameRect.height))}
+      frameOffset={props.frameOffset}
+      onPreviewStatus={props.onPreviewStatus}
+    />
+  ) : null;
   return (
     <VisualClipSurface item={item} assets={assets} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
       <StyledMediaContent item={item}>
         {still
-          ? <Img src={item.src!} style={style} />
+          ? <><Img src={item.src!} style={style} />{blurOverlay}</>
           : item.kind === 'gif'
             ? <SyncedGif src={item.src!} item={item} frameOffset={props.frameOffset} style={style} />
             : separateAudio
             ? <><RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
                 playbackRate={item.playbackRate ?? 1} volume={0} muted style={style} />
+              {blurOverlay}
               {mountSeparateAudio && <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={trimBefore}
                 playbackRate={item.playbackRate ?? 1} volume={volume} />}</>
-            : <RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
+            : <><RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
                 playbackRate={item.playbackRate ?? 1} volume={groupedAudio ? 0 : volume}
-                muted={groupedAudio || muted} style={style} />}
+                muted={groupedAudio || muted} style={style} />{blurOverlay}</>}
       </StyledMediaContent>
     </VisualClipSurface>
   );
@@ -475,11 +536,17 @@ export function MediaFill(props: MediaFillProps) {
     declared: !!firstGlEffect(item),
     texturable: item.kind === 'video' || item.kind === 'image',
   });
-  if (hasPrivacyMosaic(item) && adapter.adapter !== 'gl-effect') {
+  const fastLocalBlur = getRemotionEnvironment().isPlayer
+    && !getRemotionEnvironment().isRendering
+    && !props.browserRenderer
+    && hasOnlyLocalGaussianBlur(item)
+    && supportsBackdropBlur()
+    && (item.kind === 'image' || isBrowserPlayableNativeVideo(item.src));
+  if (hasPrivacyMosaic(item) && adapter.adapter !== 'gl-effect' && !fastLocalBlur) {
     if (getRemotionEnvironment().isRendering) throw new Error('Mosaic is unavailable for this media type; refusing an unredacted export');
     return <AbsoluteFill style={{ backgroundColor: '#000', color: '#fff', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>马赛克暂不可用，已隐藏画面</AbsoluteFill>;
   }
-  return (props.exactEffects !== false || hasPrivacyMosaic(item)) && adapter.adapter === 'gl-effect'
+  return !fastLocalBlur && (props.exactEffects !== false || hasPrivacyMosaic(item)) && adapter.adapter === 'gl-effect'
     ? <EffectMediaFill props={props} trimBefore={trimBefore} volume={volume} />
-    : <PlainMediaFill props={{ ...props, groupedAudio }} trimBefore={trimBefore} volume={volume} />;
+    : <PlainMediaFill props={{ ...props, groupedAudio }} trimBefore={trimBefore} volume={volume} fastLocalBlur={fastLocalBlur} />;
 }

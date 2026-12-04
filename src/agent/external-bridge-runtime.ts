@@ -7,7 +7,7 @@ import {
 } from './external-edit-session';
 import { hydrateStoredExternalBridge } from './external-bridge-hydration';
 import {
-  EXTERNAL_ACTIVE_STATUSES, externalSessionId, externalSessionInfo,
+  EXTERNAL_ACTIVE_STATUSES, IDLE_EMPTY_DRAFT_TTL_MS, externalSessionId, externalSessionInfo,
   findActiveExternalSession, storedExternalSession, throwIfExternalCallCancelled,
   validateExternalBridgeBinding,
 } from './external-bridge-session';
@@ -19,7 +19,7 @@ import { ExternalSessionRunLedger, invocationFromApproval } from './external-run
 import { finalizeExternalSessionRun } from './external-run-terminal';
 import { validateExternalInvocation } from './external-tool-schemas';
 import { executeTool } from './tools';
-import { isExternalGlobalReadTool, isExternalRealTool } from './external-tool-policy';
+import { isExternalDraftTool, isExternalGlobalReadTool, isExternalReadTool, isExternalRealTool } from './external-tool-policy';
 import { isProposalStale, type Proposal } from './proposal';
 import type { StoredExternalProposal } from '../persist/externalProposalStore';
 import { formatToolApprovalDetails, type ApprovalDetail } from './approval-details';
@@ -43,16 +43,19 @@ export class ExternalBridgeRuntime {
   private readonly isAutoApprove: () => boolean;
   private readonly runs = new Map<string, ExternalSessionRunLedger>();
   private readonly approvalGate = new ExternalApprovalGate();
+  private readonly idleEmptyDraftTtlMs: number;
   onGuardRequest: ((request: ExternalGuardRequest) => void) | null = null;
   constructor(
     projectId: string, editorInstanceId: string, getContext: () => AgentContext,
     publish: (snapshot: ExternalProposalSnapshot) => void,
     persistence: ExternalBridgePersistence = DEFAULT_EXTERNAL_BRIDGE_PERSISTENCE,
     isAutoApprove: () => boolean = getExternalAutoApprove,
+    options?: { idleEmptyDraftTtlMs?: number },
   ) {
     this.projectId = projectId; this.editorInstanceId = editorInstanceId;
     this.getContext = getContext; this.publish = publish; this.persistence = persistence;
     this.isAutoApprove = isAutoApprove;
+    this.idleEmptyDraftTtlMs = options?.idleEmptyDraftTtlMs ?? IDLE_EMPTY_DRAFT_TTL_MS;
   }
 
   getEditorInstanceId(): string {
@@ -136,6 +139,49 @@ export class ExternalBridgeRuntime {
         signal,
       );
     }
+    const rawSessionId = typeof rawArgs.editSessionId === 'string' ? rawArgs.editSessionId.trim() : '';
+    if (!rawSessionId && isExternalReadTool(name)) {
+      await this.validateBinding(binding);
+      throwIfExternalCallCancelled(signal);
+      return executeTool(name, invocationArgs, this.getContext());
+    }
+    if (!rawSessionId && rawArgs.autoCommit === true && isExternalDraftTool(name) && !isExternalRealTool(name, invocationArgs)) {
+      await this.validateBinding(binding);
+      throwIfExternalCallCancelled(signal);
+      if (!this.isAutoApprove()) {
+        throw new ExternalEditSessionOutcomeError(
+          'rejected',
+          'autoCommit=true requires auto-approve mode in OpenChatCut, or use begin_edit_session + review_edit_session.',
+        );
+      }
+      const begun = await this.begin('External Agent (autoCommit)', 'auto') as { editSessionId: string };
+      const tempId = begun.editSessionId;
+      try {
+        const tempSession = this.requireSession(tempId);
+        const toolResult = await this.runEditorTool(tempSession, name, invocationArgs, signal);
+        const updatedSession = this.requireSession(tempId);
+        if (updatedSession.operationCount > 0) {
+          await this.review(updatedSession, `autoCommit: ${name}`, signal);
+        } else {
+          await this.discard(updatedSession);
+        }
+        const wrapped = toolResult && typeof toolResult === 'object' && !Array.isArray(toolResult)
+          ? (toolResult as Record<string, unknown>)
+          : { result: toolResult };
+        return {
+          ...wrapped,
+          autoCommitted: true,
+          editSessionId: tempId,
+          status: updatedSession.operationCount > 0 ? 'applied' : 'no_changes',
+        };
+      } catch (error) {
+        const leftover = this.sessions.get(tempId);
+        if (leftover && EXTERNAL_ACTIVE_STATUSES.has(leftover.status)) {
+          await this.discard(leftover).catch(() => undefined);
+        }
+        throw error;
+      }
+    }
     const sessionId = externalSessionId(rawArgs);
     const session = this.sessions.get(sessionId);
     if (name === 'discard_edit_session') {
@@ -202,6 +248,33 @@ export class ExternalBridgeRuntime {
     );
   }
 
+  private async waitForRealToolDocCommit(
+    beforeRev: string,
+    toolName: string,
+    result: unknown,
+  ): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (revisionOf(this.getContext().getDoc()) !== beforeRev) return;
+    const record = result && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)
+      : null;
+    if (!record || record.error) return;
+    const expectsDocMutation = (
+      ((toolName === 'import_assets' || toolName === 'import_asset' || toolName === 'import_folder')
+        && Array.isArray(record.imported) && record.imported.length > 0)
+      || (toolName === 'finalize_uploaded_asset' && record.ok === true)
+      || (toolName === 'manage_versions' && record.restored !== undefined)
+    );
+    if (!expectsDocMutation) return;
+    const deadline = Date.now() + 150;
+    while (Date.now() < deadline && revisionOf(this.getContext().getDoc()) === beforeRev) {
+      await new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+        else setTimeout(resolve, 16);
+      });
+    }
+  }
+
   private async executeAndSyncRealTool(
     session: ExternalEditSession,
     run: ExternalSessionRunLedger,
@@ -211,9 +284,10 @@ export class ExternalBridgeRuntime {
   ): Promise<unknown> {
     const beforeRev = revisionOf(this.getContext().getDoc());
     const result = await run.executeApprovedTool(invocation, args, this.getContext(), signal);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await this.waitForRealToolDocCommit(beforeRev, invocation.toolName, result);
     const rawDoc = this.getContext().getDoc();
-    if (beforeRev === session.baseRevision && revisionOf(rawDoc) !== beforeRev) {
+    const currentSession = this.sessions.get(session.id) ?? session;
+    if (beforeRev === currentSession.baseRevision && revisionOf(rawDoc) !== beforeRev) {
       const syncedDoc = migrateProjectDoc(rawDoc) ?? rawDoc;
       if (revisionOf(syncedDoc) !== revisionOf(rawDoc)) {
         this.getContext().commands.applyDoc(syncedDoc);
@@ -223,7 +297,6 @@ export class ExternalBridgeRuntime {
       } catch {
         // Best-effort persistence: in-memory unit harnesses may not back remote projectStore.
       }
-      const currentSession = this.sessions.get(session.id) ?? session;
       if (currentSession.status === 'drafting') {
         const rebased = rebaseExternalEditSession(currentSession, syncedDoc);
         await this.persistence.saveExternalProposal(
@@ -369,10 +442,19 @@ export class ExternalBridgeRuntime {
   private async begin(clientName: unknown, approvalMode: unknown): Promise<unknown> {
     const active = findActiveExternalSession(this.sessions);
     if (active) {
-      throw new ExternalEditSessionOutcomeError(
-        'rejected',
-        'An edit session is already active. Call list_edit_sessions to inspect it before recovery or discard.',
-      );
+      const idleMs = Math.max(0, Date.now() - active.updatedAt);
+      if (
+        active.status === 'drafting'
+        && active.operationCount === 0
+        && idleMs >= this.idleEmptyDraftTtlMs
+      ) {
+        await this.discard(active);
+      } else {
+        throw new ExternalEditSessionOutcomeError(
+          'rejected',
+          `An edit session (${active.id}, status=${active.status}, operations=${active.operationCount}, idle=${Math.round(idleMs / 1000)}s) is already active. Call list_edit_sessions to inspect it before recovery or discard.`,
+        );
+      }
     }
     const session = createExternalEditSession(this.getContext().getDoc(), clientName, approvalMode);
     const run = await ExternalSessionRunLedger.start(this.projectId, session.clientName, session.id, 'external-connected', executeTool);
@@ -553,6 +635,7 @@ export class ExternalBridgeRuntime {
       currentDoc: this.getContext().getDoc(),
       warning: this.sessionWarnings.get(session.id),
       runId: this.runs.get(session.id)?.runId,
+      idleEmptyDraftTtlMs: this.idleEmptyDraftTtlMs,
     });
   }
 }

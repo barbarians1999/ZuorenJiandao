@@ -318,7 +318,9 @@
       "server/external-agent/mcp-discovery.verify.ts",
       "server/external-agent/mcp-tool-exposure.verify.ts",
       "server/external-agent/mcp.verify.ts",
-      "server/external-agent/mcp-check.verify.ts"
+      "server/external-agent/mcp-check.verify.ts",
+      "server/external-agent/mcp-workflow-upgrade.verify.ts",
+      "server/external-agent/mcp-ai-ergonomics.verify.ts"
     ],
     "verify:salvage": [
       "src/agent/model-selection.verify.ts",
@@ -1790,6 +1792,20 @@
       "id": "server/external-agent/mcp.verify.ts",
       "file": "server/external-agent/mcp.verify.ts",
       "command": "tsx server/external-agent/mcp.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/external-agent/mcp-workflow-upgrade.verify.ts",
+      "file": "server/external-agent/mcp-workflow-upgrade.verify.ts",
+      "command": "tsx server/external-agent/mcp-workflow-upgrade.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/external-agent/mcp-ai-ergonomics.verify.ts",
+      "file": "server/external-agent/mcp-ai-ergonomics.verify.ts",
+      "command": "tsx server/external-agent/mcp-ai-ergonomics.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

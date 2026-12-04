@@ -514,7 +514,10 @@ export async function handlePreviewProxyFile(
       deps.sendJson(res, 404, { error: 'preview proxy is not ready' });
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // Stream local proxy files directly without HTTP disk caching so concurrent
+    // <video>/<audio> Range requests to the same proxy URL never serialize on
+    // Chromium's HttpCache entry lock.
+    res.setHeader('Cache-Control', 'no-store');
     await deps.serveCached(req, res, proxyPath);
   } catch (error) {
     deps.handleError(res, 'preview-proxy-file', error);

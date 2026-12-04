@@ -151,7 +151,7 @@ function CaptionCueBlock({
 export const CaptionTrackLane = memo(function CaptionTrackLane({
   state, captions, trackId, playheadFrame, px, rowHeight, hidden, locked, snapping, visibleWindow, trackFromClientY,
   editMode = 'selection', pickMode = false, onStartMarquee,
-  selectedCaptions: controlledSelectedCaptions, selectedItemIds = [], selectionMovePreview = null,
+  selectedCaptions: controlledSelectedCaptions, selectedItemIds = [], getSelectedItemIds, selectionMovePreview = null,
   onSelectCaption, onActivateCaptionWorkspace, onSelectionMovePreview = () => {}, onLiveCaptionsPreview, onLiveSelectionMovePreview, onMoveTimelineSelection = () => {},
   onUpdate, onMove, onDelete, onCopyCue, onPasteCue,
   onAddSelectionToChat, isOverChatComposer,
@@ -162,6 +162,7 @@ export const CaptionTrackLane = memo(function CaptionTrackLane({
   editMode?: EditMode; pickMode?: boolean; onStartMarquee?: (event: React.PointerEvent) => void;
   selectedCaptions?: CaptionSelectionRef[];
   selectedItemIds?: readonly string[];
+  getSelectedItemIds?: () => readonly string[];
   selectionMovePreview?: TimelineSelectionMovePreview | null;
   onSelectCaption?: (selection: CaptionSelectionRef | null, options?: CaptionSelectOptions) => void;
   onActivateCaptionWorkspace?: (selection: CaptionSelectionRef) => void;
@@ -256,6 +257,7 @@ export const CaptionTrackLane = memo(function CaptionTrackLane({
     locked,
     selectedCaptions,
     selectedItemIds,
+    getSelectedItemIds,
     onPreview: (preview) => {
       onSelectionMovePreview(preview);
       onLiveSelectionMovePreview?.(preview);
@@ -353,6 +355,52 @@ export const CaptionTrackLane = memo(function CaptionTrackLane({
     const key = target ? `${target.laneId}:${target.words[target.index]?.id ?? target.index}` : `${page.start}:${index}`;
     return { identity, index, key, page, target, displayTarget, selectionRef, selected };
   }), [itemsById, pages, selectedKeySet, targets, trackId]);
+  const hasBatchSelection = selectedCaptions.length > 1
+    || (selectedCaptions.length > 0 && selectedItemIds.length > 0);
+  const { rollPairs, hasRollLeft, hasRollRight } = useMemo(() => {
+    const pairs: Array<{ pair: CaptionRollPair; boundaryMs: number }> = [];
+    const leftSet = new Set<string>();
+    const rightSet = new Set<string>();
+    if (!locked) {
+      for (let i = 0; i < rows.length - 1; i += 1) {
+        const left = rows[i]!;
+        const right = rows[i + 1]!;
+        if (!areCaptionCuesAdjacent(left.page.end, right.page.start, state.fps)) continue;
+        if (hasBatchSelection && (left.selected || right.selected)) continue;
+        const leftWidthPx = Math.max(1, Math.round((left.page.end - left.page.start) * state.fps / 1000)) * px;
+        const rightWidthPx = Math.max(1, Math.round((right.page.end - right.page.start) * state.fps / 1000)) * px;
+        if (leftWidthPx < 32 || rightWidthPx < 32) continue;
+        const boundaryMs = Math.round((left.page.end + right.page.start) / 2);
+        const boundaryFrame = Math.max(0, Math.round(boundaryMs * state.fps / 1000));
+        if (left.target && right.target && left.target.laneId === right.target.laneId && right.target.index === left.target.index + 1) {
+          const key = `roll:${left.key}:${right.key}`;
+          if (rollTrim.drag?.key !== key) {
+            if (visibleWindow && !framePointInWindow(boundaryFrame, visibleWindow)) continue;
+            if (!rolledAdjacentManualCuesTiming(left.target.words, left.target.index, right.target.index, 0, state.fps)) continue;
+          }
+          pairs.push({
+            pair: { key, kind: 'manual', leftKey: left.key, rightKey: right.key, left: left.target, right: right.target },
+            boundaryMs,
+          });
+          rightSet.add(left.key);
+          leftSet.add(right.key);
+        } else if (left.displayTarget && right.displayTarget && left.displayTarget.laneId === right.displayTarget.laneId) {
+          const key = `roll:${left.key}:${right.key}`;
+          if (rollTrim.drag?.key !== key) {
+            if (visibleWindow && !framePointInWindow(boundaryFrame, visibleWindow)) continue;
+            if (!canDisplayRoll(left.displayTarget, right.displayTarget, state.fps)) continue;
+          }
+          pairs.push({
+            pair: { key, kind: 'display', leftKey: left.key, rightKey: right.key, left: left.displayTarget, right: right.displayTarget },
+            boundaryMs,
+          });
+          rightSet.add(left.key);
+          leftSet.add(right.key);
+        }
+      }
+    }
+    return { rollPairs: pairs, hasRollLeft: leftSet, hasRollRight: rightSet };
+  }, [hasBatchSelection, locked, px, rollTrim.drag?.key, rows, state.fps, visibleWindow]);
   return (
     <div className="cc-caption-track-lane" data-caption-selection-region="timeline" style={{
       background: locked ? `color-mix(in srgb, ${theme.bg} 70%, ${themeAlpha.shadow(1)})` : theme.bg,
@@ -388,8 +436,6 @@ export const CaptionTrackLane = memo(function CaptionTrackLane({
       {timelineEditMessage && <div role="alert" className="cc-caption-track-edit-error">{t(timelineEditMessage)}</div>}
       {(() => {
 
-        const hasBatchSelection = selectedCaptions.length > 1
-          || (selectedCaptions.length > 0 && selectedItemIds.length > 0);
         const handleShiftSelectRange = (targetRef: CaptionSelectionRef): CaptionSelectionRef[] | null => {
           const anchor = [...selectedCaptions].reverse().find((item) => item.trackId === trackId) ?? selectedCaptions.at(-1);
           const anchorKey = anchor ? captionSelectionKey(anchor) : null;
@@ -414,48 +460,6 @@ export const CaptionTrackLane = memo(function CaptionTrackLane({
           }
           return merged;
         };
-
-        const rollPairs: Array<{ pair: CaptionRollPair; boundaryMs: number }> = [];
-        const hasRollLeft = new Set<string>();
-        const hasRollRight = new Set<string>();
-        if (!locked) {
-          for (let i = 0; i < rows.length - 1; i += 1) {
-            const left = rows[i]!;
-            const right = rows[i + 1]!;
-            if (!areCaptionCuesAdjacent(left.page.end, right.page.start, state.fps)) continue;
-            if (hasBatchSelection && (left.selected || right.selected)) continue;
-            const leftWidthPx = Math.max(1, Math.round((left.page.end - left.page.start) * state.fps / 1000)) * px;
-            const rightWidthPx = Math.max(1, Math.round((right.page.end - right.page.start) * state.fps / 1000)) * px;
-            if (leftWidthPx < 32 || rightWidthPx < 32) continue;
-            const boundaryMs = Math.round((left.page.end + right.page.start) / 2);
-            const boundaryFrame = Math.max(0, Math.round(boundaryMs * state.fps / 1000));
-            if (left.target && right.target && left.target.laneId === right.target.laneId && right.target.index === left.target.index + 1) {
-              const key = `roll:${left.key}:${right.key}`;
-              if (rollTrim.drag?.key !== key) {
-                if (visibleWindow && !framePointInWindow(boundaryFrame, visibleWindow)) continue;
-                if (!rolledAdjacentManualCuesTiming(left.target.words, left.target.index, right.target.index, 0, state.fps)) continue;
-              }
-              rollPairs.push({
-                pair: { key, kind: 'manual', leftKey: left.key, rightKey: right.key, left: left.target, right: right.target },
-                boundaryMs,
-              });
-              hasRollRight.add(left.key);
-              hasRollLeft.add(right.key);
-            } else if (left.displayTarget && right.displayTarget && left.displayTarget.laneId === right.displayTarget.laneId) {
-              const key = `roll:${left.key}:${right.key}`;
-              if (rollTrim.drag?.key !== key) {
-                if (visibleWindow && !framePointInWindow(boundaryFrame, visibleWindow)) continue;
-                if (!canDisplayRoll(left.displayTarget, right.displayTarget, state.fps)) continue;
-              }
-              rollPairs.push({
-                pair: { key, kind: 'display', leftKey: left.key, rightKey: right.key, left: left.displayTarget, right: right.displayTarget },
-                boundaryMs,
-              });
-              hasRollRight.add(left.key);
-              hasRollLeft.add(right.key);
-            }
-          }
-        }
 
         const rollTimingByKey = new Map<string, { start: number; end: number }>();
         let activeRollBoundaryMs: number | null = null;

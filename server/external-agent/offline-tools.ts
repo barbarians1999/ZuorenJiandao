@@ -17,6 +17,7 @@ import { TIMELINE_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/timeline-to
 import { TRACK_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/track-tools.js';
 import { TRANSCRIPT_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/transcript-tools.js';
 import { WATERMARK_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/watermark-tools.js';
+import { VERSION_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/version-tools.js';
 import { AGENT_PATH_IMPORT_SCHEMAS } from '../../src/agent/tools/agent-path-import-tools.js';
 import { EDIT_ITEM_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/edit-item-tools.js';
 import { MEDIA_POOL_TOOL_SCHEMAS } from '../../src/agent/tools/schemas/media-pool-tools.js';
@@ -37,6 +38,7 @@ const OFFLINE_TOOL_DESCRIPTIONS: Record<string, string> = {
 const OFFLINE_SESSION_TOOL_NAMES = new Set([
   'begin_edit_session',
   'get_edit_session',
+  'list_edit_sessions',
   'review_edit_session',
   'discard_edit_session',
 ]);
@@ -53,6 +55,7 @@ const OFFLINE_SCHEMA_GROUPS = [
   SCRIPT_TOOL_SCHEMAS,
   CAPTIONS_TOOL_SCHEMAS,
   WATERMARK_TOOL_SCHEMAS,
+  VERSION_TOOL_SCHEMAS,
   MARKERS_TOOL_SCHEMAS,
   MEDIA_POOL_TOOL_SCHEMAS,
   EDIT_ITEM_TOOL_SCHEMAS,

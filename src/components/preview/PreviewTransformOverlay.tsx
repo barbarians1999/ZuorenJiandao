@@ -12,12 +12,14 @@ import type { ClipMask, FlexCrop, ClipTransform, KeyframeEasing, KeyframeProp, T
 import { resolveMaskAt } from '../../editor/clipMask';
 import { parseCompositionMosaic, type CompositionMosaic } from '../../editor/compositionMosaic';
 import { previewMaskWrites } from './previewMask';
+import { applyLiveTransformToItem, type LiveItemTransformPreview, type LiveKeyframePreviewEntry } from './liveTransformPreview';
 import { t } from '../../i18n/locale';
 import {
   cyclePreviewCandidate,
   edgeCropPreviewTransform,
   edgeResizeClipMask,
   edgeResizeCompositionMosaic,
+  effectivePreviewTransform,
   hitPreviewCandidates,
   movePreviewTransform,
   previewCandidateGeometry,
@@ -57,6 +59,8 @@ export interface PreviewTransformOverlayProps {
   onSetItemMask?: (id: string, mask: ClipMask | null) => void;
   /** Resize a composition mosaic region directly from preview edge handles. */
   onSetCompositionMosaic?: (id: string, patch: Partial<CompositionMosaic>) => void;
+  /** Optional transient 60fps drag preview hook; avoids mutating global doc on every frame. */
+  onLiveTransformPreview?: (preview: LiveItemTransformPreview | null) => void;
   /** True when a caption cue is actively selected/edited on the canvas. */
   captionActive?: boolean;
   playing?: boolean;
@@ -102,6 +106,8 @@ interface PendingValues {
   maskUpdate?: { item: TimelineItem; localFrame: number; start: ClipMask; next: ClipMask };
   /** Edge resize patch for `mosaic` composition region. */
   mosaicPatch?: Partial<CompositionMosaic>;
+  /** Coalesced HUD readout updated on rAF during active drag. */
+  hud?: string | null;
 }
 
 const CLICK_TOLERANCE = 4;
@@ -170,6 +176,7 @@ export function PreviewTransformOverlay({
   onItemPropChange,
   onSetItemMask,
   onSetCompositionMosaic,
+  onLiveTransformPreview,
   captionActive = false,
   playing = false,
   scrubbing = false,
@@ -181,11 +188,17 @@ export function PreviewTransformOverlay({
   const [previewSize, setPreviewSize] = useState<PreviewSize>({ width: state.width, height: state.height });
   const [textAutoEdit, setTextAutoEdit] = useState(false);
   const [dragHud, setDragHud] = useState<string | null>(null);
+  const [livePreview, setLivePreview] = useState<LiveItemTransformPreview | null>(null);
   const lastClickRef = useRef<{ id: string; at: number } | null>(null);
   const cycleRef = useRef<ClickCycleState | null>(null);
   const gestureRef = useRef<GestureState | null>(null);
   const pendingRef = useRef<PendingValues | null>(null);
   const commitRafRef = useRef(0);
+  const livePreviewActiveRef = useRef(false);
+  const onLivePreviewRef = useRef(onLiveTransformPreview);
+  onLivePreviewRef.current = onLiveTransformPreview;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const endHistoryRef = useRef(onEndHistoryGesture);
   endHistoryRef.current = onEndHistoryGesture;
 
@@ -238,12 +251,25 @@ export function PreviewTransformOverlay({
 
   const overlaySleeping = (playing || scrubbing) && !gestureRef.current && !textAutoEdit;
   const candidates = useMemo(() => (overlaySleeping ? [] : visiblePreviewCandidates(state, frame)), [overlaySleeping, frame, state]);
-  const selectedCandidate = useMemo(
+  const baseSelectedCandidate = useMemo(
     () => state.width > 0 && state.height > 0
       ? candidates.find(({ item }) => item.id === state.selectedId) ?? null
       : null,
     [candidates, state.height, state.selectedId, state.width],
   );
+  const selectedCandidate = useMemo(() => {
+    if (!baseSelectedCandidate) return null;
+    if (!livePreview || livePreview.itemId !== baseSelectedCandidate.item.id) {
+      return baseSelectedCandidate;
+    }
+    const patchedItem = applyLiveTransformToItem(baseSelectedCandidate.item, livePreview);
+    if (patchedItem === baseSelectedCandidate.item) return baseSelectedCandidate;
+    return {
+      ...baseSelectedCandidate,
+      item: patchedItem,
+      transform: effectivePreviewTransform(patchedItem, frame),
+    };
+  }, [baseSelectedCandidate, frame, livePreview]);
   const selection = useMemo(
     () => selectedCandidate ? previewCandidateGeometry(state, selectedCandidate) : null,
     [selectedCandidate, state],
@@ -294,18 +320,78 @@ export function PreviewTransformOverlay({
     }
   }, [onSetCompositionMosaic, onSetItemKeyframe, onSetItemMask, onSetItemTransform]);
 
+  const buildLivePreview = useCallback((pending: PendingValues): LiveItemTransformPreview => {
+    const transformPatch: ClipTransform = {};
+    const keyframeEntries: LiveKeyframePreviewEntry[] = [];
+    for (const [prop, value] of Object.entries(pending.values) as Array<[TransformWriteProp, number]>) {
+      if (pending.item.keyframes?.[prop]?.length) {
+        keyframeEntries.push({ prop, frame: pending.localFrame, value });
+      } else {
+        transformPatch[prop] = value;
+      }
+    }
+    if (pending.cropTouched) transformPatch.crop = pending.crop;
+    let mask: ClipMask | undefined;
+    if (pending.maskUpdate && onSetItemMask) {
+      const writes = previewMaskWrites(
+        pending.maskUpdate.item,
+        pending.maskUpdate.localFrame,
+        pending.maskUpdate.start,
+        pending.maskUpdate.next,
+      );
+      for (const kf of writes.keyframes) {
+        keyframeEntries.push({ prop: kf.prop, frame: kf.frame, value: kf.value });
+      }
+      if (writes.mask) mask = writes.mask;
+    }
+    return {
+      itemId: pending.item.id,
+      ...(Object.keys(transformPatch).length ? { transformPatch } : {}),
+      ...(keyframeEntries.length ? { keyframeEntries } : {}),
+      ...(mask ? { mask } : {}),
+      ...(pending.mosaicPatch && onSetCompositionMosaic ? { compositionMosaicPatch: pending.mosaicPatch } : {}),
+    };
+  }, [onSetCompositionMosaic, onSetItemMask]);
+
+  const emitLivePreview = useCallback(() => {
+    if (commitRafRef.current) {
+      cancelAnimationFrame(commitRafRef.current);
+      commitRafRef.current = 0;
+    }
+    const pending = pendingRef.current;
+    const handler = onLivePreviewRef.current;
+    if (!pending) return;
+    if (pending.hud !== undefined) setDragHud(pending.hud);
+    const preview = buildLivePreview(pending);
+    setLivePreview(preview);
+    if (handler) {
+      livePreviewActiveRef.current = true;
+      handler(preview);
+    }
+  }, [buildLivePreview]);
+
   const queueValues = useCallback((pending: PendingValues) => {
     pendingRef.current = pending;
     if (commitRafRef.current) return;
     commitRafRef.current = requestAnimationFrame(() => {
       commitRafRef.current = 0;
-      commitPending();
+      if (onLivePreviewRef.current) {
+        emitLivePreview();
+      } else {
+        if (pendingRef.current?.hud !== undefined) setDragHud(pendingRef.current.hud);
+        commitPending();
+      }
     });
-  }, [commitPending]);
+  }, [commitPending, emitLivePreview]);
 
   const finishGesture = useCallback((resetCycle: boolean) => {
     if (!gestureRef.current) return;
     commitPending();
+    if (livePreviewActiveRef.current) {
+      livePreviewActiveRef.current = false;
+      onLivePreviewRef.current?.(null);
+    }
+    setLivePreview(null);
     gestureRef.current = null;
     setDragHud(null);
     if (resetCycle) cycleRef.current = null;
@@ -314,6 +400,10 @@ export function PreviewTransformOverlay({
 
   useEffect(() => () => {
     if (commitRafRef.current) cancelAnimationFrame(commitRafRef.current);
+    if (livePreviewActiveRef.current) {
+      livePreviewActiveRef.current = false;
+      onLivePreviewRef.current?.(null);
+    }
     if (gestureRef.current) endHistoryRef.current();
     gestureRef.current = null;
     pendingRef.current = null;
@@ -333,6 +423,7 @@ export function PreviewTransformOverlay({
   const updateGesture = useCallback((event: ReactPointerEvent) => {
     const gesture = gestureRef.current;
     const root = rootRef.current;
+    const curState = stateRef.current;
     if (!gesture || !root || gesture.pointerId !== event.pointerId) return;
     const rect = root.getBoundingClientRect();
     const currentClient = clientPoint(event);
@@ -341,23 +432,26 @@ export function PreviewTransformOverlay({
     if (!gesture.moved) return;
 
     const previewSize = { width: rect.width, height: rect.height };
-    const current = previewPointerFromClient(currentClient, rect, state);
-    const start = previewPointerFromClient(gesture.startClient, rect, state);
+    const current = previewPointerFromClient(currentClient, rect, curState);
+    const start = previewPointerFromClient(gesture.startClient, rect, curState);
 
     if (gesture.mode === 'move') {
       const moved = movePreviewTransform(gesture.transform, delta, previewSize);
-      setDragHud(formatTransformDragHud('move', moved, gesture.transform));
-      queueValues({ item: gesture.item, localFrame: gesture.localFrame, values: moved });
+      queueValues({
+        item: gesture.item,
+        localFrame: gesture.localFrame,
+        values: moved,
+        hud: formatTransformDragHud('move', moved, gesture.transform),
+      });
     } else if (gesture.mode === 'scale') {
       if (gesture.item.kind === 'mosaic' && gesture.corner && gesture.startMosaic && onSetCompositionMosaic) {
         const nextMosaic = resizeCompositionMosaic(
-          state,
+          curState,
           gesture.transform,
           gesture.startMosaic,
           current.composition,
           gesture.corner,
         );
-        setDragHud(`${Math.round(nextMosaic.width * 100)}% × ${Math.round(nextMosaic.height * 100)}%`);
         queueValues({
           item: gesture.item,
           localFrame: gesture.localFrame,
@@ -368,6 +462,7 @@ export function PreviewTransformOverlay({
             width: nextMosaic.width,
             height: nextMosaic.height,
           },
+          hud: `${Math.round(nextMosaic.width * 100)}% × ${Math.round(nextMosaic.height * 100)}%`,
         });
         return;
       }
@@ -377,23 +472,22 @@ export function PreviewTransformOverlay({
         start.composition,
         current.composition,
       );
-      setDragHud(formatTransformDragHud('scale', scaled, gesture.transform));
       queueValues({
         item: gesture.item,
         localFrame: gesture.localFrame,
         values: scaled,
+        hud: formatTransformDragHud('scale', scaled, gesture.transform),
       });
     } else if (gesture.mode === 'crop-edge' && gesture.edge) {
       if (gesture.item.kind === 'mosaic') {
         if (gesture.startMosaic && onSetCompositionMosaic) {
           const nextMosaic = edgeResizeCompositionMosaic(
-            state,
+            curState,
             gesture.transform,
             gesture.startMosaic,
             current.composition,
             gesture.edge,
           );
-          setDragHud(`${Math.round(nextMosaic.width * 100)}% × ${Math.round(nextMosaic.height * 100)}%`);
           queueValues({
             item: gesture.item,
             localFrame: gesture.localFrame,
@@ -404,13 +498,14 @@ export function PreviewTransformOverlay({
               width: nextMosaic.width,
               height: nextMosaic.height,
             },
+            hud: `${Math.round(nextMosaic.width * 100)}% × ${Math.round(nextMosaic.height * 100)}%`,
           });
         }
         return;
       }
       if (gesture.item.kind === 'solid' && gesture.startMask && onSetItemMask) {
         const nextMask = edgeResizeClipMask(
-          state,
+          curState,
           gesture.transform,
           gesture.startMask,
           current.composition,
@@ -430,7 +525,7 @@ export function PreviewTransformOverlay({
         return;
       }
       const { crop } = edgeCropPreviewTransform(
-        state,
+        curState,
         gesture.transform,
         gesture.startCrop,
         current.composition,
@@ -450,14 +545,14 @@ export function PreviewTransformOverlay({
         start.composition,
         current.composition,
       );
-      setDragHud(formatTransformDragHud('rotate', { rotation }, gesture.transform));
       queueValues({
         item: gesture.item,
         localFrame: gesture.localFrame,
         values: { rotation },
+        hud: formatTransformDragHud('rotate', { rotation }, gesture.transform),
       });
     }
-  }, [onSetCompositionMosaic, onSetItemMask, queueValues, state]);
+  }, [onSetCompositionMosaic, onSetItemMask, queueValues]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('[data-motion-path-interactive]'))) return;
@@ -481,7 +576,7 @@ export function PreviewTransformOverlay({
       if (hitSelectedTarget && selectedCandidate && hits.some(({ item }) => item.id === selectedCandidate.item.id)) {
         cycleRef.current = null;
         candidate = selectedCandidate;
-        onSelectItem(candidate.item.id);
+        if (state.selectedId !== candidate.item.id) onSelectItem(candidate.item.id);
         mode = 'move';
         edge = undefined;
         corner = undefined;
@@ -489,13 +584,13 @@ export function PreviewTransformOverlay({
         const cycled = cyclePreviewCandidate(cycleRef.current, pointUi, hits, CLICK_TOLERANCE);
         if (!cycled) {
           cycleRef.current = null;
-          onSelectItem(null);
+          if (state.selectedId !== null) onSelectItem(null);
           return;
         }
         cycleRef.current = cycled.next;
         candidate = hits.find(({ item }) => item.id === cycled.id) ?? null;
         if (!candidate) return;
-        onSelectItem(candidate.item.id);
+        if (state.selectedId !== candidate.item.id) onSelectItem(candidate.item.id);
         mode = 'move';
         edge = undefined;
         corner = undefined;

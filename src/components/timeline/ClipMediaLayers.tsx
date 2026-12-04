@@ -1,8 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineItem } from '../../editor/types';
 import { filmstripBackground, peaksPath, useClipPreview } from '../../media/clipPreview';
-import { filmstripDrawPlan } from '../../media/filmstripLayout';
+import {
+  filmstripCompositeDrawPlan,
+  planFilmstripSegments,
+  type FilmstripSegmentRequest,
+  type FilmstripStripSource,
+} from '../../media/filmstripLayout';
 import type { FilmstripMetadata } from '../../media/clipPreview';
+import { onStripUrlRevoked, useFilmstripSegments } from '../../media/filmstripSegments';
 import type { TimelineFrameWindow } from './timelineUtil';
 import { clipMediaGeometry, type ClipMediaGeometry } from './clipMediaGeometry';
 
@@ -12,11 +18,50 @@ import { clipMediaGeometry, type ClipMediaGeometry } from './clipMediaGeometry';
 // The layer is under the label (z-index 0), the pointer is not blocked, and the drag/cropping feel remains unchanged.
 
 const STRIP_RATIO = 0.62; // Video with sound: upper 62% frame bar, lower 38% sound wave
-const MAX_STRIP_IMAGE_CACHE = 40;
+const MAX_STRIP_IMAGE_CACHE = 96;
 const stripImageCache = new Map<string, HTMLImageElement>();
+const EMPTY_WANTED_SEGMENTS: readonly FilmstripSegmentRequest[] = Object.freeze([]);
+const EMPTY_ACTIVE_STRIPS: readonly ActiveFilmstripStrip[] = Object.freeze([]);
+
+onStripUrlRevoked((url) => {
+  stripImageCache.delete(url);
+});
 
 const staggeredQueue: Array<() => void> = [];
 let staggeredRaf = 0;
+
+let sharedLatestZoomPx = 0;
+let sharedSettledZoomPx = 0;
+let sharedZoomTimer: number | null = null;
+const sharedZoomListeners = new Set<(px: number) => void>();
+
+function useSettledZoomPx(px: number): number {
+  const [settled, setSettled] = useState(px);
+  useEffect(() => {
+    sharedLatestZoomPx = px;
+    if (sharedSettledZoomPx === 0) sharedSettledZoomPx = px;
+    const onSettled = (nextPx: number) => setSettled(nextPx);
+    sharedZoomListeners.add(onSettled);
+    if (px === sharedSettledZoomPx) {
+      setSettled((prev) => (prev === px ? prev : px));
+    } else {
+      if (sharedZoomTimer !== null) window.clearTimeout(sharedZoomTimer);
+      sharedZoomTimer = window.setTimeout(() => {
+        sharedZoomTimer = null;
+        sharedSettledZoomPx = sharedLatestZoomPx;
+        for (const listener of sharedZoomListeners) listener(sharedSettledZoomPx);
+      }, 80);
+    }
+    return () => {
+      sharedZoomListeners.delete(onSettled);
+      if (sharedZoomListeners.size === 0 && sharedZoomTimer !== null) {
+        window.clearTimeout(sharedZoomTimer);
+        sharedZoomTimer = null;
+      }
+    };
+  }, [px]);
+  return settled;
+}
 
 function flushStaggeredQueue() {
   staggeredRaf = 0;
@@ -65,9 +110,17 @@ interface FilmstripStyle {
   backgroundPositionX: string;
 }
 
-interface FilmstripPaintParams {
+interface ActiveFilmstripStrip {
   stripUrl: string;
+  stripStartMs: number;
+  stripEndMs: number;
   metadata: FilmstripMetadata;
+}
+
+interface FilmstripPaintParams {
+  stripsKey: string;
+  activeStrips: readonly ActiveFilmstripStrip[];
+  durationMs: number;
   fps: number;
   px: number;
   srcInFrame: number;
@@ -75,15 +128,35 @@ interface FilmstripPaintParams {
   playbackRate: number;
   widthPx: number;
   heightPx: number;
+  clipSrcStartFrame: number;
+  clipSrcEndFrame: number;
 }
 
-function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata, fps, px, playbackRate }: {
+function FilmstripLayer({
+  geometry,
+  heightPx,
+  hasWave,
+  strip,
+  stripUrl,
+  metadata,
+  activeStrips,
+  durationMs,
+  clipSrcStartFrame,
+  clipSrcEndFrame,
+  fps,
+  px,
+  playbackRate,
+}: {
   geometry: ClipMediaGeometry;
   heightPx: number;
   hasWave: boolean;
   strip: FilmstripStyle | null;
   stripUrl: string | null;
   metadata?: FilmstripMetadata;
+  activeStrips: readonly ActiveFilmstripStrip[];
+  durationMs: number;
+  clipSrcStartFrame: number;
+  clipSrcEndFrame: number;
   fps: number;
   px: number;
   playbackRate: number;
@@ -91,15 +164,26 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paintParamsRef = useRef<FilmstripPaintParams | null>(null);
   const scheduleRef = useRef<(() => void) | null>(null);
-  const lastPaintedRef = useRef<{ stripUrl: string; px: number } | null>(null);
+  const lastPaintedRef = useRef<{
+    stripsKey: string;
+    px: number;
+    clipSrcStartFrame: number;
+    clipSrcEndFrame: number;
+  } | null>(null);
   const zoomTimerRef = useRef<number | null>(null);
+
+  const stripsKey = useMemo(
+    () => activeStrips.map((s) => `${s.stripUrl}:${s.stripStartMs}:${s.stripEndMs}:${s.metadata.frameCount}`).join('|'),
+    [activeStrips],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !stripUrl || !metadata) return;
+    if (!canvas || !activeStrips.length || !(durationMs > 0)) return;
     paintParamsRef.current = {
-      stripUrl,
-      metadata,
+      stripsKey,
+      activeStrips,
+      durationMs,
       fps,
       px,
       srcInFrame: geometry.srcInFrame,
@@ -107,24 +191,58 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
       playbackRate,
       widthPx: geometry.widthPx,
       heightPx,
+      clipSrcStartFrame,
+      clipSrcEndFrame,
     };
     // Static strips can number in the hundreds; avoid an accelerated layer per tiny canvas.
     const context = canvas.getContext('2d');
     if (!context) return;
-    const image = acquireStripImage(stripUrl);
+    const images = activeStrips.map((s) => acquireStripImage(s.stripUrl));
     let disposed = false;
     let raf = 0;
 
     const paint = () => {
       raf = 0;
       const params = paintParamsRef.current;
-      if (!params) return;
-      const { metadata: meta } = params;
-      if (
-        disposed || image.naturalWidth < meta.frameCount * meta.cellWidth
-        || image.naturalHeight < meta.cellHeight
-      ) return;
+      if (disposed || !params) return;
       if (!(params.widthPx > 0 && params.heightPx > 0)) return;
+
+      const readyEntries: Array<{
+        image: HTMLImageElement;
+        strip: ActiveFilmstripStrip;
+        source: FilmstripStripSource;
+      }> = [];
+      for (let i = 0; i < params.activeStrips.length; i += 1) {
+        const s = params.activeStrips[i]!;
+        const img = images[i];
+        if (
+          img
+          && img.complete
+          && img.naturalWidth >= s.metadata.frameCount * s.metadata.cellWidth
+          && img.naturalHeight >= s.metadata.cellHeight
+        ) {
+          readyEntries.push({
+            image: img,
+            strip: s,
+            source: {
+              stripIndex: readyEntries.length,
+              stripStartMs: s.stripStartMs,
+              stripEndMs: s.stripEndMs,
+              frameCount: s.metadata.frameCount,
+              cellWidth: s.metadata.cellWidth,
+              cellHeight: s.metadata.cellHeight,
+            },
+          });
+        }
+      }
+
+      const allImagesSettled = images.every((img) => img.complete);
+      const sameClipBounds = lastPaintedRef.current?.clipSrcStartFrame === params.clipSrcStartFrame
+        && lastPaintedRef.current?.clipSrcEndFrame === params.clipSrcEndFrame;
+      if (readyEntries.length === 0 && !allImagesSettled && sameClipBounds) {
+        return;
+      }
+
       const scale = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
       const backingWidth = Math.max(1, Math.round(params.widthPx * scale));
       const backingHeight = Math.max(1, Math.round(params.heightPx * scale));
@@ -133,28 +251,37 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
       context.setTransform(scale, 0, 0, scale, 0, 0);
       context.clearRect(0, 0, params.widthPx, params.heightPx);
 
-      const tiles = filmstripDrawPlan({
-        durationMs: meta.durationMs,
-        frameCount: meta.frameCount,
-        cellWidth: meta.cellWidth,
-        cellHeight: meta.cellHeight,
-        fps: params.fps,
-        px: params.px,
-        srcInFrame: params.srcInFrame,
-        durationInFrames: params.durationInFrames,
-        playbackRate: params.playbackRate,
-        widthPx: params.widthPx,
-        heightPx: params.heightPx,
-      });
-      for (const tile of tiles) {
-        context.drawImage(
-          image,
-          tile.frameIndex * meta.cellWidth, 0,
-          tile.sourceWidth, meta.cellHeight,
-          tile.x, tile.y, tile.width, tile.height,
-        );
+      if (readyEntries.length > 0) {
+        const tiles = filmstripCompositeDrawPlan({
+          durationMs: params.durationMs,
+          fps: params.fps,
+          px: params.px,
+          srcInFrame: params.srcInFrame,
+          durationInFrames: params.durationInFrames,
+          playbackRate: params.playbackRate,
+          widthPx: params.widthPx,
+          heightPx: params.heightPx,
+          clipSrcStartFrame: params.clipSrcStartFrame,
+          clipSrcEndFrame: params.clipSrcEndFrame,
+          strips: readyEntries.map((entry) => entry.source),
+        });
+        for (const tile of tiles) {
+          const entry = readyEntries[tile.stripIndex];
+          if (!entry) continue;
+          context.drawImage(
+            entry.image,
+            tile.frameIndex * entry.strip.metadata.cellWidth, 0,
+            tile.sourceWidth, entry.strip.metadata.cellHeight,
+            tile.x, tile.y, tile.width, tile.height,
+          );
+        }
       }
-      lastPaintedRef.current = { stripUrl: params.stripUrl, px: params.px };
+      lastPaintedRef.current = {
+        stripsKey: params.stripsKey,
+        px: params.px,
+        clipSrcStartFrame: params.clipSrcStartFrame,
+        clipSrcEndFrame: params.clipSrcEndFrame,
+      };
     };
 
     const schedule = () => {
@@ -164,21 +291,31 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
     scheduleRef.current = schedule;
 
     const onLoad = () => schedule();
-    if (!image.complete) image.addEventListener('load', onLoad, { once: true });
-    else schedule();
+    const pendingImages: HTMLImageElement[] = [];
+    let hasCompletedImage = false;
+    for (const img of images) {
+      if (!img.complete) {
+        img.addEventListener('load', onLoad, { once: true });
+        pendingImages.push(img);
+      } else {
+        hasCompletedImage = true;
+      }
+    }
+    if (hasCompletedImage || pendingImages.length === 0) schedule();
     return () => {
       disposed = true;
       if (raf) cancelAnimationFrame(raf);
       if (scheduleRef.current === schedule) scheduleRef.current = null;
-      image.removeEventListener('load', onLoad);
+      for (const img of pendingImages) img.removeEventListener('load', onLoad);
     };
-  }, [stripUrl, metadata]);
+  }, [stripsKey, activeStrips, durationMs]);
 
   useEffect(() => {
-    paintParamsRef.current = stripUrl && metadata
+    paintParamsRef.current = activeStrips.length && durationMs > 0
       ? {
-          stripUrl,
-          metadata,
+          stripsKey,
+          activeStrips,
+          durationMs,
           fps,
           px,
           srcInFrame: geometry.srcInFrame,
@@ -186,6 +323,8 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
           playbackRate,
           widthPx: geometry.widthPx,
           heightPx,
+          clipSrcStartFrame,
+          clipSrcEndFrame,
         }
       : null;
     if (zoomTimerRef.current !== null) {
@@ -196,7 +335,9 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
     const canvas = canvasRef.current;
     const hasBitmap = !!canvas && canvas.width > 0 && canvas.height > 0;
     const onlyZoomChanged = hasBitmap
-      && lastPaintedRef.current?.stripUrl === stripUrl
+      && lastPaintedRef.current?.stripsKey === stripsKey
+      && lastPaintedRef.current?.clipSrcStartFrame === clipSrcStartFrame
+      && lastPaintedRef.current?.clipSrcEndFrame === clipSrcEndFrame
       && lastPaintedRef.current?.px !== px;
     if (onlyZoomChanged) {
       zoomTimerRef.current = window.setTimeout(() => {
@@ -217,7 +358,20 @@ function FilmstripLayer({ geometry, heightPx, hasWave, strip, stripUrl, metadata
       cancelStagger?.();
       cancelStagger = null;
     };
-  }, [stripUrl, metadata, fps, px, geometry.srcInFrame, geometry.durationInFrames, geometry.widthPx, heightPx, playbackRate]);
+  }, [
+    stripsKey,
+    activeStrips,
+    durationMs,
+    fps,
+    px,
+    geometry.srcInFrame,
+    geometry.durationInFrames,
+    geometry.widthPx,
+    heightPx,
+    playbackRate,
+    clipSrcStartFrame,
+    clipSrcEndFrame,
+  ]);
 
   return (
     <div
@@ -285,27 +439,77 @@ export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, he
   const geoWidthPx = geometry?.widthPx ?? 0;
   const geoSrcInFrame = geometry?.srcInFrame ?? 0;
   const geoDurationInFrames = geometry?.durationInFrames ?? 0;
-  const [settledPx, setSettledPx] = useState(px);
+  const safeRate = Math.max(0.01, playbackRate || 1);
+  const clipSrcStartFrame = srcInFrame;
+  const clipSrcEndFrame = srcInFrame + durationInFrames * safeRate;
+  const stripHeightPx = hasWave ? height * STRIP_RATIO : height;
+  const stripMeta = preview?.stripMetadata;
+  const filmstripEnabled = isVideo && !!preview?.stripUrl && !!stripMeta && !!geometry && height > 0;
+
+  const settledPx = useSettledZoomPx(px);
   const lastWaveRef = useRef<{ path: string; widthPx: number; px: number } | null>(null);
-  useEffect(() => {
-    if (px === settledPx) return;
-    if (!lastWaveRef.current?.path) {
-      setSettledPx(px);
-      return;
+
+  const lastWantedSegmentsRef = useRef<readonly ReturnType<typeof planFilmstripSegments>[number][]>(EMPTY_WANTED_SEGMENTS);
+  const zoomSettling = px !== settledPx;
+  const wantedSegments = useMemo(() => {
+    if (!filmstripEnabled || !stripMeta) return EMPTY_WANTED_SEGMENTS;
+    if (zoomSettling && lastWantedSegmentsRef.current.length > 0) {
+      return lastWantedSegmentsRef.current;
     }
-    let cancelStagger: (() => void) | null = null;
-    const timer = window.setTimeout(() => {
-      cancelStagger = enqueueStaggeredTask(() => {
-        cancelStagger = null;
-        setSettledPx(px);
-      });
-    }, 80);
-    return () => {
-      window.clearTimeout(timer);
-      cancelStagger?.();
-      cancelStagger = null;
-    };
-  }, [px, settledPx]);
+    const next = planFilmstripSegments({
+      durationMs: stripMeta.durationMs,
+      overviewFrameCount: stripMeta.frameCount,
+      cellWidth: stripMeta.cellWidth,
+      cellHeight: stripMeta.cellHeight,
+      fps,
+      px: settledPx,
+      playbackRate: safeRate,
+      heightPx: stripHeightPx,
+      clipSrcStartFrame,
+      clipSrcEndFrame,
+      visibleSrcStartFrame: geoSrcInFrame,
+      visibleSrcEndFrame: geoSrcInFrame + geoDurationInFrames * safeRate,
+    });
+    lastWantedSegmentsRef.current = next;
+    return next;
+  }, [
+    filmstripEnabled,
+    stripMeta,
+    zoomSettling,
+    fps,
+    settledPx,
+    safeRate,
+    stripHeightPx,
+    clipSrcStartFrame,
+    clipSrcEndFrame,
+    geoSrcInFrame,
+    geoDurationInFrames,
+  ]);
+
+  const loadedSegments = useFilmstripSegments(
+    item.src,
+    item.sourceRevision,
+    wantedSegments,
+    filmstripEnabled,
+  );
+
+  const activeStrips = useMemo<readonly ActiveFilmstripStrip[]>(() => {
+    if (!filmstripEnabled || !preview?.stripUrl || !stripMeta) return EMPTY_ACTIVE_STRIPS;
+    if (wantedSegments.length > 0 && loadedSegments.length > 0) {
+      return loadedSegments.map((seg) => ({
+        stripUrl: seg.stripUrl,
+        stripStartMs: seg.startMs,
+        stripEndMs: seg.endMs,
+        metadata: seg.metadata,
+      }));
+    }
+    return [{
+      stripUrl: preview.stripUrl,
+      stripStartMs: 0,
+      stripEndMs: stripMeta.durationMs,
+      metadata: stripMeta,
+    }];
+  }, [filmstripEnabled, preview?.stripUrl, stripMeta, wantedSegments.length, loadedSegments]);
 
   const zoomPending = px !== settledPx && !!lastWaveRef.current?.path;
   const computedWave = useMemo(() => {
@@ -334,11 +538,15 @@ export const ClipMediaLayers = memo(function ClipMediaLayers({ item, px, fps, he
     <>
       {hasStrip && <FilmstripLayer
         geometry={geometry}
-        heightPx={hasWave ? height * STRIP_RATIO : height}
+        heightPx={stripHeightPx}
         hasWave={hasWave}
         strip={strip}
         stripUrl={preview.stripUrl}
         metadata={preview.stripMetadata}
+        activeStrips={activeStrips}
+        durationMs={preview.stripMetadata?.durationMs ?? preview.durationMs}
+        clipSrcStartFrame={clipSrcStartFrame}
+        clipSrcEndFrame={clipSrcEndFrame}
         fps={fps}
         px={px}
         playbackRate={playbackRate}

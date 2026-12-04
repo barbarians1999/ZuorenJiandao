@@ -6,8 +6,19 @@ export const CORE_TOOL_SCHEMAS: AgentToolSchema[] = [
   jianyingExportToolSchema,
   {
     name: 'read_timeline',
-    description: 'Read the current timeline: fps and every clip, including canonical media linkage (sourceAssetId, resolvedSourceAssetId, linkStatus), exact source window (srcInFrame, sourceStartFrame, sourceDurationInFrames, sourceEndFrameExclusive), and editable state (keyframes, transform, filters, volume, fades). Call this first to see current state before editing.',
-    input_schema: { type: 'object', properties: {} },
+    description: 'Read the current timeline: summary (timelineId, fps, width, height, totalFrames, durationSeconds, totalItemCount), tracks (with clipCount/locked/hidden/muted), and clips (including canonical media linkage, source window, transform, mask, filters, keyframes, volume, fades). Supports optional trackId/track, fromFrame/toFrame, fromSeconds/toSeconds, or summaryOnly=true filters.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string', description: 'Optional track alias (e.g. V1, V2, A1) or stable track id to filter clips.' },
+        track: { type: 'string', description: 'Alias for trackId.' },
+        fromFrame: { type: 'number', description: 'Optional start frame (inclusive overlap filter).' },
+        toFrame: { type: 'number', description: 'Optional end frame (exclusive overlap filter).' },
+        fromSeconds: { type: 'number', description: 'Optional start timestamp in seconds (converted via fps).' },
+        toSeconds: { type: 'number', description: 'Optional end timestamp in seconds (converted via fps).' },
+        summaryOnly: { type: 'boolean', description: 'When true, return timeline dimensions, totalFrames, durationSeconds, and track clip counts with empty items[].' },
+      },
+    },
   },
   {
     name: 'list_templates',

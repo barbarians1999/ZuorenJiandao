@@ -20,7 +20,7 @@ import { hasLibraryDrag, parseLibraryDrag, type LibraryDragPayload } from '../..
 import { tData, useT } from '../../i18n/locale';
 import {
   CLIP_COLOR, clipEdgeHandleLayout, fmt, intersectFrameRange, visibleTimelineItems, waveformPath,
-  type EditMode, type TimelineFrameWindow, type TimelineIndexes,
+  type Drag, type EditMode, type TimelineFrameWindow, type TimelineIndexes,
 } from './timelineUtil';
 import { ClipMediaLayers } from './ClipMediaLayers';
 import { ClipEffectBadges } from './ClipEffectBadges';
@@ -33,7 +33,7 @@ import { canItemMoveToTrack, expandSelectionItemIds } from '../../editor/multiSe
 import {
   isFoldGroupVisuallyCollapsed, resolveFoldGroupSpan, type ResolvedFoldGroupSpan,
 } from '../../editor/foldGroups';
-import type { useTimelinePointer } from './useTimelinePointer';
+import type { PenDrag, TimelinePointerActions } from './useTimelinePointer';
 import { topClipOverlapSpans, type TimelineOverlapSpan } from './trackOverlap';
 import {
   selectionMovePreviewDeltaForItem,
@@ -52,7 +52,10 @@ interface TrackLaneProps {
   attachmentFeedback?: Map<string, TimelineAttachmentFeedback>;
   state: TimelineState;
   commands: EditorCommands;
-  pointer: ReturnType<typeof useTimelinePointer>;
+  drag: Drag | null;
+  dragSelectionItemIds: ReadonlySet<string>;
+  penDrag: PenDrag | null;
+  pointerActions: TimelinePointerActions;
   editMode: EditMode;
   pickMode: boolean;
   locked: boolean;
@@ -74,7 +77,7 @@ interface TrackLaneProps {
   onContextMenu: (menu: { id: string; x: number; y: number }) => void;
   onTransitionContextMenu: (menu: { id: string; x: number; y: number }) => void;
   onTrackContextMenu: (menu: { trackId: TrackId; x: number; y: number; frame: number }) => void;
-  onSelectTrack?: () => void;
+  onSelectTrack?: (trackId: TrackId) => void;
   onClearTrackSelection?: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   onDropExternalFiles?: (files: File[], trackId: TrackId, startFrame: number) => void;
@@ -102,13 +105,13 @@ function topClipOverlapSpansInPrefix(
 }
 
 export const TrackLane = memo(function TrackLane({
-  trackId, state, commands, pointer, editMode, pickMode, locked, hidden, muted, px, rowHeight, trackTopOffsets,
+  trackId, state, commands, drag, dragSelectionItemIds, penDrag, pointerActions, editMode, pickMode, locked, hidden, muted, px, rowHeight, trackTopOffsets,
   visibleWindow, pinnedItemIds, selectionMovePreview, indexes, attachmentFeedback: attachmentFeedbackProp, libDropTarget, setLibDropTarget,
   applyLibraryToClip, applyLibraryToTrack, rippleOnDrop, overwriteOnDrop,
   frameFromClientX, onContextMenu, onTransitionContextMenu, onTrackContextMenu, onSelectTrack, onClearTrackSelection, scrollRef, onDropExternalFiles,
 }: TrackLaneProps) {
   const t = useT();
-  const { drag, penDrag, setPenDrag, startDrag, startRollDrag, startPick, startMarquee } = pointer;
+  const { setPenDrag, startDrag, startRollDrag, startPick, startMarquee } = pointerActions;
   const attachmentFeedback = useMemo(
     () => attachmentFeedbackProp ?? timelineAttachmentFeedback(state),
     [attachmentFeedbackProp, state],
@@ -229,7 +232,7 @@ export const TrackLane = memo(function TrackLane({
   }, [foldMeta, indexes, previewPinnedItemIds, trackId, visibleWindow]);
   const rollPlansByLeft = useMemo(() => {
     const plans = new Map<string, { right: TimelineItem; plan: ReturnType<typeof planRollingTrim> }>();
-    if (pickMode || editMode !== 'selection') return plans;
+    if (pickMode || editMode !== 'selection' || (drag && drag.mode !== 'roll')) return plans;
     for (const item of renderedItems) {
       if (foldMeta.collapsedByAnchorId.has(item.id)) continue;
       const right = adjacentItems.nextById.get(item.id);
@@ -237,7 +240,7 @@ export const TrackLane = memo(function TrackLane({
       plans.set(item.id, { right, plan: planRollingTrim(rollTrimState, item.id, right.id, 0) });
     }
     return plans;
-  }, [adjacentItems, editMode, foldMeta, pickMode, renderedItems, rollTrimState]);
+  }, [adjacentItems, drag, editMode, foldMeta, pickMode, renderedItems, rollTrimState]);
   const isUsableRollPlan = (plan: ReturnType<typeof planRollingTrim> | undefined) =>
     !!plan && !plan.error && !(plan.limitMessage && plan.deltaF === 0);
   const activeRollLeftId = drag?.mode === 'roll' && drag.baseTrack === trackId ? drag.id : null;
@@ -279,7 +282,7 @@ export const TrackLane = memo(function TrackLane({
   const isVideoTrack = laneKind === 'video' && !laneIsText && !laneIsEffect;
   const isItemActivelyMoving = (id: string) => (
     drag?.id === id
-    || (drag?.mode === 'move' && pointer.dragSelection.itemIds.includes(id))
+    || (drag?.mode === 'move' && dragSelectionItemIds.has(id))
     || (selectionMovePreview?.itemIds.includes(id) ?? false)
   );
   const trackDeltaY = (fromTrack: TrackId, toTrack: TrackId): number => {
@@ -312,7 +315,7 @@ export const TrackLane = memo(function TrackLane({
         if (e.button === 0) {
           const target = e.target instanceof Element ? e.target : null;
           if (!target?.closest('[data-timeline-clip], [data-roll-handle], .cc-transition-marker, button')) {
-            onSelectTrack?.();
+            onSelectTrack?.(trackId);
           }
         }
         if (pickMode) { startPick(e, 'lane'); return; }
@@ -418,7 +421,7 @@ export const TrackLane = memo(function TrackLane({
         // Group-move preview: every selected clip rides the same delta as the grab handle.
         const groupMove = captionInitiatedMove || (!!drag
           && drag.mode === 'move'
-          && pointer.dragSelection.itemIds.includes(it.id));
+          && dragSelectionItemIds.has(it.id));
         const dragging = drag?.id === it.id || groupMove;
         const stretchEdge = drag?.mode === 'trim-left' ? 'left' : drag?.mode === 'trim-right' ? 'right' : null;
         const stretch = !collapsedSpan && editMode === 'rate-stretch' && drag?.id === it.id && stretchEdge

@@ -6,7 +6,7 @@ import { isBackgroundFillActive } from './backgroundFill';
 import { continuousVideoAudioGroups, shareableVisualItem } from './transitionAudio';
 import { audioGainAt, hasSoloTrack, isTrackEffectivelyMuted } from './audioRouting';
 import { selectTransitionPreviewAdapter, staticEffectPreviewStatus, staticPreviewFallbackStatus } from '../gl/previewAdapter';
-import { hasPrivacyMosaic } from './mosaic';
+import { hasOnlyLocalGaussianBlur, hasPrivacyMosaic } from './mosaic';
 import { hasActiveImageStyling } from './imageStyling';
 import type { SelectedPreviewStatus } from '../gl/previewAdapter';
 
@@ -24,13 +24,14 @@ export function previewLayerWindow(
   frame: number,
   radius: number,
   neighborsPerDirection = 2,
+  beforeRadius = radius,
 ): Set<string> {
   const active = new Set<string>();
   const before = [];
   const after = [];
   for (const range of ranges) {
     if (range.selected || (frame >= range.from && frame < range.to)) active.add(range.key);
-    else if (range.to <= frame && frame - range.to < radius) before.push(range);
+    else if (range.to <= frame && frame - range.to < beforeRadius) before.push(range);
     else if (range.from > frame && range.from - frame <= radius) after.push(range);
   }
   before.sort((a, b) => b.to - a.to);
@@ -38,6 +39,38 @@ export function previewLayerWindow(
   for (const range of before.slice(0, neighborsPerDirection)) active.add(range.key);
   for (const range of after.slice(0, neighborsPerDirection)) active.add(range.key);
   return active;
+}
+
+/** Run `previewLayerWindow` independently per track so overlays/text on upper tracks cannot starve main-track video premounts. */
+export function previewTrackLayerWindow(
+  rangesByTrack: ReadonlyMap<string, readonly PreviewLayerRange[]>,
+  frame: number,
+  radius: number,
+  neighborsPerDirection = 2,
+  beforeRadius = radius,
+): Set<string> {
+  const active = new Set<string>();
+  for (const trackRanges of rangesByTrack.values()) {
+    for (const key of previewLayerWindow(trackRanges, frame, radius, neighborsPerDirection, beforeRadius)) {
+      active.add(key);
+    }
+  }
+  return active;
+}
+
+export function previewPremountFrames(
+  fps: number,
+  globalPlaybackRate: number,
+  isRendering: boolean,
+): number {
+  if (isRendering) return 0;
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
+  const rate = Number.isFinite(globalPlaybackRate) && globalPlaybackRate > 0 ? globalPlaybackRate : 1;
+  // Give >1x playback ~2.5s of wall-clock premount headroom (capped at 8s of timeline)
+  // so cold / non-contiguous clips finish Range reads + keyframe seeks before the cut.
+  const wallSeconds = rate > 1.01 ? 2.5 : 1.5;
+  const timelineSeconds = Math.min(8, Math.max(1.5, rate * wallSeconds));
+  return Math.round(safeFps * timelineSeconds);
 }
 
 /** Extend the lifetime of at most one already mounted video near a cut. */
@@ -281,8 +314,11 @@ export function compositionPlan(state: TimelineState, {
   const isShareableVideo = (item: TimelineItem) => !hasActiveImageStyling(item.props) && shareableVisualItem({
     item,
     player,
-    hasGlEffect: (player && hasPrivacyMosaic(item))
-      || (item.effects ?? []).some((effect) => Object.prototype.hasOwnProperty.call(registeredEffects, effect.assetId)),
+    hasGlEffect: (player && hasPrivacyMosaic(item) && !hasOnlyLocalGaussianBlur(item))
+      || (item.effects ?? []).some((effect) => (
+        Object.prototype.hasOwnProperty.call(registeredEffects, effect.assetId)
+        && !(player && hasOnlyLocalGaussianBlur(item))
+      )),
     hasBackgroundFill: isBackgroundFillActive(state, item),
     hasExtendBefore: !!extendBefore.get(item.id),
     hasExtendAfter: !!extendAfter.get(item.id),

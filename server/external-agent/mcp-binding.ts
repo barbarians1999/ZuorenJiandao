@@ -130,13 +130,19 @@ export async function targetMcpProject(
   session: McpBindingSession,
   projectId: string,
   editorUrl: string,
-  options?: { openInEditor?: boolean },
+  options?: { openInEditor?: boolean; readOnly?: boolean },
 ): Promise<McpTargetBinding> {
   if (!VALID_STORED_PROJECT_ID.test(projectId)) {
     throw new ExternalEditorCallError('rejected', 'projectId is invalid');
   }
+  const wantReadOnly = options?.readOnly === true;
   const currentProjectId = boundProjectId(session);
-  if (currentProjectId && currentProjectId !== projectId) {
+  const modeSwitching = Boolean(
+    session.offline
+    && currentProjectId === projectId
+    && session.offline.isReadOnly() !== wantReadOnly,
+  );
+  if ((currentProjectId && currentProjectId !== projectId) || modeSwitching) {
     if (session.offline) {
       await session.offline.dispose();
       session.offline = null;
@@ -146,6 +152,10 @@ export async function targetMcpProject(
   if (session.binding) return validateBrowserBinding(session)!;
   if (session.offline) {
     await validateOfflineBinding(session);
+    return session.offline.binding();
+  }
+  if (wantReadOnly) {
+    session.offline = await OfflineExternalEditRuntime.createReadOnly(projectId, editorUrl);
     return session.offline.binding();
   }
   let browser = editorBinding(projectId);

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AbsoluteFill, Sequence, getRemotionEnvironment, useCurrentFrame } from 'remotion';
 import { CaptionsLayer } from '../captions/CaptionsLayer';
 import { GlTransition } from '../gl/GlTransition';
@@ -15,12 +15,13 @@ import { ClipWrapper } from './TimelineClipWrapper';
 import { GlTransitionVisibility } from './GlTransitionVisibility';
 import { updateReadyGlWindows } from './glTransitionVisibilityState';
 import { AudioClip, PlayerAudioLayers, BackgroundFillLayer, ContinuousVideoAudio, MediaFill, PlayerContinuousVideoAudioLayers, PreviewAudioEnabled, SharedVideoVisualGroup, VisualClipSurface } from './TimelineMediaLayer';
-import { compositionPlan, previewLayerWindow, previewVideoMounts, type PreviewLayerRange } from './compositionPlan';
+import { compositionPlan, previewLayerWindow, previewPremountFrames, previewTrackLayerWindow, previewVideoMounts, type PreviewLayerRange } from './compositionPlan';
 import { compositionBackground } from './compositionBackground';
 import { hasPrivacyMosaic } from './mosaic';
 import { ItemLayer, SolidLayer, TextLayer, WatermarkLayer } from './TimelineGraphicLayers';
 import { TimelineMosaicBarrier } from './CompositionMosaicSurface';
 import { CameraRiggedSurface, CameraRigStateContext } from './CameraRiggedSurface';
+import { usePreviewPlaybackRate } from './PreviewPlaybackContext';
 
 function NestedSequenceLayer({ item, project, parentWidth, parentHeight, fit, frameOffset, browserRenderer, sequenceLimits, muted }: {
   item: TimelineItem;
@@ -126,9 +127,38 @@ interface PlayerPictureLayersProps {
   extendBefore: Map<string, number>;
   extendAfter: Map<string, number>;
   premountFrames: number;
+  beforeWindowFrames?: number;
   selectedItemId?: string | null;
   hiddenCaptionKeys?: Record<string, string | null>;
 }
+
+interface VisualLayerSlotProps {
+  group: TimelineItem[];
+  retainedFor?: number;
+  audioWindowActive: boolean;
+  renderVisualLayer: (group: TimelineItem[], retainedFor?: number, audioWindowActive?: boolean) => ReactNode;
+}
+
+const VisualLayerSlot = memo(function VisualLayerSlot({
+  group,
+  retainedFor,
+  audioWindowActive,
+  renderVisualLayer,
+}: VisualLayerSlotProps) {
+  return <>{renderVisualLayer(group, retainedFor, audioWindowActive)}</>;
+});
+
+interface TransitionLayerSlotProps {
+  window: ReturnType<typeof compositionPlan>['glWindows'][number];
+  renderTransition: (w: ReturnType<typeof compositionPlan>['glWindows'][number]) => ReactNode;
+}
+
+const TransitionLayerSlot = memo(function TransitionLayerSlot({
+  window: w,
+  renderTransition,
+}: TransitionLayerSlotProps) {
+  return <>{renderTransition(w)}</>;
+});
 
 function PlayerPictureLayers({
   pictureLayers,
@@ -138,26 +168,35 @@ function PlayerPictureLayers({
   extendBefore,
   extendAfter,
   premountFrames,
+  beforeWindowFrames = premountFrames,
   selectedItemId,
   hiddenCaptionKeys,
 }: PlayerPictureLayersProps) {
   const currentFrame = useCurrentFrame();
 
-  const { visualRanges, transitionRanges } = useMemo(() => {
+  const { visualRanges, visualRangesByTrack, transitionRanges } = useMemo(() => {
     const visualRanges: PreviewLayerRange[] = [];
+    const visualRangesByTrack = new Map<string, PreviewLayerRange[]>();
     const transitionRanges: PreviewLayerRange[] = [];
     for (const layer of pictureLayers) {
       if (layer.kind === 'visual') {
         const first = layer.items[0];
         const last = layer.items.at(-1);
         if (!first || !last) continue;
-        visualRanges.push({
+        const range: PreviewLayerRange = {
           key: first.id,
           from: first.startFrame - (extendBefore.get(first.id) ?? 0),
           to: last.startFrame + last.durationInFrames + (extendAfter.get(last.id) ?? 0),
           selected: layer.items.some((item) => item.id === selectedItemId),
           decoderSource: layer.retainDecoder ? first.src : undefined,
-        });
+        };
+        visualRanges.push(range);
+        let trackRanges = visualRangesByTrack.get(first.track);
+        if (!trackRanges) {
+          trackRanges = [];
+          visualRangesByTrack.set(first.track, trackRanges);
+        }
+        trackRanges.push(range);
       } else if (layer.kind === 'transition') {
         const w = layer.window;
         transitionRanges.push({
@@ -166,17 +205,17 @@ function PlayerPictureLayers({
         });
       }
     }
-    return { visualRanges, transitionRanges };
+    return { visualRanges, visualRangesByTrack, transitionRanges };
   }, [pictureLayers, selectedItemId, extendBefore, extendAfter]);
-  const activeVisualIds = previewLayerWindow(visualRanges, currentFrame, premountFrames);
-  const activeTransitionKeys = previewLayerWindow(transitionRanges, currentFrame, premountFrames, 1);
+  const activeVisualIds = previewTrackLayerWindow(visualRangesByTrack, currentFrame, premountFrames, 2, beforeWindowFrames);
+  const activeTransitionKeys = previewLayerWindow(transitionRanges, currentFrame, premountFrames, 1, beforeWindowFrames);
   const [lastMounts, setLastMounts] = useState<{
     ranges: readonly PreviewLayerRange[];
     mounted: ReadonlySet<string>;
     visitedSources: ReadonlySet<string>;
   }>();
   const history = lastMounts?.ranges === visualRanges ? lastMounts : undefined;
-  const retentionFrames = 4 * premountFrames;
+  const retentionFrames = Math.min(Math.round(state.fps * 4), 2 * premountFrames);
   const { mounted, retained, visitedSources } = previewVideoMounts(
     visualRanges, activeVisualIds, currentFrame, premountFrames, retentionFrames, history,
   );
@@ -214,11 +253,25 @@ function PlayerPictureLayers({
         const windowStart = first.startFrame - (extendBefore.get(first.id) ?? 0);
         const windowEnd = last.startFrame + last.durationInFrames + (extendAfter.get(last.id) ?? 0);
         const audioWindowActive = currentFrame >= windowStart - premountFrames && currentFrame < windowEnd;
-        picture.push(renderVisualLayer(layer.items, retained === first.id ? retentionFrames : undefined, audioWindowActive));
+        picture.push(
+          <VisualLayerSlot
+            key={layer.items.length > 1 ? `sv:${first.id}` : first.id}
+            group={layer.items}
+            retainedFor={retained === first.id ? retentionFrames : undefined}
+            audioWindowActive={audioWindowActive}
+            renderVisualLayer={renderVisualLayer}
+          />,
+        );
       }
     } else if (layer.kind === 'transition') {
       if (activeTransitionKeys.has(layer.window.key)) {
-        picture.push(renderTransition(layer.window));
+        picture.push(
+          <TransitionLayerSlot
+            key={`slot:${layer.window.key}`}
+            window={layer.window}
+            renderTransition={renderTransition}
+          />,
+        );
       }
     } else if (state.captionsHidden !== true && layer.entry.captions?.enabled) {
       picture.push(
@@ -297,8 +350,11 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
     for (const def of Object.values(state.fxDefs)) if (!(def.id in ALL_FX)) registerCustomFx(def);
   }
   const environment = getRemotionEnvironment();
-  const premountFrames = environment.isRendering ? 0 : Math.round(state.fps);
-  const postmountFrames = environment.isPlayer ? premountFrames : 0;
+  const globalPlaybackRate = usePreviewPlaybackRate();
+  const fastPlayback = environment.isPlayer && globalPlaybackRate > 1.01;
+  const premountFrames = previewPremountFrames(state.fps, globalPlaybackRate, environment.isRendering);
+  const beforeWindowFrames = environment.isPlayer ? Math.min(premountFrames, Math.round(state.fps * 0.4)) : 0;
+  const postmountFrames = environment.isPlayer ? Math.round(state.fps * 0.25) : 0;
   const plan = useMemo(() => compositionPlan(state, {
     mode: environment.isPlayer ? 'player' : 'render',
     selectedItemId, forceMuted, registeredEffects: ALL_FX,
@@ -311,7 +367,18 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
   } = plan;
 
   const visualAssets = state.assets ?? project?.assets;
-  const renderVisualLayer = (group: TimelineItem[], retainedFor?: number, audioWindowActive = true) => {
+  const trackGainAt = useMemo(() => {
+    const cache = new Map<TimelineItem['track'], (frame: number) => number>();
+    return (track: TimelineItem['track']) => {
+      let fn = cache.get(track);
+      if (!fn) {
+        fn = (frame: number) => gainAt(track, frame);
+        cache.set(track, fn);
+      }
+      return fn;
+    };
+  }, [gainAt]);
+  const renderVisualLayer = useCallback((group: TimelineItem[], retainedFor?: number, audioWindowActive = true) => {
         const item = group[0]!;
         if (group.length > 1) return <SharedVideoVisualGroup
           key={`sv:${item.id}`} group={group} assets={visualAssets} fit={fit} muted={isMuted(item.track)}
@@ -339,9 +406,9 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
                 : <MediaFill item={item} assets={visualAssets} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
                     muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
                     audioWindowActive={audioWindowActive}
-                    gainAt={(frame) => gainAt(item.track, frame)} canvasW={state.width} canvasH={state.height}
+                    gainAt={trackGainAt(item.track)} canvasW={state.width} canvasH={state.height}
                     borderRadius={borderRadius} browserRenderer={browserRenderer}
-                    exactEffects={!environment.isPlayer || (!scrubbing && item.id === selectedItemId) || hasPrivacyMosaic(item)}
+                    exactEffects={!environment.isPlayer || (!scrubbing && !fastPlayback && item.id === selectedItemId) || hasPrivacyMosaic(item)}
                     onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
                       ? onSelectedPreviewStatus : undefined} />}
             </ClipWrapper>
@@ -351,7 +418,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
           <>
             {fillBackground && <BackgroundFillLayer item={item} frameOffset={-eb} canvasW={state.width}
               canvasH={state.height} browserRenderer={browserRenderer}
-              exactEffects={!environment.isPlayer || (!scrubbing && item.id === selectedItemId) || hasPrivacyMosaic(item)} />}
+              exactEffects={!environment.isPlayer || (!scrubbing && !fastPlayback && item.id === selectedItemId) || hasPrivacyMosaic(item)} />}
             {foreground}
           </>
         );
@@ -374,8 +441,13 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
             </GlTransitionVisibility>
           </Sequence>
         );
-  };
-  const renderTransition = (w: typeof glWindows[number]) => (
+  }, [
+    browserRenderer, entranceOf, environment.isPlayer, extendAfter, extendBefore, fastPlayback, fit,
+    glVisibilityWindows, groupedVideoIds, isMuted, onSelectedPreviewStatus, postmountFrames, premountFrames,
+    project, readyGlWindows, scrubbing, selectedEffectStaticStatus, selectedItemId, sequenceLimits, state,
+    trackGainAt, visualAssets,
+  ]);
+  const renderTransition = useCallback((w: typeof glWindows[number]) => (
         <Sequence
           key={w.key}
           from={w.from}
@@ -398,7 +470,9 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
             onReadyChange={(ready) => setGlWindowReady(w.key, ready)}
           />
         </Sequence>
-  );
+  ), [
+    fit, onSelectedPreviewStatus, postmountFrames, premountFrames, setGlWindowReady, state,
+  ]);
   const mountAudio = audioEnabled && !transparent && !disableAudio;
 
   return (
@@ -420,6 +494,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
           extendBefore={extendBefore}
           extendAfter={extendAfter}
           premountFrames={premountFrames}
+          beforeWindowFrames={beforeWindowFrames}
           selectedItemId={selectedItemId}
           hiddenCaptionKeys={hiddenCaptionKeys}
         />

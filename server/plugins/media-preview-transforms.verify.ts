@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnMediaProcess } from '../media-process.ts';
 import { ffmpegBin } from '../media-binaries.ts';
-import { buildFilmstrip, filmstripSpec, probe } from './media-preview-transforms.ts';
+import { buildFilmstrip, buildFilmstripSegment, filmstripSpec, probe } from './media-preview-transforms.ts';
 
 function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -48,6 +48,32 @@ try {
   const stripProbe = await probe(strip, controller.signal);
   assert.equal(stripProbe.height, generatedSpec.cellHeight, 'real FFmpeg output uses the expected high-resolution strip height');
   assert.equal(stripProbe.width, generatedSpec.cellWidth * generatedSpec.frameCount, 'real FFmpeg output matches its sprite geometry');
+
+  const multiSeg = join(work, 'filmstrip-seg-4.jpg');
+  await buildFilmstripSegment(source, {
+    frameCount: 4,
+    cellWidth: generatedSpec.cellWidth,
+    cellHeight: generatedSpec.cellHeight,
+    durationMs: sourceProbe.durationMs,
+    startMs: 500,
+    endMs: 2500,
+  }, multiSeg, controller.signal);
+  const multiSegProbe = await probe(multiSeg, controller.signal);
+  assert.equal(multiSegProbe.height, generatedSpec.cellHeight, 'multi-frame segment strip preserves cell height');
+  assert.equal(multiSegProbe.width, generatedSpec.cellWidth * 4, 'multi-frame segment strip matches 4-cell width');
+
+  const singleSeg = join(work, 'filmstrip-seg-1.jpg');
+  await buildFilmstripSegment(source, {
+    frameCount: 1,
+    cellWidth: generatedSpec.cellWidth,
+    cellHeight: generatedSpec.cellHeight,
+    durationMs: sourceProbe.durationMs,
+    startMs: 1000,
+    endMs: 1200,
+  }, singleSeg, controller.signal);
+  const singleSegProbe = await probe(singleSeg, controller.signal);
+  assert.equal(singleSegProbe.height, generatedSpec.cellHeight, 'single-frame segment strip preserves cell height');
+  assert.equal(singleSegProbe.width, generatedSpec.cellWidth, 'single-frame segment strip matches 1-cell width');
 } finally {
   await rm(work, { recursive: true, force: true });
 }

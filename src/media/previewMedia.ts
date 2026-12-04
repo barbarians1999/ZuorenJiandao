@@ -172,7 +172,7 @@ export function usePreviewSourceAlpha(src: string | undefined): boolean {
 
 const MAX_AUTO_PROXY_CONCURRENCY = 1;
 const MAX_AUTO_PROBE_CONCURRENCY = 2;
-const AUTO_PROXY_WINDOW_LIMIT = 8;
+const AUTO_PROXY_WINDOW_LIMIT = 24;
 const pendingAutoProxies = new Map<string, () => void>();
 const pendingAutoProbes = new Map<string, () => void>();
 let activeAutoProxies = 0;

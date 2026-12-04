@@ -167,7 +167,7 @@ export const ALLOWED_IMAGE_STYLING_KEYS = new Set<string>([
 export function validateImageStylingProps(props: Record<string, unknown>): string | null {
   for (const key of Object.keys(props)) {
     if (!ALLOWED_IMAGE_STYLING_KEYS.has(key)) {
-      return `unsupported visual prop "${key}". Supported: ${[...ALLOWED_IMAGE_STYLING_KEYS].join(', ')}`;
+      return `unsupported visual prop "${key}". Supported: ${[...ALLOWED_IMAGE_STYLING_KEYS].join(', ')}. (Tip: opacity/borderRadius/scale/x/y/rotation/crop belong in transform; brightness/contrast/saturate/blur belong in filters.)`;
     }
   }
   const layerErr = validateLayerStylingProps(props);

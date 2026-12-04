@@ -14,12 +14,13 @@ import {
 function withoutEditSessionId(schema: AgentToolSchema): AgentToolSchema {
   const properties = { ...(schema.input_schema.properties ?? {}) };
   delete properties.editSessionId;
+  delete properties.autoCommit;
   return {
     ...schema,
     input_schema: {
       ...schema.input_schema,
       properties,
-      required: schema.input_schema.required?.filter((name) => name !== 'editSessionId'),
+      required: schema.input_schema.required?.filter((name) => name !== 'editSessionId' && name !== 'autoCommit'),
     },
   };
 }
@@ -42,6 +43,7 @@ export function validateExternalInvocation(
 ): Record<string, unknown> {
   const args = { ...rawArgs };
   delete args.editSessionId;
+  delete args.autoCommit;
   const schema = EXTERNAL_ACTIVE_CATALOG.find((candidate) => candidate.name === name)
     ?? { name, input_schema: { type: 'object' } as const };
   const validation = validateAgentToolInvocation(schema, args, EXTERNAL_ACTIVE_CATALOG);

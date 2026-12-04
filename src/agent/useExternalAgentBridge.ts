@@ -194,7 +194,10 @@ async function pollEditor(
         baseRevision,
       ),
     );
-    const updatedRevision = runtime.binding().baseRevision;
+    const updatedRevision = (
+      browserProjectOwnership(projectId, runtime.getEditorInstanceId())?.baseRevision
+      ?? runtime.binding().baseRevision
+    );
     if (updatedRevision && updatedRevision !== ownership.baseRevision) {
       ownership = { ...ownership, baseRevision: updatedRevision };
       installBrowserProjectOwnership(ownership);

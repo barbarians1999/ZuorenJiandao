@@ -11,11 +11,14 @@ import {
   editSessionOwnerMatches,
   editorStatuses,
   ExternalEditorCallError,
+  hasActiveEditSessionForProject,
   invokeEditorTool,
+  isProjectConnected,
   onRegisteredToolsChanged,
   registeredTools,
   type EditorBinding,
 } from './broker.ts';
+import { sameEditorIdentity } from './broker-registry.ts';
 import {
   bindingMode,
   bindBrowserForCall,
@@ -37,8 +40,10 @@ import {
   duplicateExternalProject,
   listExternalProjects,
   renameExternalProject,
+  resolveExternalProjectMeta,
   restoreExternalProject,
 } from './projects.ts';
+import { activeExternalProjectOwner } from './project-edit-ownership.ts';
 import { exportProjectPreviewFrames } from '../headless-frame-export.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
@@ -166,13 +171,63 @@ async function callControlTool(
   if (name === 'delete_project') {
     const projectId = requestedProjectId(args.projectId);
     if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required');
+    let meta: Awaited<ReturnType<typeof resolveExternalProjectMeta>>;
+    try {
+      meta = await resolveExternalProjectMeta(projectId, true);
+    } catch (error) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const expectedName = typeof args.expectedName === 'string'
+      ? args.expectedName.trim()
+      : typeof args.confirmName === 'string'
+        ? args.confirmName.trim()
+        : '';
+    if (expectedName && expectedName !== meta.name) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        `Project name confirmation mismatch: expected "${expectedName}", actual "${meta.name}".`,
+      );
+    }
+    if (hasActiveEditSessionForProject(meta.id)) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        `Cannot delete project "${meta.name}" (${meta.id}): an active edit session is in progress. Discard or finish it first.`,
+      );
+    }
+    for (const s of sessions.values()) {
+      if (s.offline?.binding().projectId === meta.id && s.offline.hasActiveSession()) {
+        throw new ExternalEditorCallError(
+          'rejected',
+          `Cannot delete project "${meta.name}" (${meta.id}): an active offline edit session is in progress. Discard or finish it first.`,
+        );
+      }
+    }
+    const activeLease = await activeExternalProjectOwner(meta.id);
+    const myOfflineOwnerId = session.offline && !session.offline.isReadOnly() && session.offline.binding().projectId === meta.id
+      ? session.offline.ownershipOwnerId()
+      : null;
+    if (activeLease?.ownerKind === 'offline' && activeLease.ownerId !== myOfflineOwnerId) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        `Cannot delete project "${meta.name}" (${meta.id}): another offline MCP session holds an active lease on it.`,
+      );
+    }
+    if (args.permanent === true && isProjectConnected(meta.id) && args.force !== true) {
+      throw new ExternalEditorCallError(
+        'rejected',
+        `Cannot permanently delete project "${meta.name}" (${meta.id}) while it is open in an editor window; close it or pass force=true.`,
+      );
+    }
     const activeOfflineId = session.offline?.binding().projectId ?? null;
-    if (activeOfflineId && (activeOfflineId === projectId || activeOfflineId.startsWith(projectId))) {
+    if (activeOfflineId === meta.id) {
       await session.offline?.dispose();
       session.offline = null;
     }
     try {
-      const result = await deleteExternalProject(projectId, { permanent: args.permanent === true });
+      const result = await deleteExternalProject(meta.id, { permanent: args.permanent === true });
       const clearedBrowser = Boolean(session.binding && session.binding.projectId === result.projectId);
       if (clearedBrowser) session.binding = null;
       if (clearedBrowser || activeOfflineId === result.projectId) {
@@ -225,9 +280,15 @@ async function callControlTool(
     const projectId = requestedProjectId(args.projectId) ?? boundProjectId(session);
     if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required (or target a project first)');
     const patch: { name?: string; description?: string | null } = {};
-    if (typeof args.name === 'string') patch.name = args.name;
+    if (typeof args.name === 'string') {
+      if (!args.name.trim()) throw new ExternalEditorCallError('rejected', 'name must be a non-empty string');
+      patch.name = args.name;
+    }
     if (args.description === null || typeof args.description === 'string') {
       patch.description = args.description;
+    }
+    if (patch.name === undefined && patch.description === undefined) {
+      throw new ExternalEditorCallError('rejected', 'rename_project requires name and/or description');
     }
     try {
       const updated = await renameExternalProject(projectId, patch);
@@ -245,6 +306,7 @@ async function callControlTool(
     const url = editorUrl(args, projectId, baseUrl);
     const binding = await targetMcpProject(session, projectId, url, {
       openInEditor: typeof args.openInEditor === 'boolean' ? args.openInEditor : undefined,
+      readOnly: args.readOnly === true ? true : undefined,
     });
     await sendMcpToolListChangedIfChanged(session, mcpTools(session));
     return { ok: true, bindingMode: bindingMode(session), binding, editorUrl: url };
@@ -313,7 +375,7 @@ async function callTool(
     delete args.editorProjectId;
     return session.offline.execute(name, args);
   }
-  const carriesSession = 'editSessionId' in args;
+  const carriesSession = typeof args.editSessionId === 'string' && args.editSessionId.trim().length > 0;
   const currentEditor = session.binding ? editorBinding(session.binding.projectId) : null;
   const sessionRevisionSynced = Boolean(
     carriesSession
@@ -343,7 +405,18 @@ async function callTool(
     const requested = Number(args.timeoutSeconds);
     args.timeoutSeconds = Math.min(45, requested > 0 ? requested : 45);
   }
-  return invokeEditorTool(session.id, binding, name, args);
+  const result = await invokeEditorTool(session.id, binding, name, args);
+  if (!allowRevisionDrift && session.binding) {
+    const refreshed = editorBinding(session.binding.projectId);
+    if (
+      refreshed
+      && sameEditorIdentity(refreshed, session.binding)
+      && (!carriesSession || editSessionOwnerMatches(session.id, refreshed, args.editSessionId))
+    ) {
+      session.binding = refreshed;
+    }
+  }
+  return result;
 }
 function ensureMcpToolExposed(session: McpSession, name: string): void {
   if (mcpTools(session).some((tool) => tool.name === name)) return;

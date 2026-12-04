@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import {
-  TRANSITION_LABELS, captionsOnTrack, defaultImportTrackId, isEffectTrack, isEligibleDefaultImportTrack, isTextTrack, selectedIdsOf, trackKind, type TrackId, type TrackKind,
+  TRANSITION_LABELS, captionsOnTrack, defaultImportTrackId, isEffectTrack, isEligibleDefaultImportTrack, isTextTrack, selectedIdsOf, trackKind, type TrackFlags, type TrackId, type TrackKind,
 } from '../../editor/types';
 import { ClipContextMenu } from './ClipContextMenu';
 import { Icon } from '../icons';
@@ -34,6 +34,10 @@ import { canItemMoveToTrack, selectableItemIdsOnTrackSide } from '../../editor/m
 import { planTrackStepReorder, resolveTrackHeaderDrop, trackDisplayLabel, type TrackDropSide } from './trackHeaderReorder';
 import { showAppToast } from '../../ui/appToast';
 
+const EMPTY_TRACK_SELECTION_IDS: ReadonlySet<string> = new Set();
+const EMPTY_TRACK_FLAGS: TrackFlags = {};
+const EMPTY_SELECTED_ITEM_IDS: readonly string[] = [];
+
 export function Timeline(props: TimelineProps) {
   const {
     state, commands, playerRef, onRecordVoiceover, onReviewItem, onDropExternalFiles,
@@ -53,11 +57,11 @@ export function Timeline(props: TimelineProps) {
     innerW, visibleWindow, rowHeightOf, trackTopOffsets, tracksHeight, trackHeights, setTrackHeight,
     majorFrames, minorFrames, minorTicksPerMajor, rulerFrameMode, rulerSpanFrames,
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
-    pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel, cancelSeekGesture,
+    pointer, drag, marqueeBoxRef, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel, cancelSeekGesture,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
     applyLibraryToClip, applyLibraryToTrack, seekTo, scrubTo, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
-    markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
+    markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds, selectedIds,
     selectedTrackId, setSelectedTrackId,
   } = useTimelineController(props);
   const setDefaultImportTrack = useCallback((trackId: TrackId, kind: TrackKind) => {
@@ -76,6 +80,51 @@ export function Timeline(props: TimelineProps) {
     showAppToast(t('已将「{name}」设为默认导入轨道', { name: trackDisplayLabel(state, trackId, t) }));
   }, [commands, state, t]);
   const lastPlayheadGripX = useRef<number | null>(null);
+  const clearSelectedTrack = useCallback(() => setSelectedTrackId(null), [setSelectedTrackId]);
+  const dragSelectionIdSet = useMemo<ReadonlySet<string>>(
+    () => (drag?.mode === 'move' && pointer.dragSelection.itemIds.length > 0
+      ? new Set(pointer.dragSelection.itemIds)
+      : EMPTY_TRACK_SELECTION_IDS),
+    [drag?.mode, pointer.dragSelection.itemIds],
+  );
+  const penDragTrackId = useMemo(
+    () => (pointer.penDrag ? indexes.itemById.get(pointer.penDrag.itemId)?.track ?? null : null),
+    [indexes.itemById, pointer.penDrag],
+  );
+  const activeDragTrackIdsRef = useRef<ReadonlySet<TrackId> | null>(null);
+  const activeDragTrackIds = useMemo<ReadonlySet<TrackId> | null>(() => {
+    if (!drag) {
+      activeDragTrackIdsRef.current = null;
+      return null;
+    }
+    const touched = new Set<TrackId>([drag.baseTrack]);
+    if (drag.targetTrack) touched.add(drag.targetTrack);
+    for (const id of dragSelectionIdSet) {
+      const item = indexes.itemById.get(id);
+      if (item) touched.add(item.track);
+    }
+    if (drag.plannedState) {
+      for (let i = 0; i < drag.plannedState.items.length; i += 1) {
+        const nextItem = drag.plannedState.items[i]!;
+        const prevItem = indexes.itemById.get(nextItem.id);
+        if (!prevItem || prevItem.startFrame !== nextItem.startFrame || prevItem.durationInFrames !== nextItem.durationInFrames
+          || prevItem.track !== nextItem.track || prevItem.srcInFrame !== nextItem.srcInFrame) {
+          touched.add(nextItem.track);
+          if (prevItem) touched.add(prevItem.track);
+        }
+      }
+    }
+    const prev = activeDragTrackIdsRef.current;
+    if (prev && prev.size === touched.size) {
+      let same = true;
+      for (const id of touched) {
+        if (!prev.has(id)) { same = false; break; }
+      }
+      if (same) return prev;
+    }
+    activeDragTrackIdsRef.current = touched;
+    return touched;
+  }, [drag, dragSelectionIdSet, indexes.itemById]);
   const sectionRef = useRef<HTMLElement>(null);
   const [trackReorderDrag, setTrackReorderDrag] = useState<{ sourceId: TrackId; targetId: TrackId | null; side: TrackDropSide | null; order: number | null } | null>(null);
   const trackReorderCleanupRef = useRef<(() => void) | null>(null);
@@ -241,6 +290,127 @@ export function Timeline(props: TimelineProps) {
     setTrackMenu(menu);
   }, [setCaptionMenu, setCtxMenu, setDuckMenu, setSelectedTrackId, setTrackMenu, setTransitionMenu]);
 
+  const copyCaptionSelectionsRef = useRef(copyCaptionSelections);
+  copyCaptionSelectionsRef.current = copyCaptionSelections;
+  const moveCaptionCueRef = useRef(moveCaptionCue);
+  moveCaptionCueRef.current = moveCaptionCue;
+  const toggleCaptionsRef = useRef(toggleCaptions);
+  toggleCaptionsRef.current = toggleCaptions;
+  const startTrackHeaderReorderRef = useRef(startTrackHeaderReorder);
+  startTrackHeaderReorderRef.current = startTrackHeaderReorder;
+  const openCaptionTrackMenuRef = useRef(openCaptionTrackMenu);
+  openCaptionTrackMenuRef.current = openCaptionTrackMenu;
+  const openDuckTrackMenuRef = useRef(openDuckTrackMenu);
+  openDuckTrackMenuRef.current = openDuckTrackMenu;
+  const closeTrackDrillMenuRef = useRef(closeTrackDrillMenu);
+  closeTrackDrillMenuRef.current = closeTrackDrillMenu;
+  const backFromTrackDrillMenuRef = useRef(backFromTrackDrillMenu);
+  backFromTrackDrillMenuRef.current = backFromTrackDrillMenu;
+  const setDefaultImportTrackRef = useRef(setDefaultImportTrack);
+  setDefaultImportTrackRef.current = setDefaultImportTrack;
+  const setTrackHeightRef = useRef(setTrackHeight);
+  setTrackHeightRef.current = setTrackHeight;
+  const openTrackContextMenuRef = useRef(openTrackContextMenu);
+  openTrackContextMenuRef.current = openTrackContextMenu;
+  const captionMenuRef = useRef(captionMenu);
+  captionMenuRef.current = captionMenu;
+  const duckMenuRef = useRef(duckMenu);
+  duckMenuRef.current = duckMenu;
+  const trackMetaPlansRef = useRef(trackMetaPlans);
+  trackMetaPlansRef.current = trackMetaPlans;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const getSelectedItemIds = useCallback(() => selectedIdsRef.current, []);
+  const captionLaneState = useMemo(() => state, [
+    state.captions,
+    state.fps,
+    state.interaction?.mainTrackId,
+    state.items,
+    state.trackOrder,
+    state.tracks,
+  ]);
+  const onLiveCaptionPreviewRef = useRef(props.onLiveCaptionPreview);
+  onLiveCaptionPreviewRef.current = props.onLiveCaptionPreview;
+  const hasLiveCaptionPreview = Boolean(props.onLiveCaptionPreview);
+
+  const trackCallbacksById = useMemo(() => {
+    const map = new Map<TrackId, {
+      onSelect: () => void;
+      onStartReorder: (event: ReactPointerEvent<HTMLDivElement>) => void;
+      onMoveUp: () => void;
+      onMoveDown: () => void;
+      onOpenContextMenu: (x: number, y: number) => void;
+      onDelete: () => void;
+      onToggleCaptions: () => void;
+      onToggleCaptionMenu: (rect: DOMRect) => void;
+      onToggleDuckMenu: (rect: DOMRect) => void;
+      onResizeHeight: (height: number) => void;
+      onResetHeight: () => void;
+      onSetDefaultImport: () => void;
+      onCaptionLivePreview: (patch: Parameters<NonNullable<React.ComponentProps<typeof CaptionTrackLane>['onLiveCaptionsPreview']>>[0]) => void;
+      onCaptionLiveSelectionMovePreview: (preview: Parameters<NonNullable<React.ComponentProps<typeof CaptionTrackLane>['onLiveSelectionMovePreview']>>[0]) => void;
+      onCaptionUpdate: React.ComponentProps<typeof CaptionTrackLane>['onUpdate'];
+      onCaptionMove: React.ComponentProps<typeof CaptionTrackLane>['onMove'];
+      onCaptionTrackContextMenu: NonNullable<React.ComponentProps<typeof CaptionTrackLane>['onTrackContextMenu']>;
+      onCaptionCopyCue: () => void;
+      onCaptionDelete: React.ComponentProps<typeof CaptionTrackLane>['onDelete'];
+    }>();
+    for (const trackId of trackIds) {
+      map.set(trackId, {
+        onSelect: () => setSelectedTrackId(trackId),
+        onStartReorder: (event) => startTrackHeaderReorderRef.current(event, trackId),
+        onMoveUp: () => {
+          const order = trackMetaPlansRef.current.get(trackId)?.reorderPlan.moveUpOrder;
+          if (order !== undefined && order !== null) commands.updateTrack(trackId, { order });
+        },
+        onMoveDown: () => {
+          const order = trackMetaPlansRef.current.get(trackId)?.reorderPlan.moveDownOrder;
+          if (order !== undefined && order !== null) commands.updateTrack(trackId, { order });
+        },
+        onOpenContextMenu: (x, y) => openTrackContextMenuRef.current({ trackId, x, y, frame: playheadRef.current }),
+        onDelete: () => {
+          const plan = trackMetaPlansRef.current.get(trackId)?.deletePlan ?? trackDeletePlan(stateRef.current, trackId);
+          if (plan.requiresConfirmation
+            && !window.confirm(t('删除轨道会同时删除其中的片段、字幕和转场，确认继续吗？'))) return;
+          if (plan.actions.length) commands.batch(plan.actions, t('删除轨道'));
+        },
+        onToggleCaptions: () => toggleCaptionsRef.current(trackId),
+        onToggleCaptionMenu: (rect) => {
+          if (captionMenuRef.current?.id === trackId) closeTrackDrillMenuRef.current();
+          else openCaptionTrackMenuRef.current(trackId, rect);
+        },
+        onToggleDuckMenu: (rect) => {
+          if (duckMenuRef.current?.id === trackId) closeTrackDrillMenuRef.current();
+          else openDuckTrackMenuRef.current(trackId, rect);
+        },
+        onResizeHeight: (height) => setTrackHeightRef.current(trackId, height),
+        onResetHeight: () => setTrackHeightRef.current(trackId, null),
+        onSetDefaultImport: () => setDefaultImportTrackRef.current(trackId, trackKind(stateRef.current, trackId)),
+        onCaptionLivePreview: (patch) => onLiveCaptionPreviewRef.current?.(patch ? { kind: 'patch', source: 'timeline', trackId, patch } : null),
+        onCaptionLiveSelectionMovePreview: (preview) => onLiveCaptionPreviewRef.current?.(preview ? { kind: 'selectionMove', source: 'timeline', preview } : null),
+        onCaptionUpdate: (patch) => commands.updateCaptions(patch, trackId),
+        onCaptionMove: (move) => moveCaptionCueRef.current(trackId, move),
+        onCaptionTrackContextMenu: (menu) => {
+          setCtxMenu(null);
+          setCaptionMenu(null);
+          setDuckMenu(null);
+          setTrackMenu(menu);
+        },
+        onCaptionCopyCue: () => { copyCaptionSelectionsRef.current(); },
+        onCaptionDelete: (laneId, index) => {
+          const caps = captionsOnTrack(stateRef.current, trackId);
+          if (caps) commands.updateCaptions(removeManualCue(caps, laneId, index), trackId);
+        },
+      });
+    }
+    return map;
+  }, [commands, playheadRef, setCaptionMenu, setCtxMenu, setDuckMenu, setSelectedTrackId, setTrackMenu, t, trackIds]);
+
+  const stableCloseTrackDrillMenu = useCallback(() => closeTrackDrillMenuRef.current(), []);
+  const stableBackFromTrackDrillMenu = useCallback(() => backFromTrackDrillMenuRef.current(), []);
+
   return (
     <section
       ref={sectionRef}
@@ -325,12 +495,12 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
           {/* tracks */}
           {trackIds.map((trackId) => {
             const meta = metaOf(trackId);
-            const config = state.tracks?.[trackId] ?? {};
+            const config = state.tracks?.[trackId] ?? EMPTY_TRACK_FLAGS;
             const trackCaptions = meta.kind === 'caption' ? captionsOnTrack(state, trackId) : null;
             const isDropTarget = drag?.mode === 'move' && !drag.newTrackDrop && drag.targetTrack === trackId
               && (draggedItem ? canItemMoveToTrack(state, draggedItem, trackId) : meta.kind === 'video' && !state.tracks?.[trackId]?.locked);
             const hidden = meta.kind === 'caption' ? !trackCaptions?.enabled : config.hidden ?? false;
-            const headConfig = meta.kind === 'caption' ? { ...config, hidden } : config;
+            const headConfig = meta.kind === 'caption' && Boolean(config.hidden) !== hidden ? { ...config, hidden } : config;
             const locked = config.locked ?? false;
             const isText = isTextTrack(state, trackId, mainTrackId(state));
             const isEffect = isEffectTrack(state, trackId, mainTrackId(state));
@@ -349,93 +519,80 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             const canSetDefaultImport = isEligibleDefaultImportTrack(state, trackId, meta.kind);
             const isDefaultImport = canSetDefaultImport && defaultImportTrackId(state, meta.kind) === trackId;
             const currentRowHeight = rowHeightOf(trackId);
+            const cbs = trackCallbacksById.get(trackId)!;
             return (
               <div key={trackId} data-timeline-track-row={trackId} className={`cc-track-row${reorderTargetSide ? ` is-reorder-${reorderTargetSide}` : ''}${isVideoBottomNewTrackTarget ? ' is-new-track-after' : ''}${selectedTrackId === trackId ? ' is-track-selected' : ''}`} style={{ height: currentRowHeight, background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
                 <TrackHead
                   trackId={trackId} kind={meta.kind} isText={isText} isEffect={isEffect} trackName={titleName} customName={customName} config={headConfig}
                   selected={selectedTrackId === trackId}
-                  onSelect={() => setSelectedTrackId(trackId)}
-                  onStartReorder={(event) => startTrackHeaderReorder(event, trackId)}
+                  onSelect={cbs.onSelect}
+                  onStartReorder={cbs.onStartReorder}
                   isReorderSource={trackReorderDrag?.sourceId === trackId}
                   canMoveUp={reorderPlan.canMoveUp}
                   canMoveDown={reorderPlan.canMoveDown}
-                  onMoveUp={() => {
-                    if (reorderPlan.moveUpOrder !== null) commands.updateTrack(trackId, { order: reorderPlan.moveUpOrder });
-                  }}
-                  onMoveDown={() => {
-                    if (reorderPlan.moveDownOrder !== null) commands.updateTrack(trackId, { order: reorderPlan.moveDownOrder });
-                  }}
-                  onOpenContextMenu={(x, y) => openTrackContextMenu({ trackId, x, y, frame: playheadRef.current })}
+                  onMoveUp={cbs.onMoveUp}
+                  onMoveDown={cbs.onMoveDown}
+                  onOpenContextMenu={cbs.onOpenContextMenu}
 
 
 
                   deleteBlockedReason={deletePlan.blockedReason}
-                  onDelete={() => {
-                    if (deletePlan.requiresConfirmation
-                      && !window.confirm(t('删除轨道会同时删除其中的片段、字幕和转场，确认继续吗？'))) return;
-                    if (deletePlan.actions.length) commands.batch(deletePlan.actions, t('删除轨道'));
-                  }}
+                  onDelete={cbs.onDelete}
   
                   menuElevated={captionMenu?.id === trackId || duckMenu?.id === trackId}
                   width={HEADER_W} commands={commands}
-                  onToggleCaptions={() => toggleCaptions(trackId)}
+                  onToggleCaptions={cbs.onToggleCaptions}
                   // Both menus are attached with trigger buttons, top clamping margin = maximum menu height + margin (captions 420, dodge ≈ 300);
                   // When the caption menu is clipped to the left, space should be reserved for the translation submenu that pops to the right (212+4+128)
-                  onToggleCaptionMenu={(rect) => {
-                    if (captionMenu?.id === trackId) closeTrackDrillMenu();
-                    else openCaptionTrackMenu(trackId, rect);
-                  }}
+                  onToggleCaptionMenu={cbs.onToggleCaptionMenu}
   
-                  onToggleDuckMenu={(rect) => {
-                    if (duckMenu?.id === trackId) closeTrackDrillMenu();
-                    else openDuckTrackMenu(trackId, rect);
-                  }}
+                  onToggleDuckMenu={cbs.onToggleDuckMenu}
   
                   duckMenuPos={duckMenu?.id === trackId ? duckMenu : null}
-                  onCloseDuckMenu={closeTrackDrillMenu}
-                  onBackDuckMenu={backFromTrackDrillMenu}
+                  onCloseDuckMenu={stableCloseTrackDrillMenu}
+                  onBackDuckMenu={stableBackFromTrackDrillMenu}
                   rowHeight={currentRowHeight}
-                  onResizeHeight={(height) => setTrackHeight(trackId, height)}
-                  onResetHeight={() => setTrackHeight(trackId, null)}
+                  onResizeHeight={cbs.onResizeHeight}
+                  onResetHeight={cbs.onResetHeight}
                   canSetDefaultImport={canSetDefaultImport}
                   isDefaultImport={isDefaultImport}
-                  onSetDefaultImport={() => setDefaultImportTrack(trackId, meta.kind)}
+                  onSetDefaultImport={cbs.onSetDefaultImport}
                 >
                   {captionMenu?.id === trackId && (
                     <CaptionStyleMenu
                       state={state} commands={commands} trackId={trackId} pos={captionMenu}
-                      error={captionError} onError={setCaptionError} onClose={closeTrackDrillMenu}
-                      onBack={backFromTrackDrillMenu}
+                      error={captionError} onError={setCaptionError} onClose={stableCloseTrackDrillMenu}
+                      onBack={stableBackFromTrackDrillMenu}
                     />
                   )}
                 </TrackHead>
-                {meta.kind === 'caption' ? <CaptionTrackLane state={state} captions={trackCaptions} trackId={trackId}
+                {meta.kind === 'caption' ? <CaptionTrackLane state={captionLaneState} captions={trackCaptions} trackId={trackId}
                   playheadFrame={playheadRef.current} px={px} rowHeight={rowHeightOf(trackId)} locked={locked} hidden={hidden} snapping={snapping} visibleWindow={visibleWindow}
-                  editMode={editMode} pickMode={pickMode} onStartMarquee={pointer.startMarquee}
+                  editMode={editMode} pickMode={pickMode} onStartMarquee={pointer.actions.startMarquee}
                   trackFromClientY={trackFromClientY}
-                  selectedCaptions={selectedCaptions} selectedItemIds={selectedIdsOf(state)}
+                  selectedCaptions={selectedCaptions}
+                  selectedItemIds={selectedCaptions.length > 0 ? selectedIds : EMPTY_SELECTED_ITEM_IDS}
+                  getSelectedItemIds={getSelectedItemIds}
                   selectionMovePreview={activeSelectionMovePreview}
                   onSelectCaption={onSelectCaption}
                   onActivateCaptionWorkspace={props.onActivateCaptionWorkspace}
                   onSelectionMovePreview={setCaptionSelectionMovePreview}
-                  onLiveCaptionsPreview={props.onLiveCaptionPreview ? (patch) => props.onLiveCaptionPreview?.(patch ? { kind: 'patch', source: 'timeline', trackId, patch } : null) : undefined}
-                  onLiveSelectionMovePreview={props.onLiveCaptionPreview ? (preview) => props.onLiveCaptionPreview?.(preview ? { kind: 'selectionMove', source: 'timeline', preview } : null) : undefined}
+                  onLiveCaptionsPreview={hasLiveCaptionPreview ? cbs.onCaptionLivePreview : undefined}
+                  onLiveSelectionMovePreview={hasLiveCaptionPreview ? cbs.onCaptionLiveSelectionMovePreview : undefined}
                   onMoveTimelineSelection={commitTimelineSelectionMove}
-                  onUpdate={(patch) => commands.updateCaptions(patch, trackId)}
-                  onMove={(move) => moveCaptionCue(trackId, move)}
+                  onUpdate={cbs.onCaptionUpdate}
+                  onMove={cbs.onCaptionMove}
                   onDropExternalFiles={onDropExternalFiles}
                   frameFromClientX={frameFromClientX}
-                  onTrackContextMenu={(menu) => {
-                    setCtxMenu(null);
-                    setCaptionMenu(null);
-                    setDuckMenu(null);
-                    setTrackMenu(menu);
-  
-                  }}
-                  onCopyCue={() => { copyCaptionSelections(); }}
+                  onTrackContextMenu={cbs.onCaptionTrackContextMenu}
+                  onCopyCue={cbs.onCaptionCopyCue}
                   onPasteCue={pasteCaptionClipboard}
-                  onDelete={(laneId, index) => trackCaptions && commands.updateCaptions(removeManualCue(trackCaptions, laneId, index), trackId)} /> : <TrackLane
-                  trackId={trackId} indexes={indexes} attachmentFeedback={attachmentFeedback} state={state} commands={commands} pointer={pointer}
+                  onDelete={cbs.onCaptionDelete} /> : <TrackLane
+                  trackId={trackId} indexes={indexes} attachmentFeedback={attachmentFeedback} state={state} commands={commands}
+                  drag={activeDragTrackIds?.has(trackId) ? drag : null}
+                  dragSelectionItemIds={activeDragTrackIds?.has(trackId) ? dragSelectionIdSet : EMPTY_TRACK_SELECTION_IDS}
+                  penDrag={penDragTrackId === trackId ? pointer.penDrag : null}
+                  pointerActions={pointer.actions}
                   editMode={editMode} pickMode={pickMode} locked={locked} hidden={hidden} muted={config.muted ?? false}
                   px={px} rowHeight={currentRowHeight} trackTopOffsets={trackTopOffsets} visibleWindow={visibleWindow}
                   pinnedItemIds={pinnedItemIds}
@@ -448,8 +605,8 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                   frameFromClientX={frameFromClientX} onContextMenu={openClipContextMenu}
                   onTransitionContextMenu={openTransitionContextMenu}
                   onTrackContextMenu={openTrackContextMenu}
-                  onSelectTrack={() => setSelectedTrackId(trackId)}
-                  onClearTrackSelection={() => setSelectedTrackId(null)}
+                  onSelectTrack={setSelectedTrackId}
+                  onClearTrackSelection={clearSelectedTrack}
                   scrollRef={scrollRef}
                 />}
               </div>
@@ -567,28 +724,20 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
       </div>
 
       {/* rubber-band selection rect (client/fixed so it tracks the pointer while scrolling) */}
-      {marquee && (() => {
-        const left = Math.min(marquee.x0, marquee.x1);
-        const top = Math.min(marquee.y0, marquee.y1);
-        const w = Math.abs(marquee.x1 - marquee.x0);
-        const h = Math.abs(marquee.y1 - marquee.y0);
-        if (w < 2 && h < 2) return null;
-        return (
-          <div
-            aria-hidden
-            style={{
-              position: 'fixed',
-              left, top, width: w, height: h,
-              border: '1px solid rgba(120, 170, 255, 0.95)',
-              background: 'rgba(80, 140, 255, 0.16)',
-              borderRadius: 2,
-              pointerEvents: 'none',
-              zIndex: 80,
-              boxSizing: 'border-box',
-            }}
-          />
-        );
-      })()}
+      <div
+        ref={marqueeBoxRef}
+        aria-hidden
+        style={{
+          display: 'none',
+          position: 'fixed',
+          border: '1px solid rgba(120, 170, 255, 0.95)',
+          background: 'rgba(80, 140, 255, 0.16)',
+          borderRadius: 2,
+          pointerEvents: 'none',
+          zIndex: 80,
+          boxSizing: 'border-box',
+        }}
+      />
 
       <input
         ref={relinkInputRef}

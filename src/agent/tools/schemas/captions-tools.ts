@@ -13,7 +13,7 @@ const CAPTION_ACTIONS = [
 export const CAPTIONS_TOOL_SCHEMAS: AgentToolSchema[] = [
   {
     name: 'read_captions',
-    description: "Read one caption track's state and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track.",
+    description: "Read one caption track's state, current effective `style`, `styleOverride`, `layout`, and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track with its current style and layout.",
     input_schema: { type: 'object', properties: {
       captionTrackId: { type: 'string', description: 'Caption track alias (C1/C2) or stable id. Defaults to C1.' },
       list: { type: 'boolean', description: 'List caption tracks instead of reading resolved pages.' },

@@ -21,10 +21,39 @@
     },
     {
       "name": "read_timeline",
-      "description": "Read the current timeline: fps and every clip, including canonical media linkage (sourceAssetId, resolvedSourceAssetId, linkStatus), exact source window (srcInFrame, sourceStartFrame, sourceDurationInFrames, sourceEndFrameExclusive), and editable state (keyframes, transform, filters, volume, fades). Call this first to see current state before editing.",
+      "description": "Read the current timeline: summary (timelineId, fps, width, height, totalFrames, durationSeconds, totalItemCount), tracks (with clipCount/locked/hidden/muted), and clips (including canonical media linkage, source window, transform, mask, filters, keyframes, volume, fades). Supports optional trackId/track, fromFrame/toFrame, fromSeconds/toSeconds, or summaryOnly=true filters.",
       "input_schema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "trackId": {
+            "type": "string",
+            "description": "Optional track alias (e.g. V1, V2, A1) or stable track id to filter clips."
+          },
+          "track": {
+            "type": "string",
+            "description": "Alias for trackId."
+          },
+          "fromFrame": {
+            "type": "number",
+            "description": "Optional start frame (inclusive overlap filter)."
+          },
+          "toFrame": {
+            "type": "number",
+            "description": "Optional end frame (exclusive overlap filter)."
+          },
+          "fromSeconds": {
+            "type": "number",
+            "description": "Optional start timestamp in seconds (converted via fps)."
+          },
+          "toSeconds": {
+            "type": "number",
+            "description": "Optional end timestamp in seconds (converted via fps)."
+          },
+          "summaryOnly": {
+            "type": "boolean",
+            "description": "When true, return timeline dimensions, totalFrames, durationSeconds, and track clip counts with empty items[]."
+          }
+        }
       }
     },
     {
@@ -645,7 +674,7 @@
     },
     {
       "name": "manage_timelines",
-      "description": "Manage project timelines (sequences): list/create/duplicate/switch/update/delete, insert one timeline as a nested sequence instance in the active timeline, or pack_compound / unpack_compound (group clips into an editable compound clip or expand one level back to tracks). Nested instances reference the child timeline without copying it and reject missing/cyclic references.",
+      "description": "Manage project timelines (sequences): list/create/duplicate/switch/update/delete, insert one timeline as a nested sequence instance in the active timeline, pack_compound / unpack_compound, or import_from_project (import a sequence and its deduplicated assets from another independent chapter project into this project and optionally insert it onto the active timeline as a compound sequence clip). Nested instances reference the child timeline without copying it and reject missing/cyclic references.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -660,9 +689,22 @@
               "delete",
               "insert",
               "pack_compound",
-              "unpack_compound"
+              "unpack_compound",
+              "import_from_project"
             ],
             "description": "What to do."
+          },
+          "sourceProjectId": {
+            "type": "string",
+            "description": "import_from_project: source chapter project id (or unique prefix)."
+          },
+          "sourceTimelineId": {
+            "type": "string",
+            "description": "import_from_project: optional timeline id/prefix/name inside sourceProjectId (defaults to its active timeline)."
+          },
+          "insertIntoActive": {
+            "type": "boolean",
+            "description": "import_from_project: also insert the imported sequence onto the active timeline as a compound clip (default true)."
           },
           "timelineId": {
             "type": "string",
@@ -786,12 +828,53 @@
               "update",
               "delete",
               "tighten",
-              "reorder_items"
-            ]
+              "reorder_items",
+              "add",
+              "rename"
+            ],
+            "description": "Action to perform (add aliases create; rename aliases update)."
           },
           "json": {
             "type": "string",
-            "description": "JSON for create/update, or for reorder_items: {\"itemIds\":[\"id1\",\"id2\",…]} (aliases orderedIds)."
+            "description": "JSON for create/update, or for reorder_items: {\"itemIds\":[\"id1\",\"id2\",…]} (aliases orderedIds). Top-level trackType/kind/name/count/hidden/muted/locked are also accepted for create/update."
+          },
+          "trackType": {
+            "type": "string",
+            "enum": [
+              "video",
+              "audio",
+              "caption"
+            ],
+            "description": "create/add: track type shortcut when json is omitted."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "video",
+              "audio",
+              "caption"
+            ],
+            "description": "Alias for trackType."
+          },
+          "name": {
+            "type": "string",
+            "description": "create/update/rename: track display name shortcut."
+          },
+          "count": {
+            "type": "number",
+            "description": "create: number of tracks to create (default 1)."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "update: hide/show track."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "update: mute/unmute track."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "update: lock/unlock track."
           },
           "trackId": {
             "type": "string",
@@ -1548,7 +1631,7 @@
     },
     {
       "name": "read_captions",
-      "description": "Read one caption track's state and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track.",
+      "description": "Read one caption track's state, current effective `style`, `styleOverride`, `layout`, and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track with its current style and layout.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -3809,10 +3892,39 @@
   "ask": [
     {
       "name": "read_timeline",
-      "description": "Read the current timeline: fps and every clip, including canonical media linkage (sourceAssetId, resolvedSourceAssetId, linkStatus), exact source window (srcInFrame, sourceStartFrame, sourceDurationInFrames, sourceEndFrameExclusive), and editable state (keyframes, transform, filters, volume, fades). Call this first to see current state before editing.",
+      "description": "Read the current timeline: summary (timelineId, fps, width, height, totalFrames, durationSeconds, totalItemCount), tracks (with clipCount/locked/hidden/muted), and clips (including canonical media linkage, source window, transform, mask, filters, keyframes, volume, fades). Supports optional trackId/track, fromFrame/toFrame, fromSeconds/toSeconds, or summaryOnly=true filters.",
       "input_schema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "trackId": {
+            "type": "string",
+            "description": "Optional track alias (e.g. V1, V2, A1) or stable track id to filter clips."
+          },
+          "track": {
+            "type": "string",
+            "description": "Alias for trackId."
+          },
+          "fromFrame": {
+            "type": "number",
+            "description": "Optional start frame (inclusive overlap filter)."
+          },
+          "toFrame": {
+            "type": "number",
+            "description": "Optional end frame (exclusive overlap filter)."
+          },
+          "fromSeconds": {
+            "type": "number",
+            "description": "Optional start timestamp in seconds (converted via fps)."
+          },
+          "toSeconds": {
+            "type": "number",
+            "description": "Optional end timestamp in seconds (converted via fps)."
+          },
+          "summaryOnly": {
+            "type": "boolean",
+            "description": "When true, return timeline dimensions, totalFrames, durationSeconds, and track clip counts with empty items[]."
+          }
+        }
       }
     },
     {
@@ -4171,7 +4283,7 @@
     },
     {
       "name": "read_captions",
-      "description": "Read one caption track's state and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track.",
+      "description": "Read one caption track's state, current effective `style`, `styleOverride`, `layout`, and resolved pages (plus `manualCues` with `{cueId, laneId, index, text, startMs, endMs}` when manual caption lanes exist). Pass captionTrackId as C1/C2 or a stable id; omit it for C1. Use list=true to discover every caption track with its current style and layout.",
       "input_schema": {
         "type": "object",
         "properties": {

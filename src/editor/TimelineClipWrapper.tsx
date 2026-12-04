@@ -8,13 +8,15 @@ import { ClipMaskSurface } from './ClipMaskSurface';
 import { LayerEffectsSurface } from './LayerEffectsSurface';
 import { hasActiveLayerEffects } from './layerStyling';
 import { CameraRigBlendHandledContext } from './CameraRiggedSurface';
+import { useLiveTransformedItem } from './LiveItemTransformContext';
 
-export function ClipWrapper({ item, frameOffset = 0, hiddenByCaptions = false, children }: {
+export function ClipWrapper({ item: rawItem, frameOffset = 0, hiddenByCaptions = false, children }: {
   item: TimelineItem;
   frameOffset?: number;
   hiddenByCaptions?: boolean;
   children: (borderRadius: number) => ReactNode;
 }) {
+  const item = useLiveTransformedItem(rawItem);
   const frame = useCurrentFrame() + frameOffset;
   const { width, height } = useVideoConfig();
   const appearance = appearanceAt(item, frame, hiddenByCaptions, { width, height });

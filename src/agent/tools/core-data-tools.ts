@@ -2,7 +2,9 @@ import type { AgentContext } from '../context';
 import { prepareTextPropPatch, validateTextClipProps } from '../../editor/textStyles';
 import {
   ASPECT_PRESETS,
+  captionsOnTrack,
   resolveTrackId,
+  timelineDuration,
   timelineTrackIds,
   trackAlias,
   trackKind,
@@ -30,17 +32,80 @@ function findItem(ctx: AgentContext, itemId: unknown) {
   return ctx.getState().items.find((item) => item.id === id || item.id.startsWith(id)) ?? null;
 }
 
-function readTimeline(ctx: AgentContext): unknown {
+function readTimeline(args: Args, ctx: AgentContext): unknown {
   const state = ctx.getState();
+  const doc = ctx.getDoc();
+  const fps = state.fps || 30;
+  const totalFrames = timelineDuration(state);
+  const durationSeconds = Math.round((totalFrames / fps) * 1000) / 1000;
+
+  const rawTrack = args.trackId ?? args.track;
+  let filterTrackId: string | null = null;
+  if (rawTrack !== undefined && rawTrack !== null && String(rawTrack).trim() !== '') {
+    filterTrackId = resolveTrackId(state, rawTrack);
+    if (!filterTrackId) return { error: `no track ${String(rawTrack)}` };
+  }
+
+  const fromFrameArg = typeof args.fromFrame === 'number' && Number.isFinite(args.fromFrame)
+    ? Math.max(0, Math.round(args.fromFrame))
+    : typeof args.fromSeconds === 'number' && Number.isFinite(args.fromSeconds)
+      ? Math.max(0, Math.round(args.fromSeconds * fps))
+      : null;
+  const toFrameArg = typeof args.toFrame === 'number' && Number.isFinite(args.toFrame)
+    ? Math.max(0, Math.round(args.toFrame))
+    : typeof args.toSeconds === 'number' && Number.isFinite(args.toSeconds)
+      ? Math.max(0, Math.round(args.toSeconds * fps))
+      : null;
+  const summaryOnly = args.summaryOnly === true;
+  const hasFilter = summaryOnly || filterTrackId !== null || fromFrameArg !== null || toFrameArg !== null;
+
+  const filteredItems = summaryOnly
+    ? []
+    : state.items.filter((item) => {
+        if (filterTrackId && item.track !== filterTrackId) return false;
+        const itemEnd = item.startFrame + item.durationInFrames;
+        if (fromFrameArg !== null && itemEnd <= fromFrameArg) return false;
+        if (toFrameArg !== null && item.startFrame >= toFrameArg) return false;
+        return true;
+      });
+  const keptItemIds = new Set(filteredItems.map((item) => item.id));
+  const filteredTransitions = summaryOnly
+    ? []
+    : (state.transitions ?? []).filter((transition) => {
+        if (filterTrackId && transition.trackId !== filterTrackId) return false;
+        if (hasFilter && !keptItemIds.has(transition.incomingItemId) && !keptItemIds.has(transition.outgoingItemId)) {
+          return false;
+        }
+        return true;
+      });
+
   return {
+    timelineId: doc.activeTimelineId,
     fps: state.fps,
-    tracks: timelineTrackIds(state).map((id) => ({
-      id,
-      alias: trackAlias(state, id),
-      trackType: trackKind(state, id),
-    })),
-    items: state.items.map((item) => ({
-      ...projectTimelineItem(item, state, ctx.getDoc().assets),
+    width: state.width,
+    height: state.height,
+    totalFrames,
+    durationSeconds,
+    totalItemCount: state.items.length,
+    captionsHidden: state.captionsHidden === true,
+    ...(hasFilter ? { filtered: true, returnedItemCount: filteredItems.length } : {}),
+    ...(summaryOnly ? { summaryOnly: true } : {}),
+    tracks: timelineTrackIds(state).map((id) => {
+      const config = state.tracks?.[id] ?? {};
+      const kind = trackKind(state, id);
+      return {
+        id,
+        alias: trackAlias(state, id),
+        trackType: kind,
+        name: config.name ?? null,
+        locked: config.locked ?? false,
+        hidden: kind === 'caption' ? !captionsOnTrack(state, id)?.enabled : (config.hidden ?? false),
+        muted: config.muted ?? false,
+        clipCount: state.items.filter((item) => item.track === id).length,
+      };
+    }),
+    items: filteredItems.map((item) => ({
+      ...projectTimelineItem(item, state, doc.assets),
       props: item.props,
       zoom: item.zoom ?? null,
       effects: (item.effects ?? []).map((effect) => ({
@@ -49,7 +114,7 @@ function readTimeline(ctx: AgentContext): unknown {
         overrides: effect.overrides ?? {},
       })),
     })),
-    transitions: (state.transitions ?? []).map((transition) => ({
+    transitions: filteredTransitions.map((transition) => ({
       id: transition.id,
       type: transition.type,
       assetId: `builtin:tr-${transition.type}`,
@@ -138,7 +203,7 @@ function mutateProject(name: string, args: Args, ctx: AgentContext): unknown {
 }
 
 export function execCoreDataTool(name: string, args: Args, ctx: AgentContext): unknown | undefined {
-  if (name === 'read_timeline') return readTimeline(ctx);
+  if (name === 'read_timeline') return readTimeline(args, ctx);
   if (name === 'clear_timeline' || name === 'set_aspect_ratio') return mutateProject(name, args, ctx);
   if ([
     'update_item_props',

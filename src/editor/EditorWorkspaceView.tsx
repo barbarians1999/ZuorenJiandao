@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { setPlaybackBusy } from '../media/playbackActivity';
 import { theme } from '../theme';
 import { TopBar } from '../components/TopBar';
@@ -8,7 +8,7 @@ import { PreviewPanel } from '../components/PreviewPanel';
 import { InspectorPanel } from '../components/InspectorPanel';
 import { PreviewWorkspace } from '../components/preview/PreviewWorkspace';
 import type { TextWorkspacePage } from '../library/TextWorkspace';
-import { captionSelectionKey, type CaptionSelectionRef } from '../captions/captionSelection';
+import { captionSelectionKey, type CaptionSelectOptions, type CaptionSelectionRef } from '../captions/captionSelection';
 import { Timeline } from '../components/timeline/Timeline';
 import { TimelineTabs } from '../components/timeline/TimelineTabs';
 import { Divider } from '../components/Divider';
@@ -94,11 +94,13 @@ function useRightPanelRouting(props: EditorWorkspaceViewProps) {
     setMode('text');
     setPage('字幕');
   }, [captionActivationRequest?.nonce, workspaceIdentity]);
-  const activateCaption = (selection: CaptionSelectionRef) => {
+  const workspaceIdentityRef = useRef(workspaceIdentity);
+  workspaceIdentityRef.current = workspaceIdentity;
+  const activateCaption = useCallback((selection: CaptionSelectionRef) => {
     setPage('字幕');
     setMode('text');
-    setCaptionActivationRequest({ selection, nonce: ++activationNonce.current, identity: workspaceIdentity });
-  };
+    setCaptionActivationRequest({ selection, nonce: ++activationNonce.current, identity: workspaceIdentityRef.current });
+  }, []);
   return { mode, setMode, page, setPage, pasteRequest, captionActivationRequest, activateCaption };
 }
 
@@ -116,19 +118,16 @@ function renderLibrary(props: EditorWorkspaceViewProps, rightPanel: ReturnType<t
   );
 }
 
-function renderPreview(props: EditorWorkspaceViewProps, rightPanel: ReturnType<typeof useRightPanelRouting>, timelineScrubbing: boolean) {
+function renderPreview(
+  props: EditorWorkspaceViewProps,
+  rightPanel: ReturnType<typeof useRightPanelRouting>,
+  timelineScrubbing: boolean,
+  onPreviewSelectCaption?: (selection: CaptionSelectionRef | null) => void,
+) {
   const previewProps: ComponentProps<typeof PreviewPanel> = {
     ...props.previewPanel,
     timelineScrubbing,
-    onSelectCaption: props.previewPanel.onSelectCaption
-      ? (selection) => {
-          props.previewPanel.onSelectCaption?.(selection);
-          if (selection) {
-            rightPanel.setPage('字幕');
-            rightPanel.setMode('text');
-          }
-        }
-      : undefined,
+    onSelectCaption: onPreviewSelectCaption,
   };
   return (
     <div className="cc-editor-preview-column" style={{ gridColumn: 3, gridRow: 2 }}>
@@ -144,8 +143,15 @@ function renderPreview(props: EditorWorkspaceViewProps, rightPanel: ReturnType<t
   );
 }
 
-function renderTimeline(props: EditorWorkspaceViewProps, rightPanel: ReturnType<typeof useRightPanelRouting>, onScrubActiveChange: (active: boolean) => void) {
-  const openCaptions = () => { rightPanel.setPage('字幕'); rightPanel.setMode('text'); };
+function renderTimeline(
+  props: EditorWorkspaceViewProps,
+  rightPanel: ReturnType<typeof useRightPanelRouting>,
+  handlers: {
+    onScrubActiveChange: (active: boolean) => void;
+    onSelectCaption: (selection: CaptionSelectionRef | null, options?: CaptionSelectOptions) => void;
+    onMarqueeCaptionSelect: (selections: CaptionSelectionRef[], options: { additive: boolean; preserveWithItems: boolean }) => void;
+  },
+) {
   const review = props.timeline.state.legacyTimingReview;
   const affectedItems = review?.required
     ? props.timeline.state.items
@@ -176,17 +182,11 @@ function renderTimeline(props: EditorWorkspaceViewProps, rightPanel: ReturnType<
           </div>
         </div>
       )}
-      <Timeline {...props.timeline} onScrubActiveChange={(active) => {
-        if (active && props.previewPanel.previewAsset) props.previewPanel.onClosePreviewAsset?.();
-        onScrubActiveChange(active);
-      }}
-        headerLeading={<TimelineTabs {...props.timelineTabs} />} onSelectCaption={(selection, options) => {
-        props.timeline.onSelectCaption?.(selection, options);
-        if (selection) openCaptions();
-      }} onMarqueeCaptionSelect={(selections, options) => {
-        props.timeline.onMarqueeCaptionSelect?.(selections, options);
-        if (selections.length) rightPanel.activateCaption(selections.at(-1)!);
-      }} onActivateCaptionWorkspace={rightPanel.activateCaption} />
+      <Timeline {...props.timeline} onScrubActiveChange={handlers.onScrubActiveChange}
+        headerLeading={<TimelineTabs {...props.timelineTabs} />}
+        onSelectCaption={handlers.onSelectCaption}
+        onMarqueeCaptionSelect={handlers.onMarqueeCaptionSelect}
+        onActivateCaptionWorkspace={rightPanel.activateCaption} />
     </div>
   );
 }
@@ -199,6 +199,38 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     setPlaybackBusy({ scrubbing: timelineScrubbing });
   }, [timelineScrubbing]);
   useEffect(() => () => setPlaybackBusy({ scrubbing: false }), []);
+  const previewSelectCaptionRef = useRef(props.previewPanel.onSelectCaption);
+  previewSelectCaptionRef.current = props.previewPanel.onSelectCaption;
+  const stablePreviewSelectCaption = useCallback((selection: CaptionSelectionRef | null) => {
+    previewSelectCaptionRef.current?.(selection);
+    if (selection) {
+      rightPanel.setPage('字幕');
+      rightPanel.setMode('text');
+    }
+  }, [rightPanel.setMode, rightPanel.setPage]);
+  const timelineSelectCaptionRef = useRef(props.timeline.onSelectCaption);
+  timelineSelectCaptionRef.current = props.timeline.onSelectCaption;
+  const timelineMarqueeCaptionSelectRef = useRef(props.timeline.onMarqueeCaptionSelect);
+  timelineMarqueeCaptionSelectRef.current = props.timeline.onMarqueeCaptionSelect;
+  const previewAssetOpenRef = useRef(Boolean(props.previewPanel.previewAsset));
+  previewAssetOpenRef.current = Boolean(props.previewPanel.previewAsset);
+  const onClosePreviewAssetRef = useRef(props.previewPanel.onClosePreviewAsset);
+  onClosePreviewAssetRef.current = props.previewPanel.onClosePreviewAsset;
+  const stableTimelineScrubActiveChange = useCallback((active: boolean) => {
+    if (active && previewAssetOpenRef.current) onClosePreviewAssetRef.current?.();
+    setTimelineScrubbing(active);
+  }, []);
+  const stableTimelineSelectCaption = useCallback((selection: CaptionSelectionRef | null, options?: CaptionSelectOptions) => {
+    timelineSelectCaptionRef.current?.(selection, options);
+    if (selection) {
+      rightPanel.setPage('字幕');
+      rightPanel.setMode('text');
+    }
+  }, [rightPanel.setMode, rightPanel.setPage]);
+  const stableTimelineMarqueeCaptionSelect = useCallback((selections: CaptionSelectionRef[], options: { additive: boolean; preserveWithItems: boolean }) => {
+    timelineMarqueeCaptionSelectRef.current?.(selections, options);
+    if (selections.length) rightPanel.activateCaption(selections.at(-1)!);
+  }, [rightPanel.activateCaption]);
   const content = (
     <div
       className="cc-editor-shell"
@@ -227,11 +259,15 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
       <div style={{ gridColumn: 2, gridRow: 2, position: 'relative', zIndex: 25 }}>
         <Divider ariaValue={props.librarySize} ariaValueLabel="媒体库宽度" onResize={props.onResizeLibrary} onResizeStart={props.onResizeLibraryStart} onResizeCancel={props.onResizeLibraryCancel} onReset={props.onResetLibrarySize} />
       </div>
-      {renderPreview(props, rightPanel, timelineScrubbing)}
+      {renderPreview(props, rightPanel, timelineScrubbing, props.previewPanel.onSelectCaption ? stablePreviewSelectCaption : undefined)}
       <div style={{ gridColumn: '1 / -1', gridRow: 3, position: 'relative', zIndex: 25 }}>
         <Divider orientation="horizontal" ariaValue={props.timelineSize} ariaValueLabel="时间线高度" onResize={props.onResizeTimeline} onResizeStart={props.onResizeTimelineStart} onResizeCancel={props.onResizeTimelineCancel} onReset={props.onResetTimelineSize} />
       </div>
-      {renderTimeline(props, rightPanel, setTimelineScrubbing)}
+      {renderTimeline(props, rightPanel, {
+        onScrubActiveChange: stableTimelineScrubActiveChange,
+        onSelectCaption: stableTimelineSelectCaption,
+        onMarqueeCaptionSelect: stableTimelineMarqueeCaptionSelect,
+      })}
       <AppToastHost />
     </div>
   );

@@ -420,7 +420,7 @@ export function buildCommands(
         const item = asset.kind === 'motion-graphic'
           ? {
               id: uid('item'),
-              track: pickTrack(at?.track, 'video', undefined, 'motion-graphic'),
+              track: pickTrack(at?.track, 'video', undefined, 'motion-graphic', at?.strictTrack === true),
               durationInFrames: sourceRange?.durationInFrames ?? asset.durationInFrames,
               kind: 'motion-graphic' as const,
               templateId: asset.id,
@@ -435,7 +435,7 @@ export function buildCommands(
             }
           : {
               id: uid('item'),
-              track: pickTrack(at?.track, asset.kind === 'audio' ? 'audio' : 'video', undefined, asset.kind),
+              track: pickTrack(at?.track, asset.kind === 'audio' ? 'audio' : 'video', undefined, asset.kind, at?.strictTrack === true),
               durationInFrames: sourceRange?.durationInFrames ?? asset.durationInFrames,
               kind: asset.kind as Exclude<typeof asset.kind, 'motion-graphic'>,
               sourceAssetId: asset.id,

@@ -37,12 +37,14 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
   },
   {
     name: 'delete_project',
-    description: 'Delete an OpenChatCut project (soft-delete to trash by default, or pass permanent=true to permanently purge the project document, versions, and chat history).',
+    description: 'Delete an OpenChatCut project (soft-delete to trash by default, or pass permanent=true to permanently purge the project document, versions, and chat history). Blocked if an active edit session occupies the project.',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string', description: 'Project id or unique prefix from list_projects.' },
         permanent: { type: 'boolean', description: 'When true, permanently purge the project from disk/database instead of soft-deleting (default false).' },
+        expectedName: { type: 'string', description: 'Optional safety check: must match the target project name or deletion is rejected.' },
+        force: { type: 'boolean', description: 'Allow permanent deletion even when the project is open in an idle editor window (still blocked while an active edit session is running).' },
       },
       required: ['projectId'],
     },
@@ -90,13 +92,14 @@ export const MCP_CONTROL_TOOLS: Tool[] = [
   },
   {
     name: 'target_project',
-    description: 'Bind or switch this MCP transport to a live browser editor, or to an existing stored project through the offline fallback.',
+    description: 'Bind or switch this MCP transport to a live browser editor, or to an existing stored project through the offline fallback (pass readOnly=true for a lockless read-only mount that never conflicts with active writers).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
         editorBaseUrl: { type: 'string' },
         openInEditor: { type: 'boolean', description: 'When a Dashboard window is connected and this project is not yet open in an editor, automatically open it in the editor window (default true when Dashboard is open; set false to force background offline mount).' },
+        readOnly: { type: 'boolean', description: 'Mount the stored project in lockless read-only mode (supports read_timeline, read_captions, view_timeline_frames, read_project without acquiring or blocking any write lock).' },
       },
       required: ['projectId'],
     },

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { filmstripDrawPlan } from './filmstripLayout.ts';
+import { filmstripCompositeDrawPlan, filmstripDrawPlan, planFilmstripSegments } from './filmstripLayout.ts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
@@ -79,6 +79,210 @@ assert.ok(frozenTail.some((tile) => tile.x + tile.width > 0), 'frozen tail remai
 assert.ok(frozenTail.every((tile) => tile.frameIndex === 11), 'frozen tail reuses the last sampled source frame');
 
 console.log('Filmstrip layout checks passed.');
+
+// Hengshui 3 regression: long 20-minute source split into clips must never display out-of-range
+// overview samples (e.g. 93.85s deleted frame inside a 78.03s..91.84s clip).
+{
+  const durationMs = 1_201_333;
+  const fps = 30;
+  const overviewFrames = 32;
+  const cellWidth = 170;
+  const cellHeight = 96;
+  const clip3StartFrame = 78.03 * fps;
+  const clip3Dur = 452;
+  const clip3Rate = 0.9163716814159292;
+  const clip3EndFrame = clip3StartFrame + clip3Dur * clip3Rate; // ~91.84s
+  const widthPx = 452 * 0.4;
+  const heightPx = 30;
+
+  const overviewOnlyTiles = filmstripCompositeDrawPlan({
+    durationMs,
+    fps,
+    px: 0.4,
+    srcInFrame: clip3StartFrame,
+    durationInFrames: clip3Dur,
+    playbackRate: clip3Rate,
+    widthPx,
+    heightPx,
+    clipSrcStartFrame: clip3StartFrame,
+    clipSrcEndFrame: clip3EndFrame,
+    strips: [{
+      stripIndex: 0,
+      stripStartMs: 0,
+      stripEndMs: durationMs,
+      frameCount: overviewFrames,
+      cellWidth,
+      cellHeight,
+    }],
+  });
+  assert.equal(overviewOnlyTiles.length, 0, 'overview strip with no in-range sample must not draw deleted-scene frames');
+
+  const plannedSegments = planFilmstripSegments({
+    durationMs,
+    overviewFrameCount: overviewFrames,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 0.4,
+    playbackRate: clip3Rate,
+    heightPx,
+    clipSrcStartFrame: clip3StartFrame,
+    clipSrcEndFrame: clip3EndFrame,
+    visibleSrcStartFrame: clip3StartFrame,
+    visibleSrcEndFrame: clip3EndFrame,
+  });
+  assert.deepEqual(plannedSegments, [
+    { startMs: 64_000, endMs: 80_000, frameCount: 8 },
+    { startMs: 80_000, endMs: 96_000, frameCount: 8 },
+  ], 'Hengshui 3 clip [78.03s..91.84s] requests grid-aligned 16s chunks covering [64s..96s]');
+
+  const segTiles = filmstripCompositeDrawPlan({
+    durationMs,
+    fps,
+    px: 0.4,
+    srcInFrame: clip3StartFrame,
+    durationInFrames: clip3Dur,
+    playbackRate: clip3Rate,
+    widthPx,
+    heightPx,
+    clipSrcStartFrame: clip3StartFrame,
+    clipSrcEndFrame: clip3EndFrame,
+    strips: plannedSegments.map((seg, stripIndex) => ({
+      stripIndex,
+      stripStartMs: seg.startMs,
+      stripEndMs: seg.endMs,
+      frameCount: seg.frameCount,
+      cellWidth,
+      cellHeight,
+    })),
+  });
+  assert.ok(segTiles.length > 0, 'segment strips populate clip thumbnails');
+  assert.equal(segTiles[0]?.x, 0, 'composite tiles start flush at clip left edge');
+  assert.ok(
+    Math.abs(segTiles.at(-1)!.x + segTiles.at(-1)!.width - widthPx) < 0.01,
+    'composite tiles cover 100% of clip width',
+  );
+  for (const tile of segTiles) {
+    if (tile.stripIndex === 0) {
+      assert.equal(tile.frameIndex, 7, 'chunk [64s..80s] only permits frame 7 (79s) inside [78.03s..91.84s]');
+    } else {
+      assert.equal(tile.stripIndex, 1);
+      assert.ok(tile.frameIndex >= 0 && tile.frameIndex <= 5, 'chunk [80s..96s] excludes 93s/95s deleted frames');
+    }
+  }
+
+  // Short video fast-path returns [] detail segments.
+  const shortSegments = planFilmstripSegments({
+    durationMs: 60_000,
+    overviewFrameCount: 15,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 1,
+    playbackRate: 1,
+    heightPx,
+    clipSrcStartFrame: 0,
+    clipSrcEndFrame: 60 * fps,
+    visibleSrcStartFrame: 0,
+    visibleSrcEndFrame: 60 * fps,
+  });
+  assert.equal(shortSegments.length, 0, 'short media (<=4s/sample) stays on overview strip with zero extra requests');
+
+  // Ultra-zoomed-out full clip stays on overview strip (0 detail requests).
+  const ultraZoomedOut = planFilmstripSegments({
+    durationMs,
+    overviewFrameCount: overviewFrames,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 0.05,
+    playbackRate: 1,
+    heightPx,
+    clipSrcStartFrame: 0,
+    clipSrcEndFrame: 1200 * fps,
+    visibleSrcStartFrame: 0,
+    visibleSrcEndFrame: 1200 * fps,
+  });
+  assert.equal(ultraZoomedOut.length, 0, 'ultra-zoomed-out full clip reuses overview strip with zero detail requests');
+
+  // Zoomed-out long clip needing detail switches to coarse LOD and caps chunks <= 6.
+  const zoomedOutLong = planFilmstripSegments({
+    durationMs,
+    overviewFrameCount: overviewFrames,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 0.25,
+    playbackRate: 1,
+    heightPx,
+    clipSrcStartFrame: 0,
+    clipSrcEndFrame: 600 * fps,
+    visibleSrcStartFrame: 0,
+    visibleSrcEndFrame: 600 * fps,
+  });
+  assert.ok(zoomedOutLong.length > 0 && zoomedOutLong.length <= 6, `zoomed-out long clip caps segments <= 6 (got ${zoomedOutLong.length})`);
+
+  // Micro-clip falling between 2s grid samples (80.2s..80.6s, between 79s and 81s) gets a 1-frame midpoint segment.
+  const microSegments = planFilmstripSegments({
+    durationMs,
+    overviewFrameCount: overviewFrames,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 4,
+    playbackRate: 1,
+    heightPx,
+    clipSrcStartFrame: 80.2 * fps,
+    clipSrcEndFrame: 80.6 * fps,
+    visibleSrcStartFrame: 80.2 * fps,
+    visibleSrcEndFrame: 80.6 * fps,
+  });
+  assert.equal(microSegments.length, 1);
+  assert.equal(microSegments[0]?.frameCount, 1);
+  const microMidMs = (microSegments[0]!.startMs + microSegments[0]!.endMs) / 2;
+  assert.ok(microMidMs >= 80_200 && microMidMs <= 80_600, `micro-clip sample (${microMidMs}ms) lies strictly inside [80200..80600]`);
+
+  // Chunk boundary with zero in-range samples in left chunk ([79.5s..91.84s] has no sample in [64s..80s]).
+  const boundarySegments = planFilmstripSegments({
+    durationMs,
+    overviewFrameCount: overviewFrames,
+    cellWidth,
+    cellHeight,
+    fps,
+    px: 0.4,
+    playbackRate: 1,
+    heightPx,
+    clipSrcStartFrame: 79.5 * fps,
+    clipSrcEndFrame: 91.84 * fps,
+    visibleSrcStartFrame: 79.5 * fps,
+    visibleSrcEndFrame: 91.84 * fps,
+  });
+  assert.deepEqual(boundarySegments, [{ startMs: 80_000, endMs: 96_000, frameCount: 8 }], 'left chunk with zero in-range samples is excluded');
+  const boundaryWidth = (91.84 - 79.5) * fps * 0.4;
+  const boundaryTiles = filmstripCompositeDrawPlan({
+    durationMs,
+    fps,
+    px: 0.4,
+    srcInFrame: 79.5 * fps,
+    durationInFrames: (91.84 - 79.5) * fps,
+    playbackRate: 1,
+    widthPx: boundaryWidth,
+    heightPx,
+    clipSrcStartFrame: 79.5 * fps,
+    clipSrcEndFrame: 91.84 * fps,
+    strips: boundarySegments.map((seg, stripIndex) => ({
+      stripIndex,
+      stripStartMs: seg.startMs,
+      stripEndMs: seg.endMs,
+      frameCount: seg.frameCount,
+      cellWidth,
+      cellHeight,
+    })),
+  });
+  assert.equal(boundaryTiles[0]?.x, 0, 'right-chunk-only clip starts flush at x=0');
+  assert.ok(Math.abs(boundaryTiles.at(-1)!.x + boundaryTiles.at(-1)!.width - boundaryWidth) < 0.01);
+  console.log('Hengshui 3 regression & LOD filmstrip layout checks passed.');
+}
 
 // Video and detached audio share a src-keyed preview cache, including stripUrl.
 // Mock only that data hook; render the actual component and waveform functions.

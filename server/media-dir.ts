@@ -296,6 +296,11 @@ export async function serveDiskFile(req: IncomingMessage, res: ServerResponse, f
     'Accept-Ranges': 'bytes',
     'Content-Length': String(end - start + 1),
   };
+  // Prevent Chromium's HttpCache entry lock from serializing concurrent <video>/<audio>
+  // Range requests to the same local media URL during playback and 2x cuts.
+  if ((contentType.startsWith('video/') || contentType.startsWith('audio/')) && !res.getHeader('Cache-Control')) {
+    headers['Cache-Control'] = 'no-store';
+  }
   if (contentType === 'image/svg+xml') {
     headers['Content-Security-Policy'] = 'sandbox';
     if (req.headers['sec-fetch-dest'] === 'document') {

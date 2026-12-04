@@ -20,6 +20,7 @@ import { exportJianyingDraft } from './jianying-export.ts';
 import { execOfflineEditItemTool } from './offline-edit-item.ts';
 import { execOfflineFramesTool, OFFLINE_FRAMES_TOOL_NAMES } from './offline-frames-tools.ts';
 import { execOfflineMediaTool, OFFLINE_MEDIA_TOOL_NAMES } from './offline-media-tools.ts';
+import { execOfflineVersionTool } from './offline-version-tools.ts';
 
 type Args = Record<string, unknown>;
 
@@ -37,6 +38,7 @@ export async function executeOfflineTool(
   if (OFFLINE_MEDIA_TOOL_NAMES.has(name)) return execOfflineMediaTool(name, args, ctx, options?.origin ?? '');
   if (OFFLINE_FRAMES_TOOL_NAMES.has(name)) return execOfflineFramesTool(name, args, ctx, options?.origin ?? '');
   if (name === 'manage_media_pool') return execMediaPoolTool(name, args, ctx);
+  if (name === 'manage_versions') return execOfflineVersionTool(name, args, ctx);
   if (name === 'edit_item') return execOfflineEditItemTool(name, args, ctx);
   if (name === 'read_agent_artifact') return execAgentRuntimeTool(name, args, ctx);
   if (CORE_DATA_TOOL_NAMES.has(name)) {

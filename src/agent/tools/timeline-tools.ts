@@ -3,6 +3,7 @@ import type { AgentContext } from '../context';
 import { ASPECT_PRESETS, ratioLabel, type AspectFit, type ProjectDoc, type Timeline } from '../../editor/types';
 import { resolveTimelineRenderPlan, sequenceReferenceError, sequenceReferencesTo, type SequenceReference } from '../../editor/sequenceGraph';
 import { planExpandSubdraft } from '../../editor/subdraftOperations';
+import { planImportSequenceFromProject } from '../../editor/projectSequenceImport';
 
 // manage_timelines — ONE action-based tool, not separate create/switch tools.
 // Mutating actions flow through propose→apply via the project-level draft;
@@ -193,7 +194,57 @@ export async function execTimelineTool(name: string, args: Args, ctx: AgentConte
       };
     }
 
+    case 'import_from_project': {
+      const sourceProjectId = typeof args.sourceProjectId === 'string' ? args.sourceProjectId.trim() : '';
+      if (!sourceProjectId) return { error: 'import_from_project requires sourceProjectId' };
+      const currentId = ctx.getProjectId?.();
+      if (currentId && (sourceProjectId === currentId || (sourceProjectId.length >= 6 && currentId.startsWith(sourceProjectId)))) {
+        return { error: 'sourceProjectId must be a different project; use action="duplicate" or "insert" within the same project' };
+      }
+      let sourceDoc: ProjectDoc | null = null;
+      if (ctx.loadProjectDoc) {
+        sourceDoc = await ctx.loadProjectDoc(sourceProjectId);
+      } else {
+        const { listProjects, loadProject } = await import('../../persist/projectStore');
+        sourceDoc = await loadProject(sourceProjectId);
+        if (!sourceDoc) {
+          const all = await listProjects({ includeDeleted: false });
+          const hits = all.filter((p) => p.id.startsWith(sourceProjectId));
+          if (hits.length > 1) {
+            return { error: `sourceProjectId prefix "${sourceProjectId}" is ambiguous (${hits.length} matches)` };
+          }
+          if (hits.length === 1) sourceDoc = await loadProject(hits[0]!.id);
+        }
+      }
+      if (!sourceDoc) return { error: `source project not found or unreadable: ${sourceProjectId}` };
+      const res = planImportSequenceFromProject({
+        targetDoc: ctx.getDoc(),
+        sourceDoc,
+        sourceTimelineId: typeof args.sourceTimelineId === 'string' ? args.sourceTimelineId : undefined,
+        name: typeof args.name === 'string' ? args.name : undefined,
+        insertIntoActive: args.insertIntoActive !== false,
+        track: typeof args.track === 'string' ? args.track : undefined,
+        startFrame: typeof args.startFrame === 'number' ? args.startFrame : undefined,
+        uid: (prefix) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`,
+      });
+      if (!res.ok) return { error: res.error };
+      ctx.commands.applyDoc(res.doc);
+      const after = ctx.getDoc();
+      const imported = findTimeline(after, res.importedTimelineId);
+      return {
+        ok: true,
+        action: 'import_from_project',
+        sourceProjectId,
+        importedTimelineId: res.importedTimelineId,
+        importedTimelineIds: res.importedTimelineIds,
+        insertedItemId: res.insertedItemId,
+        addedAssets: res.addedAssets,
+        reusedAssets: res.reusedAssets,
+        ...(imported ? { timeline: describe(imported, after) } : {}),
+      };
+    }
+
     default:
-      return { error: `unknown action ${args.action}（可选 list/create/duplicate/switch/update/delete/insert/pack_compound/unpack_compound）` };
+      return { error: `unknown action ${args.action}（可选 list/create/duplicate/switch/update/delete/insert/pack_compound/unpack_compound/import_from_project）` };
   }
 }

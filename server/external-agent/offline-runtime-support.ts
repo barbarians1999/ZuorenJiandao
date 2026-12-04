@@ -27,6 +27,7 @@ export interface OfflineEditorBinding {
   mode: 'offline';
   projectId: string;
   baseRevision: string;
+  readOnly?: boolean;
 }
 
 export interface OfflineEditPersistence {
@@ -63,12 +64,13 @@ export const DEFAULT_PERSISTENCE: OfflineEditPersistence = {
 function withoutEditSessionId(schema: AgentToolSchema): AgentToolSchema {
   const properties = { ...(schema.input_schema.properties ?? {}) };
   delete properties.editSessionId;
+  delete properties.autoCommit;
   return {
     ...schema,
     input_schema: {
       ...schema.input_schema,
       properties,
-      required: schema.input_schema.required?.filter((name) => name !== 'editSessionId'),
+      required: schema.input_schema.required?.filter((name) => name !== 'editSessionId' && name !== 'autoCommit'),
     },
   };
 }
@@ -80,6 +82,7 @@ export function validateOfflineInvocation(name: string, args: Record<string, unk
     ?? { name, input_schema: { type: 'object' } as const };
   const invocationArgs = { ...args };
   delete invocationArgs.editSessionId;
+  delete invocationArgs.autoCommit;
   const validation = validateAgentToolInvocation(schema, invocationArgs, OFFLINE_ACTIVE_CATALOG);
   if (!validation.ok) throw new ExternalEditorCallError('rejected', validation.error);
 }

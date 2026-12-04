@@ -17,23 +17,21 @@ import { verifyOfflineCommitAndProjectionScenarios } from './offline-runtime-saf
 const toolNames = new Set(offlineExternalToolSchemas().map((schema) => schema.name));
 
 for (const allowed of [
-  'begin_edit_session', 'read_timeline', 'read_project', 'read_transcript', 'read_captions',
+  'begin_edit_session', 'list_edit_sessions', 'read_timeline', 'read_project', 'read_transcript', 'read_captions',
   'read_agent_artifact', 'set_aspect_ratio', 'edit_captions', 'update_watermark', 'import_timeline',
   'browse_local_media', 'import_asset', 'import_assets', 'import_folder',
   'import_media', 'finalize_uploaded_asset', 'request_asset_download',
-  'manage_media_pool', 'edit_item',
+  'manage_media_pool', 'manage_versions', 'edit_item',
   'apply_layout', 'manage_link_group', 'probe_media', 'export_jianying_draft',
   'view_timeline_frames', 'view_asset_frames', 'search_fonts', 'browse_library', 'list_templates', 'search_templates',
 ]) {
   assert.equal(toolNames.has(allowed), true, `${allowed} is server-direct`);
 }
 for (const excluded of [
-  'list_edit_sessions',
   'recover_edit_session',
   'manage_effects',
   'submit_image',
   'download_media',
-  'manage_versions',
   'submit_render_job',
 ]) {
   assert.equal(toolNames.has(excluded), false, `${excluded} requires the browser editor`);

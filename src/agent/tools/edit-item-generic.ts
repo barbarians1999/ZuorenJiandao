@@ -87,12 +87,20 @@ function parseMaskArg(raw: unknown): { mask?: ClipMask | null; error?: string } 
     const { preset: _preset, ...overrides } = src;
     base = { ...presetMask, ...overrides };
   }
+  const candidateWidth = finiteNum(base.width) ?? 0.7;
+  const candidateHeight = finiteNum(base.height) ?? 0.7;
+  const rawX = finiteNum(base.x)
+    ?? (finiteNum(base.centerX) !== undefined ? finiteNum(base.centerX)! - candidateWidth / 2 : undefined)
+    ?? 0.15;
+  const rawY = finiteNum(base.y)
+    ?? (finiteNum(base.centerY) !== undefined ? finiteNum(base.centerY)! - candidateHeight / 2 : undefined)
+    ?? 0.15;
   const candidate: ClipMask = {
-    type: base.type as ClipMask['type'],
-    x: finiteNum(base.x) ?? 0.15,
-    y: finiteNum(base.y) ?? 0.15,
-    width: finiteNum(base.width) ?? 0.7,
-    height: finiteNum(base.height) ?? 0.7,
+    type: (base.type ?? base.shape) as ClipMask['type'],
+    x: rawX,
+    y: rawY,
+    width: candidateWidth,
+    height: candidateHeight,
     ...(base.feather !== undefined ? { feather: Number(base.feather) } : {}),
     ...(base.cornerRadius !== undefined ? { cornerRadius: Number(base.cornerRadius) } : {}),
     ...(base.points !== undefined ? { points: base.points as ClipMask['points'] } : {}),
@@ -110,6 +118,29 @@ function parseMaskArg(raw: unknown): { mask?: ClipMask | null; error?: string } 
 
 function normalizeEasing(easing: unknown): unknown {
   return typeof easing === 'string' ? CSS_EASING_ALIASES[easing] ?? easing : easing;
+}
+
+const LIFTED_VISUAL_TRANSFORM_KEYS = new Set(['opacity', 'borderRadius', 'blendMode', 'parallax']);
+
+/**
+ * Lift common transform keys (opacity/borderRadius/blendMode/parallax) mistakenly
+ * placed inside `props` on visual media clips into `transform` so AI callers
+ * do not fail whole batches over a predictable nesting mix-up.
+ */
+function hoistVisualPropsToTransform(props: Record<string, unknown>): {
+  cleanProps?: Record<string, unknown>;
+  liftedTransform?: Record<string, unknown>;
+} {
+  const cleanProps: Record<string, unknown> = {};
+  const liftedTransform: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (LIFTED_VISUAL_TRANSFORM_KEYS.has(key)) liftedTransform[key] = value;
+    else cleanProps[key] = value;
+  }
+  return {
+    ...(Object.keys(cleanProps).length ? { cleanProps } : {}),
+    ...(Object.keys(liftedTransform).length ? { liftedTransform } : {}),
+  };
 }
 
 function findItem(items: TimelineItem[], id: unknown): TimelineItem | null {
@@ -358,6 +389,7 @@ export function validateGenericUpdate(
   const sourceTiming = validateSourceFrameUpdate(it, entry);
   if (sourceTiming.error) return sourceTiming;
   Object.assign(plan, sourceTiming);
+  let liftedTransformFromProps: Record<string, unknown> | undefined;
   if (entry.props !== undefined) {
     if (entry.props === null || typeof entry.props !== 'object' || Array.isArray(entry.props)) {
       return { error: 'props must be a plain object' };
@@ -381,9 +413,13 @@ export function validateGenericUpdate(
       }
       plan.props = propPatch;
     } else if (it.kind === 'image' || it.kind === 'video' || it.kind === 'svg' || it.kind === 'gif') {
-      const styleErr = validateImageStylingProps(propPatch);
-      if (styleErr) return { error: styleErr };
-      plan.props = propPatch;
+      const hoisted = hoistVisualPropsToTransform(propPatch);
+      liftedTransformFromProps = hoisted.liftedTransform;
+      if (hoisted.cleanProps) {
+        const styleErr = validateImageStylingProps(hoisted.cleanProps);
+        if (styleErr) return { error: styleErr };
+        plan.props = hoisted.cleanProps;
+      }
     } else {
       const layerErr = validateLayerStylingProps(propPatch);
       if (layerErr) return { error: layerErr };
@@ -417,10 +453,11 @@ export function validateGenericUpdate(
     if (parsed.error) return { error: parsed.error };
     plan.filters = parsed.filters;
   }
-  const hasTopLevelTransformAlias = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined;
+  const hasTopLevelTransformAlias = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined || liftedTransformFromProps !== undefined;
   if (entry.transform !== undefined || hasTopLevelTransformAlias) {
     if (it.kind === 'audio') return { error: 'transform is not supported on audio clips' };
     const rawTransform: Record<string, unknown> = {
+      ...(liftedTransformFromProps ?? {}),
       ...(entry.transform !== undefined && entry.transform !== null && typeof entry.transform === 'object' && !Array.isArray(entry.transform)
         ? (entry.transform as Record<string, unknown>)
         : {}),
@@ -856,16 +893,24 @@ export function validateGenericAdd(
   if (entry.props !== undefined && (entry.props === null || typeof entry.props !== 'object' || Array.isArray(entry.props))) {
     return { error: `${type} props must be a plain object` };
   }
-  const props = entry.props ? (entry.props as Record<string, unknown>) : undefined;
-  if (props && (type === 'image' || type === 'video' || type === 'svg' || type === 'gif')) {
-    const styleErr = validateImageStylingProps(props);
-    if (styleErr) return { error: styleErr };
+  const rawMediaProps = entry.props ? (entry.props as Record<string, unknown>) : undefined;
+  let props = rawMediaProps;
+  let liftedTransformFromProps: Record<string, unknown> | undefined;
+  if (rawMediaProps && (type === 'image' || type === 'video' || type === 'svg' || type === 'gif')) {
+    const hoisted = hoistVisualPropsToTransform(rawMediaProps);
+    liftedTransformFromProps = hoisted.liftedTransform;
+    props = hoisted.cleanProps;
+    if (props) {
+      const styleErr = validateImageStylingProps(props);
+      if (styleErr) return { error: styleErr };
+    }
   }
   let addTransform: Record<string, unknown> | undefined;
-  const hasTopTransform = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined;
+  const hasTopTransform = entry.blendMode !== undefined || entry.parentId !== undefined || entry.parallax !== undefined || liftedTransformFromProps !== undefined;
   if (entry.transform !== undefined || hasTopTransform) {
     if (type === 'audio') return { error: 'transform is not supported on audio clips' };
     const rawT: Record<string, unknown> = {
+      ...(liftedTransformFromProps ?? {}),
       ...(entry.transform !== undefined && entry.transform !== null && typeof entry.transform === 'object' && !Array.isArray(entry.transform)
         ? (entry.transform as Record<string, unknown>)
         : {}),
@@ -894,6 +939,7 @@ export function validateGenericAdd(
       plan: 'addMedia',
       assetId: asset.id,
       track,
+  ...(trackResolution.strictTrack ? { strictTrack: true } : {}),
       ...sourceWindow,
       ...(props ? { props } : {}),
       ...(addTransform ? { transform: addTransform } : {}),
@@ -907,6 +953,7 @@ export function validateGenericAdd(
     plan: 'addMedia',
     assetId: asset.id,
     track,
+    ...(trackResolution.strictTrack ? { strictTrack: true } : {}),
     ...(props ? { props } : {}),
     ...(addTransform ? { transform: addTransform } : {}),
     ...(addMask ? { mask: addMask } : {}),

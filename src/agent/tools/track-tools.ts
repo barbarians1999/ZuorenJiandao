@@ -54,13 +54,24 @@ async function waitForTracks(ctx: AgentContext, ids: TrackId[]): Promise<Timelin
 export async function execTrackTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
   if (name !== 'edit_track') return { error: `unknown tool ${name}` };
   const state = ctx.getState();
-  switch (String(args.action)) {
+  const rawAction = String(args.action ?? '').trim();
+  const action = rawAction === 'add' ? 'create' : rawAction === 'rename' ? 'update' : rawAction;
+  switch (action) {
     case 'list':
       return list(state);
 
     case 'create': {
-      const data = payload(args.json);
-      if ('error' in data) return data;
+      const parsed = payload(args.json);
+      if ('error' in parsed) return parsed;
+      const data: Args = {
+        ...parsed,
+        ...(parsed.trackType === undefined && (args.trackType ?? args.kind) !== undefined ? { trackType: args.trackType ?? args.kind } : {}),
+        ...(parsed.name === undefined && args.name !== undefined ? { name: args.name } : {}),
+        ...(parsed.count === undefined && args.count !== undefined ? { count: args.count } : {}),
+        ...(parsed.order === undefined && args.order !== undefined ? { order: args.order } : {}),
+        ...(parsed.role === undefined && args.role !== undefined ? { role: args.role } : {}),
+        ...(parsed.audioRouting === undefined && args.audioRouting !== undefined ? { audioRouting: args.audioRouting } : {}),
+      };
       const kind = data.trackType as TrackKind;
       if (kind !== 'video' && kind !== 'audio' && kind !== 'caption') return { error: 'create requires json.trackType = video, audio, or caption' };
       const count = Math.max(1, Math.min(32, Math.round(Number(data.count) || 1)));
@@ -89,8 +100,19 @@ export async function execTrackTool(name: string, args: Args, ctx: AgentContext)
     case 'update': {
       const id = resolveTrackId(state, args.trackId);
       if (!id) return { error: `no track ${args.trackId}`, tracks: list(state) };
-      const data = payload(args.json);
-      if ('error' in data) return data;
+      const parsed = payload(args.json);
+      if ('error' in parsed) return parsed;
+      const data: Args = {
+        ...parsed,
+        ...(parsed.order === undefined && args.order !== undefined ? { order: args.order } : {}),
+        ...(parsed.hidden === undefined && args.hidden !== undefined ? { hidden: args.hidden } : {}),
+        ...(parsed.muted === undefined && args.muted !== undefined ? { muted: args.muted } : {}),
+        ...(parsed.soloed === undefined && args.soloed !== undefined ? { soloed: args.soloed } : {}),
+        ...(parsed.locked === undefined && args.locked !== undefined ? { locked: args.locked } : {}),
+        ...(parsed.name === undefined && args.name !== undefined ? { name: args.name } : {}),
+        ...(parsed.role === undefined && args.role !== undefined ? { role: args.role } : {}),
+        ...(parsed.audioRouting === undefined && args.audioRouting !== undefined ? { audioRouting: args.audioRouting } : {}),
+      };
       const patch: TrackUpdate = {};
       if (typeof data.order === 'number') patch.order = Math.round(data.order);
       if (typeof data.hidden === 'boolean') patch.hidden = data.hidden;

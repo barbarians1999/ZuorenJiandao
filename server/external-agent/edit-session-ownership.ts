@@ -10,9 +10,18 @@ import {
 interface EditSessionOwner {
   ownerId: string;
   binding: EditorBinding;
+  active: boolean;
 }
 
-interface RecoveryClaim extends EditSessionOwner {
+const TERMINAL_SESSION_STATUSES: Record<string, true> = {
+  applied: true,
+  rejected: true,
+  cancelled: true,
+  stale: true,
+  failed: true,
+};
+
+interface RecoveryClaim extends Omit<EditSessionOwner, 'active'> {
   callId: string;
 }
 
@@ -111,6 +120,18 @@ export class EditSessionOwnershipRegistry {
       if (sessionId) this.recordOwner(sessionId, call.ownerId, call.binding);
       return value;
     }
+    if (call.name === 'discard_edit_session' || call.name === 'review_edit_session' || call.name === 'get_edit_session') {
+      const sessionId = requestedSessionId(call);
+      const status = value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>).status
+        : undefined;
+      if (sessionId && typeof status === 'string' && TERMINAL_SESSION_STATUSES[status] === true) {
+        const owner = this.owners.get(sessionId);
+        if (owner) owner.active = false;
+        this.orphans.delete(sessionId);
+      }
+      return value;
+    }
     if (call.name !== 'recover_edit_session') return value;
     const sessionId = requestedSessionId(call);
     this.releaseRecovery(call);
@@ -137,8 +158,23 @@ export class EditSessionOwnershipRegistry {
     for (const [sessionId, owner] of this.owners) {
       if (owner.ownerId !== ownerId) continue;
       this.owners.delete(sessionId);
-      this.orphans.set(sessionId, { ...owner.binding });
+      if (owner.active) {
+        this.orphans.set(sessionId, { ...owner.binding });
+      }
     }
+  }
+
+  hasActiveSessionForProject(projectId: string): boolean {
+    for (const owner of this.owners.values()) {
+      if (owner.active && owner.binding.projectId === projectId) return true;
+    }
+    for (const orphanBinding of this.orphans.values()) {
+      if (orphanBinding.projectId === projectId) return true;
+    }
+    for (const claim of this.recoveryClaims.values()) {
+      if (claim.binding.projectId === projectId) return true;
+    }
+    return false;
   }
 
   reset(): void {
@@ -148,7 +184,7 @@ export class EditSessionOwnershipRegistry {
   }
 
   private recordOwner(sessionId: string, ownerId: string, binding: EditorBinding): void {
-    this.owners.set(sessionId, { ownerId, binding: { ...binding } });
+    this.owners.set(sessionId, { ownerId, binding: { ...binding }, active: true });
     this.orphans.delete(sessionId);
   }
 
@@ -160,7 +196,9 @@ export class EditSessionOwnershipRegistry {
       const sessionId = typeof record.editSessionId === 'string' ? record.editSessionId : '';
       const owner = this.owners.get(sessionId);
       const active = record.status === 'drafting' || record.status === 'awaiting_review';
-      const orphaned = active && (this.orphans.has(sessionId) || !owner);
+      if (owner) owner.active = active;
+      const idleExpired = active && record.idleExpired === true;
+      const orphaned = active && (idleExpired || this.orphans.has(sessionId) || !owner);
       if (orphaned && !this.orphans.has(sessionId)) this.orphans.set(sessionId, { ...binding });
       const recoveryPending = this.recoveryClaims.has(sessionId);
       return {
@@ -169,7 +207,7 @@ export class EditSessionOwnershipRegistry {
         orphaned,
         recoveryPending,
         recoveryActions: orphaned && !recoveryPending
-          ? (record.stale === true ? ['discard'] : ['resume', 'discard'])
+          ? (record.stale === true || idleExpired ? ['discard'] : ['resume', 'discard'])
           : [],
         ownedByCurrentTransport: owner?.ownerId === ownerId
           && sameEditorBinding(owner.binding, binding),

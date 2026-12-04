@@ -172,13 +172,22 @@ function commitMotionGraphicPlan(ctx: AgentContext, plan: OpResult, ripple: bool
 function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   const asset = (ctx.getDoc().assets ?? []).find((item) => item.id === plan.assetId);
   if (!asset) return { error: `pool asset vanished: ${String(plan.assetId)}` };
-  const placed = typeof plan.durationInFrames === 'number'
-    ? { ...asset, durationInFrames: Number(plan.durationInFrames) }
-    : asset;
+  const durationInFrames = typeof plan.durationInFrames === 'number'
+    ? Number(plan.durationInFrames)
+    : undefined;
+  const srcInFrame = typeof plan.srcInFrame === 'number'
+    ? Number(plan.srcInFrame)
+    : undefined;
+  const sourceFramesNeeded = (srcInFrame ?? 0) + (durationInFrames ?? asset.durationInFrames);
+  const placed = asset.durationInFrames >= sourceFramesNeeded
+    ? asset
+    : { ...asset, durationInFrames: sourceFramesNeeded };
   const itemId = ctx.commands.addMediaItem(placed, {
     track: plan.track as string,
+    strictTrack: plan.strictTrack === true,
     startFrame: plan.startFrame as number | undefined,
-    srcInFrame: plan.srcInFrame as number | undefined,
+    srcInFrame,
+    durationInFrames,
   });
   if (plan.props && typeof plan.props === 'object') {
     ctx.commands.updateItemProps(itemId, plan.props as Record<string, unknown>);
@@ -189,6 +198,7 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   if (plan.mask && typeof plan.mask === 'object') {
     ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
   }
+  const placedItem = ctx.getState().items.find((i) => i.id === itemId);
   return {
     ok: true,
     kind: plan.kind,
@@ -197,10 +207,10 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
       itemId,
       name: asset.name,
       kind: asset.kind,
-      track: plan.track,
-      startFrame: plan.startFrame ?? 'appended',
-      durationInFrames: placed.durationInFrames,
-      srcInFrame: plan.srcInFrame,
+      track: placedItem?.track ?? plan.track,
+      startFrame: placedItem?.startFrame ?? plan.startFrame ?? 'appended',
+      durationInFrames: durationInFrames ?? asset.durationInFrames,
+      srcInFrame,
     },
   };
 }

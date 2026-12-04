@@ -42,7 +42,7 @@ import {
 import { createTimelineAutoScrollController, isPlayheadVisibleForPlaybackFollow, playbackPageScrollLeft } from './timelineAutoScroll';
 import {
   HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes, clampTrackHeight,
-  rulerTickSpec, timelineFrameWindow, timelinePinnedItemIds,
+  rulerTickSpec, timelineFrameWindow, timelinePinnedItemIds, visibleWindowCoversViewport,
   type EditMode, type TimelineFrameWindow,
 } from './timelineUtil';
 import { useT } from '../../i18n/locale';
@@ -385,20 +385,13 @@ export function useTimelineController({
       const curPx = pxRef.current;
       const scrollLeft = el.scrollLeft;
       const meta = windowMetaRef.current;
-      const safePx = Math.max(curPx, 0.001);
-      const viewStartPx = Math.max(0, scrollLeft - HEADER_W);
-      const viewEndPx = Math.max(viewStartPx, scrollLeft + width - HEADER_W);
-      const needStart = Math.max(0, Math.floor((viewStartPx - 180) / safePx));
-      const needEnd = Math.max(needStart, Math.ceil((viewEndPx + 180) / safePx));
-      const maxDesiredSpan = Math.ceil((width + 720 * 3) / safePx);
-      const prevSpan = meta.window.endFrame - meta.window.startFrame;
       if (
-        meta.px === curPx
-        && meta.clientWidth === width
-        && meta.window.startFrame <= needStart
-        && meta.window.endFrame >= needEnd
-        && prevSpan <= Math.max(maxDesiredSpan, needEnd - needStart + 1)
+        meta.clientWidth === width
+        && visibleWindowCoversViewport(meta.window, scrollLeft, width, curPx)
       ) {
+        if (meta.px !== curPx) {
+          windowMetaRef.current = { px: curPx, clientWidth: width, window: meta.window };
+        }
         return;
       }
       const nextWindow = timelineFrameWindow(scrollLeft, width, curPx, 720);
@@ -426,15 +419,26 @@ export function useTimelineController({
       el.removeEventListener('scroll', schedule);
     };
   }, []);
-  useLayoutEffect(() => {
-    syncVisibleWindowRef.current();
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => syncVisibleWindowRef.current());
+    return () => cancelAnimationFrame(raf);
   }, [px]);
+  const effectiveVisibleWindowRef = useRef<TimelineFrameWindow>(visibleWindow);
   const effectiveVisibleWindow = useMemo(() => {
     const meta = windowMetaRef.current;
+    let candidate = visibleWindow;
     if (meta.px !== px && meta.clientWidth > 0) {
-      return timelineFrameWindow(getExpectedScrollLeft(), meta.clientWidth, px, 720);
+      const expectedScrollLeft = getExpectedScrollLeft();
+      if (!visibleWindowCoversViewport(visibleWindow, expectedScrollLeft, meta.clientWidth, px)) {
+        candidate = timelineFrameWindow(expectedScrollLeft, meta.clientWidth, px, 720);
+      }
     }
-    return visibleWindow;
+    const prev = effectiveVisibleWindowRef.current;
+    if (prev.startFrame === candidate.startFrame && prev.endFrame === candidate.endFrame) {
+      return prev;
+    }
+    effectiveVisibleWindowRef.current = candidate;
+    return candidate;
   }, [getExpectedScrollLeft, px, visibleWindow]);
   useEffect(() => {
     const el = scrollRef.current;
@@ -487,29 +491,33 @@ export function useTimelineController({
   const { majorFrames, minorFrames, minorTicksPerMajor, frameMode: rulerFrameMode } = rulerTickSpec(px, state.fps);
   const rulerSpanFrames = Math.max(total, Math.ceil((innerW - HEADER_W) / Math.max(px, 0.001)));
 
+  const rowHeightOfRef = useRef(rowHeightOf);
+  rowHeightOfRef.current = rowHeightOf;
+  const trackIdsRef = useRef(trackIds);
+  trackIdsRef.current = trackIds;
+  const trackTopOffsetsRef = useRef(trackTopOffsets);
+  trackTopOffsetsRef.current = trackTopOffsets;
   const frameFromClientX = useCallback((clientX: number): number => {
     const r = innerRef.current?.getBoundingClientRect();
     if (!r) return 0;
     return Math.max(0, Math.round((clientX - r.left - HEADER_W) / px));
   }, [px]);
-  const trackFromClientY = (clientY: number): TrackId => {
+  const trackFromClientY = useCallback((clientY: number): TrackId => {
+    const liveState = liveStateRef.current;
+    const liveTrackIds = trackIdsRef.current;
     const r = innerRef.current?.getBoundingClientRect();
-    if (!r) return defaultTrackId(state, 'video') ?? defaultTrackId(state, 'audio') ?? '';
-    const rows = innerRef.current?.querySelectorAll<HTMLElement>('[data-timeline-track-row]');
-    if (rows && rows.length > 0) {
-      for (const row of rows) {
-        const rect = row.getBoundingClientRect();
-        if (clientY <= rect.bottom) return row.dataset.timelineTrackRow || (trackIds[0] ?? '');
-      }
-      return rows[rows.length - 1]?.dataset.timelineTrackRow || (trackIds[trackIds.length - 1] ?? '');
+    if (!r) return defaultTrackId(liveState, 'video') ?? defaultTrackId(liveState, 'audio') ?? '';
+    const y = clientY - r.top - RULER_H;
+    const offsets = trackTopOffsetsRef.current;
+    const getRowHeight = rowHeightOfRef.current;
+    for (let i = 0; i < liveTrackIds.length; i += 1) {
+      const id = liveTrackIds[i]!;
+      const top = offsets.get(id) ?? 0;
+      const bottom = top + getRowHeight(id);
+      if (y <= bottom) return id;
     }
-    let y = clientY - r.top - RULER_H;
-    for (const t of trackIds) {
-      y -= rowHeightOf(t);
-      if (y < 0) return t;
-    }
-    return trackIds[trackIds.length - 1] ?? '';
-  };
+    return liveTrackIds[liveTrackIds.length - 1] ?? '';
+  }, []);
 
   const copyCaptionSelections = (selections = selectedCaptions): boolean => {
     const clipboard = createCaptionTimelineClipboard(selections.flatMap((selection) => {
@@ -520,10 +528,11 @@ export function useTimelineController({
     captionClipboardRef.current = clipboard;
     return true;
   };
-  const pasteCaptionClipboard = (): boolean => {
+  const pasteCaptionClipboard = useCallback((): boolean => {
+    const currentState = liveStateRef.current;
     const captions = createCaptionTrackFromClipboard(
       captionClipboardRef.current,
-      playheadRef.current * 1000 / state.fps,
+      playheadRef.current * 1000 / currentState.fps,
     );
     if (!captions) return false;
     const trackId = `track_${crypto.randomUUID()}`;
@@ -532,15 +541,17 @@ export function useTimelineController({
       { type: 'setCaptions', captions, track: trackId },
     ], t('粘贴字幕'));
     return true;
-  };
+  }, [commands, playheadRef, t]);
 
   // Pointer state machine: fragment drag/crop, blank frame selection, pen point drag, reference picking (useTimelinePointer)
+  const marqueeBoxRef = useRef<HTMLDivElement>(null);
   const pointer = useTimelinePointer({
     state, commands, editMode, snapping, pickMode, px,
     playheadRef, scrollRef, frameFromClientX, trackFromClientY, selectionInMarquee,
     selectedCaptions, onMarqueeCaptionSelect,
     onGestureStart: beginAutoScroll,
     onGestureEnd: endAutoScroll,
+    marqueeOverlayRef: marqueeBoxRef,
   });
   pointerRefreshRef.current = pointer.refreshAt;
   const { drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel } = pointer;
@@ -932,16 +943,29 @@ export function useTimelineController({
     () => (selectedIdsKey ? selectedIdsKey.split('\u0000') : EMPTY_SELECTED_IDS),
     [selectedIdsKey],
   );
-  const pinnedItemIds = useMemo(() => timelinePinnedItemIds(
-    selectedIds,
-    [drag?.id, drag?.rightId, pointer.penDrag?.itemId, ctxMenu?.id, libDropTarget, pickDrag?.item?.id,
-      ...((drag?.plannedState?.items ?? []).flatMap((next) => {
-        const previous = indexes.itemById.get(next.id);
-        return previous && (previous.startFrame !== next.startFrame || previous.durationInFrames !== next.durationInFrames
-          || previous.track !== next.track || previous.srcInFrame !== next.srcInFrame) ? [next.id] : [];
-      }))],
-    stateTransitions ?? [],
-  ), [
+  const pinnedItemIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const pinnedItemIds = useMemo(() => {
+    const next = timelinePinnedItemIds(
+      selectedIds,
+      [drag?.id, drag?.rightId, pointer.penDrag?.itemId, ctxMenu?.id, libDropTarget, pickDrag?.item?.id,
+        ...((drag?.plannedState?.items ?? []).flatMap((item) => {
+          const previous = indexes.itemById.get(item.id);
+          return previous && (previous.startFrame !== item.startFrame || previous.durationInFrames !== item.durationInFrames
+            || previous.track !== item.track || previous.srcInFrame !== item.srcInFrame) ? [item.id] : [];
+        }))],
+      stateTransitions ?? [],
+    );
+    const prev = pinnedItemIdsRef.current;
+    if (prev.size === next.size) {
+      let same = true;
+      for (const id of next) {
+        if (!prev.has(id)) { same = false; break; }
+      }
+      if (same) return prev;
+    }
+    pinnedItemIdsRef.current = next;
+    return next;
+  }, [
     ctxMenu?.id, drag?.id, drag?.plannedState, drag?.rightId, indexes, libDropTarget, pickDrag?.item?.id,
     pointer.penDrag?.itemId, selectedIds, stateTransitions,
   ]);
@@ -964,12 +988,12 @@ export function useTimelineController({
     innerW, visibleWindow: effectiveVisibleWindow, rowHeightOf, trackTopOffsets, tracksHeight, trackHeights, setTrackHeight,
     majorFrames, minorFrames, minorTicksPerMajor, rulerFrameMode, rulerSpanFrames,
     frameFromClientX, trackFromClientY, copyCaptionSelections, pasteCaptionClipboard,
-    pointer, drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
+    pointer, drag, marquee, marqueeBoxRef, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel,
     cancelSeekGesture,
     activeSelectionMovePreview, libDropTarget, setLibDropTarget,
     applyLibraryToClip, applyLibraryToTrack, seekTo, scrubTo, seekFrame,
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
-    markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
+    markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds, selectedIds,
     selectedTrackId, setSelectedTrackId,
   };
 }

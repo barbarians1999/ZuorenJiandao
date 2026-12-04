@@ -1,4 +1,4 @@
-import { useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useRef, useState, type MutableRefObject } from 'react';
 import type { EditorCommands } from '../../editor/store';
 import { timelineItemAssetId } from '../../editor/mediaAssetUsage';
 import { trackKind, type TimelineItem, type TimelineState, type TrackId } from '../../editor/types';
@@ -33,6 +33,8 @@ export function useTimelineMediaActions({
   const trackInsertTargetRef = useRef<{ trackId: TrackId; frame: number } | null>(null);
   const [clipJob, setClipJob] = useState<{ msg: string; error?: boolean } | null>(null);
   const [libDropTarget, setLibDropTarget] = useState<string | null>(null);
+  const placeModeRef = useRef(placeMode);
+  placeModeRef.current = placeMode;
 
   const beginRelink = (item: TimelineItem) => {
     relinkItemRef.current = item;
@@ -109,21 +111,27 @@ export function useTimelineMediaActions({
     }
   };
 
-  const dropNotice = (msg: string) => {
+  const dropNotice = useCallback((msg: string) => {
     setClipJob({ msg });
     window.setTimeout(() => setClipJob((current) => (current && current.msg === msg && !current.error ? null : current)), 3000);
-  };
-  const dropContext = {
-    state,
-    commands,
-    notice: dropNotice,
-    getState: () => liveStateRef.current,
-    getAssets: () => liveStateRef.current.assets ?? [],
-  };
-  const applyLibraryToClip = (payload: LibraryDragPayload, item: TimelineItem): boolean =>
-    applyToClip(dropContext, payload, item);
-  const applyLibraryToTrack = (payload: LibraryDragPayload, trackId: TrackId, startFrame: number): boolean =>
-    applyToTrack(dropContext, payload, trackId, startFrame, placeMode === 'insert', placeMode === 'overwrite');
+  }, []);
+  const applyLibraryToClip = useCallback((payload: LibraryDragPayload, item: TimelineItem): boolean =>
+    applyToClip({
+      state: liveStateRef.current,
+      commands,
+      notice: dropNotice,
+      getState: () => liveStateRef.current,
+      getAssets: () => liveStateRef.current.assets ?? [],
+    }, payload, item), [commands, dropNotice, liveStateRef]);
+  const applyLibraryToTrack = useCallback((payload: LibraryDragPayload, trackId: TrackId, startFrame: number): boolean =>
+    applyToTrack({
+      state: liveStateRef.current,
+      commands,
+      notice: dropNotice,
+      getState: () => liveStateRef.current,
+      getAssets: () => liveStateRef.current.assets ?? [],
+    }, payload, trackId, startFrame, placeModeRef.current === 'insert', placeModeRef.current === 'overwrite'),
+  [commands, dropNotice, liveStateRef]);
 
   return {
     relinkInputRef,
