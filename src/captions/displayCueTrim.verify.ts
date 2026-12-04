@@ -179,4 +179,49 @@ assert.equal(rolledEntriesMixed[0]?.displayCueEdits?.length, 2, 'mixed roll upda
 assert.equal(rolledEntriesMixed[0]?.displayCueEdits?.[0]?.parts[0]?.sourceSpans[0]?.endMs, 1_200);
 assert.equal(rolledEntriesMixed[0]?.displayCueEdits?.[1]?.parts[0]?.sourceSpans[0]?.startMs, 1_200);
 
+// Sub-frame (<1 frame) Whisper word spans or split-boundary fragments inside a cue must NOT block trimming or rolling.
+{
+  const subFrameSource = {
+    id: 'hs3_subframe', name: 'hs3', kind: 'audio' as const, track: 'A1',
+    startFrame: 1334, srcInFrame: 1334, durationInFrames: 8134, src: '/hs3.wav',
+  };
+  const cueWithInteriorSubFrame = [
+    { wordRef: 'w1', startMs: 220410, endMs: 222420, sourceText: '最后老教师难以继续承受的' },
+    { wordRef: 'w2', startMs: 222690, endMs: 222691, sourceText: '重' },
+    { wordRef: 'w3', startMs: 222720, endMs: 222880, sourceText: '担' },
+    { wordRef: 'w4', startMs: 223010, endMs: 223083.33333333334, sourceText: '就' },
+  ];
+  const cueWithLeadingSubFrame = [
+    { wordRef: 'w4', startMs: 223083.33333333334, endMs: 223090, sourceText: '就' },
+    { wordRef: 'w5', startMs: 223090, endMs: 225010, sourceText: '全落在年轻老师肩上' },
+  ];
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithInteriorSubFrame, 30, 'start', 3), 'interior 1ms span keeps left trim active');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithInteriorSubFrame, 30, 'start', -3), 'interior 1ms span keeps left extend active');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithInteriorSubFrame, 30, 'end', -3), 'interior 1ms span keeps right trim active');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithInteriorSubFrame, 30, 'end', 3), 'interior 1ms span keeps right extend active');
+
+  const leadTrimmed = resizeDisplayCueSourceSpans(subFrameSource, cueWithLeadingSubFrame, 30, 'start', 3)!;
+  assert.ok(leadTrimmed && leadTrimmed.length === 1 && leadTrimmed[0]!.startMs >= 223180, 'left trim drops consumed leading sub-frame span cleanly');
+  const leadExtended = resizeDisplayCueSourceSpans(subFrameSource, cueWithLeadingSubFrame, 30, 'start', -3)!;
+  assert.ok(leadExtended && leadExtended[0]!.startMs < 223000, 'left extend grows leading sub-frame span earlier');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithLeadingSubFrame, 30, 'end', -3), 'leading sub-frame cue trims right cleanly');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, cueWithLeadingSubFrame, 30, 'end', 3), 'leading sub-frame cue extends right cleanly');
+
+  const subLeftTarget = { laneId: 'asr', editId: 'e1', partId: 'p1', key: 'k1', source: subFrameSource, sourceSpans: cueWithInteriorSubFrame };
+  const subRightTarget = { laneId: 'asr', editId: 'e1', partId: 'p2', key: 'k2', source: subFrameSource, sourceSpans: cueWithLeadingSubFrame };
+  assert.equal(canDisplayRoll(subLeftTarget, subRightTarget, 30), true, 'adjacent sub-frame boundary cues can roll');
+  const rollFwd = resolveDisplayRollSpans(subLeftTarget, subRightTarget, 30, 3)!;
+  assert.ok(rollFwd && rollFwd.deltaFrames === 3 && rollFwd.leftRange.end === rollFwd.rightRange.start);
+  const rollBack = resolveDisplayRollSpans(subLeftTarget, subRightTarget, 30, -3)!;
+  assert.ok(rollBack && rollBack.deltaFrames < 0 && rollBack.leftRange.end === rollBack.rightRange.start);
+
+  // Dead/inverted remnant span from an earlier split must not disable trimming the surviving cue.
+  const withInvertedRemnant = [
+    { wordRef: 'dead', startMs: 221005.2, endMs: 221000, sourceText: '旧字' },
+    ...cueWithInteriorSubFrame,
+  ];
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, withInvertedRemnant, 30, 'start', 3), 'inverted remnant keeps left trim active');
+  assert.ok(resizeDisplayCueSourceSpans(subFrameSource, withInvertedRemnant, 30, 'start', -3), 'inverted remnant keeps left extend active');
+}
+
 console.log('displayCueTrim.verify: source time mapping, immutability and minimum duration OK');

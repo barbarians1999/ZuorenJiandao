@@ -6,6 +6,14 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.8] - 2026-12-04
+
+### 修复与界面打磨
+- **修复时间轴字幕块左右边缘拉伸与接缝联动失效（`src/captions/useCaptionCueGestures.ts`、`src/captions/displayCueTrim.verify.ts`）**：
+  - 修正语音识别极短（不足 1 帧）单字或拆分残留碎片导致 `projected.length !== spans.length` 整句拒批的问题，改为按实际音频可播放范围判定并正确计算首尾边界，恢复整条字幕轨的左右边缘拉伸与相邻字幕接缝联动（《衡水3》413 句字幕 100% 通过校验）。
+- **液态玻璃主题紧邻视频块保留方圆形圆角（`src/skin-themes.css`、`src/components/timeline/timelineClipNarrowAlignment.verify.ts`）**：
+  - 液态玻璃主题下紧邻视频片段的接触面保留圆角矩形外观并隐藏直切硬分隔线，同时完整保留构成主义与极简主义主题的直角拼接样式。
+
 ## [0.6.7] - 2026-12-03
 
 ### 隐私保护、流畅度与导出提速

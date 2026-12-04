@@ -38,17 +38,53 @@ export interface DisplayCueTrimTarget {
   sourceSpans: readonly CaptionSourceSpan[];
 }
 
+function usableDisplaySpans(
+  source: TimelineState['items'][number],
+  spans: readonly CaptionSourceSpan[],
+  fps: number,
+): CaptionSourceSpan[] | null {
+  if (!spans.length || !Number.isFinite(fps) || fps <= 0) return null;
+  const segBounds = captionSourceSegmentBounds(source, 'media:0', fps);
+  if (!segBounds) return null;
+  const positiveSpans = spans.filter((span) => (
+    Number.isFinite(span.startMs)
+    && Number.isFinite(span.endMs)
+    && span.endMs > span.startMs
+  ));
+  if (!positiveSpans.length) return null;
+  const baseOffset = positiveSpans[0]?.timingOffsetMs ?? 0;
+  const allValid = positiveSpans.every((span) => (
+    (span.timingOffsetMs ?? 0) === baseOffset
+    && span.endMs > segBounds.minSourceMs
+    && span.startMs < segBounds.maxSourceMs
+  ));
+  return allValid ? positiveSpans : null;
+}
+
+function spanBoundaryIndices(spans: readonly CaptionSourceSpan[]): { earliestIdx: number; latestIdx: number } {
+  let earliestIdx = 0;
+  let latestIdx = 0;
+  for (let index = 1; index < spans.length; index += 1) {
+    if (spans[index]!.startMs < spans[earliestIdx]!.startMs) earliestIdx = index;
+    if (spans[index]!.endMs > spans[latestIdx]!.endMs) latestIdx = index;
+  }
+  return { earliestIdx, latestIdx };
+}
+
 export function resizeDisplayCueSourceSpans(
   source: TimelineState['items'][number], spans: readonly CaptionSourceSpan[], fps: number,
   edge: ManualCueEdge, deltaFrames: number,
   options?: { minSourceMs?: number; maxSourceMs?: number },
 ): CaptionSourceSpan[] | null {
-  const projected = projectCaptionSourceSpans(source, spans, fps);
-  if (!projected.length || projected.length !== spans.length || new Set(projected.map((span) => span.segmentKey)).size !== 1) return null;
+  const activeSpans = usableDisplaySpans(source, spans, fps);
+  if (!activeSpans) return null;
+  const projected = projectCaptionSourceSpans(source, activeSpans, fps);
+  if (!projected.length || new Set(projected.map((span) => span.segmentKey)).size !== 1) return null;
   const firstProj = projected[0]!;
   const lastProj = projected.at(-1)!;
-  const firstSpan = spans[firstProj.spanIndex];
-  const lastSpan = spans[lastProj.spanIndex];
+  const { earliestIdx, latestIdx } = spanBoundaryIndices(activeSpans);
+  const firstSpan = activeSpans[earliestIdx];
+  const lastSpan = activeSpans[latestIdx];
   if (!firstSpan || !lastSpan) return null;
   const sourceFrames = lastProj.sourceEndFrame - firstProj.sourceStartFrame;
   const timelineFrames = lastProj.endFrame - firstProj.startFrame;
@@ -70,20 +106,16 @@ export function resizeDisplayCueSourceSpans(
       const targetStartMs = Math.min(cueEndMs - minimumMs, cueStartMs + deltaMs);
       if (targetStartMs <= cueStartMs) return null;
       const nextSpans: CaptionSourceSpan[] = [];
-      for (const [index, candidate] of spans.entries()) {
-        if (index < firstProj.spanIndex || index > lastProj.spanIndex) {
-          nextSpans.push(candidate);
-          continue;
-        }
+      for (const candidate of activeSpans) {
         if (candidate.endMs <= targetStartMs) continue;
         nextSpans.push(candidate.startMs < targetStartMs ? { ...candidate, startMs: targetStartMs } : candidate);
       }
-      return nextSpans.some((_, idx) => idx >= firstProj.spanIndex) ? nextSpans : null;
+      return nextSpans.length > 0 ? nextSpans : null;
     }
     const lower = Math.max(segMinMs, options?.minSourceMs ?? 0);
     const targetStartMs = Math.max(lower, cueStartMs + deltaMs);
     if (targetStartMs >= cueStartMs) return null;
-    return spans.map((candidate, index) => index === firstProj.spanIndex
+    return activeSpans.map((candidate, index) => index === earliestIdx
       ? { ...candidate, startMs: targetStartMs }
       : candidate);
   }
@@ -93,20 +125,16 @@ export function resizeDisplayCueSourceSpans(
     const targetEndMs = Math.max(cueStartMs + minimumMs, cueEndMs + deltaMs);
     if (targetEndMs >= cueEndMs) return null;
     const nextSpans: CaptionSourceSpan[] = [];
-    for (const [index, candidate] of spans.entries()) {
-      if (index < firstProj.spanIndex || index > lastProj.spanIndex) {
-        nextSpans.push(candidate);
-        continue;
-      }
+    for (const candidate of activeSpans) {
       if (candidate.startMs >= targetEndMs) continue;
       nextSpans.push(candidate.endMs > targetEndMs ? { ...candidate, endMs: targetEndMs } : candidate);
     }
-    return nextSpans.some((_, idx) => idx >= firstProj.spanIndex) ? nextSpans : null;
+    return nextSpans.length > 0 ? nextSpans : null;
   }
   const upper = Math.min(segMaxMs, options?.maxSourceMs ?? Number.POSITIVE_INFINITY);
   const targetEndMs = Math.min(upper, cueEndMs + deltaMs);
   if (targetEndMs <= cueEndMs) return null;
-  return spans.map((candidate, index) => index === lastProj.spanIndex
+  return activeSpans.map((candidate, index) => index === latestIdx
     ? { ...candidate, endMs: targetEndMs }
     : candidate);
 }
@@ -413,6 +441,9 @@ export function resolveDisplayRollSpans(
   const lpOrig = projectCaptionSourceSpans(left.source, left.sourceSpans, fps);
   const rpOrig = projectCaptionSourceSpans(right.source, right.sourceSpans, fps);
   if (!lpOrig.length || !rpOrig.length) return null;
+  const leftActiveSpans = usableDisplaySpans(left.source, left.sourceSpans, fps);
+  const rightActiveSpans = usableDisplaySpans(right.source, right.sourceSpans, fps);
+  if (!leftActiveSpans || !rightActiveSpans) return null;
   const leftKeys = new Set(lpOrig.map((span) => span.segmentKey));
   const rightKeys = new Set(rpOrig.map((span) => span.segmentKey));
   if (leftKeys.size !== 1 || rightKeys.size !== 1) return null;
@@ -423,8 +454,8 @@ export function resolveDisplayRollSpans(
   const rOrigStart = Math.min(...rpOrig.map((span) => span.startFrame));
   const leftBounds = captionSourceSegmentBounds(left.source, leftSegKey, fps);
   const rightBounds = captionSourceSegmentBounds(right.source, rightSegKey, fps);
-  const leftLastIdx = lpOrig.at(-1)!.spanIndex;
-  const rightFirstIdx = rpOrig[0]!.spanIndex;
+  const { latestIdx: leftLastIdx } = spanBoundaryIndices(leftActiveSpans);
+  const { earliestIdx: rightFirstIdx } = spanBoundaryIndices(rightActiveSpans);
 
   const tryAt = (delta: number) => {
     if (!delta) return null;
@@ -432,37 +463,33 @@ export function resolveDisplayRollSpans(
     let rightSpans: CaptionSourceSpan[] | null = null;
     if (sameSegment) {
       if (delta > 0) {
-        rightSpans = resizeDisplayCueSourceSpans(right.source, right.sourceSpans, fps, 'start', delta);
+        rightSpans = resizeDisplayCueSourceSpans(right.source, rightActiveSpans, fps, 'start', delta);
         if (!rightSpans) return null;
-        const rpNew = projectCaptionSourceSpans(right.source, rightSpans, fps);
-        if (!rpNew.length) return null;
-        const boundaryMs = rightSpans[rpNew[0]!.spanIndex]!.startMs;
-        const leftTail = left.sourceSpans[leftLastIdx]!;
+        const boundaryMs = Math.min(...rightSpans.map((span) => span.startMs));
+        const leftTail = leftActiveSpans[leftLastIdx]!;
         if (boundaryMs > leftTail.endMs && boundaryMs <= (leftBounds?.maxSourceMs ?? Number.POSITIVE_INFINITY)) {
-          leftSpans = left.sourceSpans.map((candidate, index) => index === leftLastIdx
+          leftSpans = leftActiveSpans.map((candidate, index) => index === leftLastIdx
             ? { ...candidate, endMs: boundaryMs }
             : candidate);
         } else {
-          leftSpans = resizeDisplayCueSourceSpans(left.source, left.sourceSpans, fps, 'end', delta, { maxSourceMs: boundaryMs });
+          leftSpans = resizeDisplayCueSourceSpans(left.source, leftActiveSpans, fps, 'end', delta, { maxSourceMs: boundaryMs });
         }
       } else {
-        leftSpans = resizeDisplayCueSourceSpans(left.source, left.sourceSpans, fps, 'end', delta);
+        leftSpans = resizeDisplayCueSourceSpans(left.source, leftActiveSpans, fps, 'end', delta);
         if (!leftSpans) return null;
-        const lpNew = projectCaptionSourceSpans(left.source, leftSpans, fps);
-        if (!lpNew.length) return null;
-        const boundaryMs = leftSpans[lpNew.at(-1)!.spanIndex]!.endMs;
-        const rightHead = right.sourceSpans[rightFirstIdx]!;
+        const boundaryMs = Math.max(...leftSpans.map((span) => span.endMs));
+        const rightHead = rightActiveSpans[rightFirstIdx]!;
         if (boundaryMs < rightHead.startMs && boundaryMs >= (rightBounds?.minSourceMs ?? 0)) {
-          rightSpans = right.sourceSpans.map((candidate, index) => index === rightFirstIdx
+          rightSpans = rightActiveSpans.map((candidate, index) => index === rightFirstIdx
             ? { ...candidate, startMs: boundaryMs }
             : candidate);
         } else {
-          rightSpans = resizeDisplayCueSourceSpans(right.source, right.sourceSpans, fps, 'start', delta, { minSourceMs: boundaryMs });
+          rightSpans = resizeDisplayCueSourceSpans(right.source, rightActiveSpans, fps, 'start', delta, { minSourceMs: boundaryMs });
         }
       }
     } else {
-      leftSpans = resizeDisplayCueSourceSpans(left.source, left.sourceSpans, fps, 'end', delta);
-      rightSpans = resizeDisplayCueSourceSpans(right.source, right.sourceSpans, fps, 'start', delta);
+      leftSpans = resizeDisplayCueSourceSpans(left.source, leftActiveSpans, fps, 'end', delta);
+      rightSpans = resizeDisplayCueSourceSpans(right.source, rightActiveSpans, fps, 'start', delta);
     }
     if (!leftSpans || !rightSpans) return null;
     const lp = projectCaptionSourceSpans(left.source, leftSpans, fps);
