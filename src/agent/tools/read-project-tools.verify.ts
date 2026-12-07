@@ -67,6 +67,17 @@ if (!missingTimeline || typeof missingTimeline !== 'object' || !('error' in miss
 }
 assert.match(String(missingTimeline.error ?? ''), /timeline/i, 'unknown timeline references return an error');
 
+const inspectView = await execReadProjectTool('read_project', { view: 'inspect' }, context) as {
+  ok: boolean;
+  view: string;
+  timeline: { totalFrames: number; tracks: unknown[]; audioTracks: unknown[]; items?: unknown };
+  mediaPool: { assetCount: number; assets?: unknown };
+};
+assert.equal(inspectView.ok, true);
+assert.equal(inspectView.view, 'inspect');
+assert.equal(inspectView.timeline.items, undefined, 'inspect view omits full items[] dump');
+assert.equal(inspectView.mediaPool.assets, undefined, 'inspect view omits full assets[] dump');
+
 const schemaDescription = READ_PROJECT_TOOL_SCHEMAS[0]!.description ?? '';
 assert.match(schemaDescription, /currently targeted by this agent session/);
 assert.match(schemaDescription, /return an error/);

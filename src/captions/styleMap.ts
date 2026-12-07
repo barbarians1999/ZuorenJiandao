@@ -12,6 +12,7 @@ export interface StyleMapResult {
   styleOverride: CaptionStyleOverride;
   pacing?: CaptionPacing;
   ignored: string[];
+  notes?: string[];
 }
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -35,6 +36,7 @@ function mapPacing(v: unknown): CaptionPacing | undefined {
 export function mapCaptionStyle(json: Record<string, unknown>, canvasHeight: number): StyleMapResult {
   const o: CaptionStyleOverride = {};
   const ignored: string[] = [];
+  const notes: string[] = [];
 
   // text
   const font = str(json.fontFamily) ?? str(json.font);
@@ -45,9 +47,25 @@ export function mapCaptionStyle(json: Record<string, unknown>, canvasHeight: num
     if (fontAssetId) o.fontAssetId = fontAssetId;
   }
   const sizePx = num(json.sizePx);
-  const fontSizeRatio = num(json.fontSizeRatio) ?? num(json.fontSize);
-  if (sizePx !== undefined && canvasHeight > 0) o.fontSize = Math.max(0.001, sizePx / canvasHeight);
-  else if (fontSizeRatio !== undefined) o.fontSize = Math.max(0.001, fontSizeRatio);
+  const rawFontSizeRatio = num(json.fontSizeRatio);
+  const rawFontSize = num(json.fontSize);
+  if (sizePx !== undefined && canvasHeight > 0) {
+    o.fontSize = Math.max(0.001, sizePx / canvasHeight);
+  } else if (rawFontSizeRatio !== undefined) {
+    if (rawFontSizeRatio > 2 && canvasHeight > 0) {
+      o.fontSize = Math.max(0.001, rawFontSizeRatio / canvasHeight);
+      notes.push(`fontSizeRatio (${rawFontSizeRatio}) > 2 was treated as pixels (${rawFontSizeRatio}px / ${canvasHeight}px = ${o.fontSize.toFixed(4)}); prefer sizePx for pixel values.`);
+    } else {
+      o.fontSize = Math.max(0.001, rawFontSizeRatio);
+    }
+  } else if (rawFontSize !== undefined) {
+    if (rawFontSize > 2 && canvasHeight > 0) {
+      o.fontSize = Math.max(0.001, rawFontSize / canvasHeight);
+      notes.push(`fontSize (${rawFontSize}) > 2 was treated as pixels (${rawFontSize}px / ${canvasHeight}px = ${o.fontSize.toFixed(4)}); prefer sizePx for pixel values.`);
+    } else {
+      o.fontSize = Math.max(0.001, rawFontSize);
+    }
+  }
   const weight = num(json.weight) ?? num(json.fontWeight);
   if (weight !== undefined) o.fontWeight = Math.max(1, Math.min(1000, weight));
   const fontStyle = str(json.fontStyle);
@@ -134,5 +152,5 @@ export function mapCaptionStyle(json: Record<string, unknown>, canvasHeight: num
   };
   for (const k of Object.keys(json)) if (!applied[k]) ignored.push(k + (UNSUPPORTED[k] ? '' : '?'));
 
-  return { styleOverride: o, pacing, ignored };
+  return { styleOverride: o, pacing, ignored, ...(notes.length ? { notes } : {}) };
 }

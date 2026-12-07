@@ -315,6 +315,10 @@
       "src/agent/approval-policy.verify.ts"
     ],
     "verify:mcp": [
+      "cli/zrjd.verify.ts",
+      "server/external-agent/cli-install.verify.ts",
+      "server/external-agent/skill-install.verify.ts",
+      "server/external-agent/client-connect.verify.ts",
       "server/external-agent/mcp-discovery.verify.ts",
       "server/external-agent/mcp-tool-exposure.verify.ts",
       "server/external-agent/mcp.verify.ts",
@@ -709,7 +713,8 @@
       "src/editor/mediaAssetPlacement.verify.ts"
     ],
     "verify:agent-skill": [
-      "server/external-agent/external-skill.verify.mjs"
+      "server/external-agent/external-skill.verify.mjs",
+      "server/external-agent/skill-install.verify.ts"
     ],
     "verify:production-contracts": [
       "src/editor/transitionReconcile.verify.ts",
@@ -991,7 +996,8 @@
       "src/components/chat/message-groups-check.verify.ts",
       "src/components/chat/widget-parse-check.verify.ts",
       "src/library/sequenceOptions.verify.ts",
-      "src/liquidGlassEngine.verify.ts"
+      "src/liquidGlassEngine.verify.ts",
+      "src/glass/glass.verify.ts"
     ],
     "verify:media-persist": [
       "src/media/add-solid-canvas-card.verify.tsx",
@@ -1078,7 +1084,8 @@
       "shared/timeline-geometry.verify.ts",
       "remotion/render-timeout.verify.mjs",
       "server/plugins/stock-check.verify.ts",
-      "server/media-stream.verify.ts"
+      "server/media-stream.verify.ts",
+      "server/frame-grid.verify.ts"
     ],
     "verify:sqlite-migration": [
       "server/storage/sqlite-store.verify.ts",
@@ -1094,6 +1101,13 @@
     ]
   },
   "items": [
+    {
+      "id": "cli/zrjd.verify.ts",
+      "file": "cli/zrjd.verify.ts",
+      "command": "tsx cli/zrjd.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
     {
       "id": "config/vite.config.verify.ts",
       "file": "config/vite.config.verify.ts",
@@ -1740,6 +1754,13 @@
       "timeoutMs": 120000
     },
     {
+      "id": "server/external-agent/cli-install.verify.ts",
+      "file": "server/external-agent/cli-install.verify.ts",
+      "command": "tsx server/external-agent/cli-install.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
       "id": "server/external-agent/client-connect.verify.ts",
       "file": "server/external-agent/client-connect.verify.ts",
       "command": "tsx server/external-agent/client-connect.verify.ts",
@@ -1750,6 +1771,13 @@
       "id": "server/external-agent/external-skill.verify.mjs",
       "file": "server/external-agent/external-skill.verify.mjs",
       "command": "tsx server/external-agent/external-skill.verify.mjs",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/external-agent/skill-install.verify.ts",
+      "file": "server/external-agent/skill-install.verify.ts",
+      "command": "tsx server/external-agent/skill-install.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },
@@ -2072,6 +2100,13 @@
       "id": "server/plugins/extract-audio.verify.ts",
       "file": "server/plugins/extract-audio.verify.ts",
       "command": "tsx --tsconfig tsconfig.app.json server/plugins/extract-audio.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/frame-grid.verify.ts",
+      "file": "server/frame-grid.verify.ts",
+      "command": "tsx server/frame-grid.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },
@@ -6243,6 +6278,13 @@
       "id": "src/liquidGlassEngine.verify.ts",
       "file": "src/liquidGlassEngine.verify.ts",
       "command": "tsx src/liquidGlassEngine.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/glass/glass.verify.ts",
+      "file": "src/glass/glass.verify.ts",
+      "command": "tsx src/glass/glass.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     }

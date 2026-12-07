@@ -1,5 +1,6 @@
 import type { Tpl } from '../types';
 import { EXPLAINER_CHART_TEMPLATES } from './explainerChartTemplates';
+import { EXPLAINER_TABLE_TEMPLATE } from './explainerTableTemplate';
 import {
   EXPLAINER_CARD_STYLE_OPTIONS,
   EXPLAINER_FLOW_STYLE_OPTIONS,
@@ -806,6 +807,9 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
+  const fontScale = Math.max(0.8, Math.min(1.8, Number(p.fontScale ?? 1) || 1));
+  const fs = (base) => Math.round(base * fontScale);
+  const titleFontSize = Number(p.titleFontSize) > 0 ? Math.round(Number(p.titleFontSize)) : fs(42);
 
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', fontFamily: resolvedFont }}>
@@ -817,15 +821,15 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
         opacity: enterP * exitP,
         transform: 'translateY(' + ((1 - enterP) * 20) + 'px)',
       }}>
-        <div style={{ fontSize: 42, fontWeight: 700, letterSpacing: 1, opacity: 0.82, marginBottom: 28 }}>
+        <div style={{ fontSize: titleFontSize, fontWeight: 700, letterSpacing: 1, opacity: 0.82, marginBottom: 28 }}>
           {metricName}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 32 }}>
           <div style={{ flex: 1 }}>
-            {startLabel ? <div style={{ fontSize: 30, opacity: 0.62, marginBottom: 10 }}>{startLabel}</div> : null}
-            <div style={{ fontSize: 70, fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums', lineHeight: 1.15 }}>
+            {startLabel ? <div style={{ fontSize: fs(30), opacity: 0.62, marginBottom: 10 }}>{startLabel}</div> : null}
+            <div style={{ fontSize: fs(70), fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums', lineHeight: 1.15 }}>
               {formatNum(startValue)}
-              <span style={{ fontSize: 36, marginLeft: 8, fontWeight: 600 }}>{unit}</span>
+              <span style={{ fontSize: fs(36), marginLeft: 8, fontWeight: 600 }}>{unit}</span>
             </div>
           </div>
 
@@ -837,10 +841,10 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
           </div>
 
           <div style={{ flex: 1.25, textAlign: 'right' }}>
-            {endLabel ? <div style={{ fontSize: 30, color: accentColor, fontWeight: 600, marginBottom: 10 }}>{endLabel}</div> : null}
-            <div style={{ fontSize: 96, fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
+            {endLabel ? <div style={{ fontSize: fs(30), color: accentColor, fontWeight: 600, marginBottom: 10 }}>{endLabel}</div> : null}
+            <div style={{ fontSize: fs(96), fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>
               {formatNum(currentValue)}
-              <span style={{ fontSize: 42, marginLeft: 10, fontWeight: 700 }}>{unit}</span>
+              <span style={{ fontSize: fs(42), marginLeft: 10, fontWeight: 700 }}>{unit}</span>
             </div>
           </div>
         </div>
@@ -857,7 +861,7 @@ const DATA_COUNTER_CODE = `const DataCounterCard = ({item}) => {
         {footnote ? (
           <div style={{
             marginTop: 24,
-            fontSize: 34,
+            fontSize: fs(34),
             fontWeight: 600,
             color: accentColor,
             opacity: noteP,
@@ -1304,6 +1308,8 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       themePreset: 'warm-paper',
       visualStyle: 'classic',
       fontFamily: 'Noto Sans SC',
+      fontScale: 1,
+      titleFontSize: 0,
       cardBgColor: '#f4ecda',
       cardBgOpacity: 95,
       inkColor: '#1c1816',
@@ -1325,6 +1331,8 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
       { key: 'themePreset', type: 'select', label: '配色主题', defaultValue: 'warm-paper', options: EXPLAINER_THEME_OPTIONS },
       { key: 'visualStyle', type: 'select', label: '卡片样式', defaultValue: 'classic', options: EXPLAINER_CARD_STYLE_OPTIONS },
       { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
+      { key: 'fontScale', type: 'number', label: '内部字号倍率', defaultValue: 1, min: 0.8, max: 1.8, step: 0.05 },
+      { key: 'titleFontSize', type: 'number', label: '大标题字号 (0=自动)', defaultValue: 0, min: 0, max: 84, step: 2 },
       { key: 'cardBgColor', type: 'color', label: '卡片底色', defaultValue: '#f4ecda' },
       { key: 'cardBgOpacity', type: 'number', label: '卡片不透明度 (%)', defaultValue: 95, min: 0, max: 100, step: 5 },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1451,5 +1459,6 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
     ),
     code: STRIKE_REFUTE_CODE,
   },
+  EXPLAINER_TABLE_TEMPLATE,
   ...EXPLAINER_CHART_TEMPLATES,
 ];

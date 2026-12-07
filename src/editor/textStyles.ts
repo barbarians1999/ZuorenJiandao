@@ -18,6 +18,7 @@ export const TITLE_ANIMATIONS = [
 export type TextEntrance = typeof TITLE_ANIMATIONS[number]['id'];
 export type TextAnchor = 'center' | 'top-left' | 'middle-left';
 export type AccentBarPosition = 'none' | 'left' | 'top';
+export type TextUnderlineMode = 'none' | 'per-line-baseline';
 
 export interface ResolvedTextStyle {
   fontSize: number;
@@ -63,6 +64,13 @@ export interface ResolvedTextStyle {
   highlightHeightPct: number;
   highlightStartSec: number;
   highlightDurationSec: number;
+  underlineMode: TextUnderlineMode;
+  underlineColor: string;
+  underlineThickness: number;
+  underlineOffsetPx: number;
+  underlineLineTimesSec: number[];
+  underlineLineTimesSecText: string;
+  underlineDurationSec: number;
 }
 
 export interface TextStylePreset {
@@ -96,6 +104,27 @@ const HEX_COLOR_RE = /^#([\da-f]{3}|[\da-f]{6})$/i;
 function resolveCanonicalOrRawFont(raw: string): string {
   const canonical = resolveCanonicalFamily(raw);
   return canonical ?? raw;
+}
+
+function parseUnderlineLineTimes(raw: unknown): { times: number[]; text: string } {
+  if (Array.isArray(raw)) {
+    const times = raw
+      .map((v) => Number(v))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    return { times, text: times.join(', ') };
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return { times: [], text: '' };
+    const times = trimmed
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => Number(s))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    return { times, text: trimmed };
+  }
+  return { times: [], text: '' };
 }
 
 function normalizeOpacityPercent(value: unknown, fallback: number): number {
@@ -174,6 +203,8 @@ export function resolveTextStyle(props: Record<string, unknown> = {}): ResolvedT
     : (hasExplicitBgColor ? extractColorAlphaPercent(String(merged.backgroundColor)) : 0);
   const entrance = TITLE_ANIMATIONS.find((option) => option.id === merged.entrance)?.id ?? 'none';
   const exit = TITLE_ANIMATIONS.find((option) => option.id === merged.exit)?.id ?? 'none';
+  const underlineMode: TextUnderlineMode = merged.underlineMode === 'per-line-baseline' ? 'per-line-baseline' : 'none';
+  const parsedUnderlineTimes = parseUnderlineLineTimes(merged.underlineLineTimesSec);
   return {
     fontFamily,
     fontStyle: merged.fontStyle === 'italic' ? 'italic' : 'normal',
@@ -212,6 +243,13 @@ export function resolveTextStyle(props: Record<string, unknown> = {}): ResolvedT
     highlightHeightPct: number(merged.highlightHeightPct, 44, 15, 100),
     highlightStartSec: number(merged.highlightStartSec, 0.15, 0, 60),
     highlightDurationSec: number(merged.highlightDurationSec, 0.4, 0.08, 5),
+    underlineMode,
+    underlineColor: string(merged.underlineColor, '#a62121'),
+    underlineThickness: number(merged.underlineThickness, 6, 1, 24),
+    underlineOffsetPx: number(merged.underlineOffsetPx, 5, 0, 32),
+    underlineLineTimesSec: parsedUnderlineTimes.times,
+    underlineLineTimesSecText: parsedUnderlineTimes.text,
+    underlineDurationSec: number(merged.underlineDurationSec, 0.35, 0.05, 5),
     fontSize: number(merged.fontSize, 96, 24, 300),
     fontWeight: number(merged.fontWeight, 700, 100, 900),
     color: string(merged.color, '#ffffff'),
@@ -410,6 +448,12 @@ export const ALLOWED_TEXT_PROP_KEYS = new Set<string>([
   'highlightHeightPct',
   'highlightStartSec',
   'highlightDurationSec',
+  'underlineMode',
+  'underlineColor',
+  'underlineThickness',
+  'underlineOffsetPx',
+  'underlineLineTimesSec',
+  'underlineDurationSec',
   ...LAYER_STYLING_PROP_KEYS,
 ]);
 
@@ -453,6 +497,19 @@ export function validateTextClipProps(props: Record<string, unknown>): string | 
   if (props.accentBarPosition !== undefined && props.accentBarPosition !== 'none' && props.accentBarPosition !== 'left' && props.accentBarPosition !== 'top') {
     return `text accentBarPosition must be "none", "left", or "top" (got ${String(props.accentBarPosition)})`;
   }
+  if (props.underlineMode !== undefined && props.underlineMode !== 'none' && props.underlineMode !== 'per-line-baseline') {
+    return `text underlineMode must be "none" or "per-line-baseline" (got ${String(props.underlineMode)})`;
+  }
+  if (props.underlineLineTimesSec !== undefined) {
+    const raw = props.underlineLineTimesSec;
+    if (Array.isArray(raw)) {
+      if (raw.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
+        return 'text prop "underlineLineTimesSec" array entries must be finite non-negative numbers';
+      }
+    } else if (typeof raw !== 'string') {
+      return 'text prop "underlineLineTimesSec" must be a comma-separated string or number[]';
+    }
+  }
   if (props.textStylePreset !== undefined && !presetById.has(String(props.textStylePreset))) {
     return `unknown textStylePreset "${String(props.textStylePreset)}". Supported: ${TEXT_STYLE_PRESETS.map((p) => p.id).join(', ')}`;
   }
@@ -473,6 +530,7 @@ export function validateTextClipProps(props: Record<string, unknown>): string | 
     'backgroundOpacity', 'backgroundPadding', 'backgroundPaddingX', 'backgroundPaddingY', 'backgroundRadius',
     'accentBarWidth', 'entranceFrames', 'exitFrames', 'strikeThickness', 'strikeStartSec', 'strikeDurationSec',
     'highlightOpacity', 'highlightHeightPct', 'highlightStartSec', 'highlightDurationSec',
+    'underlineThickness', 'underlineOffsetPx', 'underlineDurationSec',
   ] as const) {
     if (props[numKey] !== undefined && (typeof props[numKey] !== 'number' || !Number.isFinite(props[numKey]))) {
       return `text prop "${numKey}" must be a finite number`;

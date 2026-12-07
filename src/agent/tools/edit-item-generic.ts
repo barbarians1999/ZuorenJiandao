@@ -24,7 +24,15 @@ import { LAYER_STYLING_PROP_KEYS, validateLayerStylingProps } from '../../editor
 import { CAMERA_PRESETS, validateVirtualCameraProps } from '../../editor/virtualCamera';
 import { PAPER_BACKGROUND_PRESETS } from '../../editor/paperBackgrounds';
 import { ALLOWED_TEXT_PROP_KEYS, prepareTextPropPatch, TEXT_STYLE_PRESETS, validateTextClipProps } from '../../editor/textStyles';
-import { resolveVectorShape, validateVectorShapeProps, VECTOR_SHAPE_DEFAULTS, type VectorShapeKind } from '../../editor/vectorShapes';
+import {
+  isVectorShapeKind,
+  resolveVectorShape,
+  validateVectorShapeProps,
+  VECTOR_SHAPE_DEFAULTS,
+  VECTOR_SHAPE_KINDS,
+  VECTOR_SHAPE_PROP_KEYS,
+  type VectorShapeKind,
+} from '../../editor/vectorShapes';
 import { clampNum, parseFiltersArg, parseTransformArg } from './edit-item-visual';
 import { validateMediaSourceUpdate } from './edit-item-media-ops';
 import { validateSourceFrameUpdate, validateSourceWindow } from './edit-item-source-window';
@@ -265,6 +273,12 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   highlightHeightPct: true,
   highlightStartSec: true,
   highlightDurationSec: true,
+  underlineMode: true,
+  underlineColor: true,
+  underlineThickness: true,
+  underlineOffsetPx: true,
+  underlineLineTimesSec: true,
+  underlineDurationSec: true,
   // universal layer shadow & outline
   ...Object.fromEntries([...LAYER_STYLING_PROP_KEYS].map((k) => [k, true])),
   // solid paper presets
@@ -277,22 +291,7 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   paperVignette: true,
   paperAccentLine: true,
   // vector shapes
-  shapeKind: true,
-  x1: true,
-  y1: true,
-  x2: true,
-  y2: true,
-  x: true,
-  y: true,
-  width: true,
-  height: true,
-  dashPattern: true,
-  opacity: true,
-  cornerRadius: true,
-  fillColor: true,
-  fillOpacity: true,
-  arrowHeadSize: true,
-  bidirectional: true,
+  ...Object.fromEntries(VECTOR_SHAPE_PROP_KEYS.map((k) => [k, true])),
   // virtual camera rig
   cameraPreset: true,
   cameraScope: true,
@@ -675,12 +674,12 @@ export function validateAuthoredAdd(
   }
   if (type === 'shape') {
     const rawKind = entry.shapeKind ?? rawProps.shapeKind ?? 'line';
-    if (rawKind !== 'line' && rawKind !== 'rect' && rawKind !== 'arrow') {
-      return { error: `shapeKind must be "line", "rect", or "arrow" (got ${String(rawKind)})` };
+    if (!isVectorShapeKind(rawKind)) {
+      return { error: `shapeKind must be "line", "rect", "arrow", "converge-arrows", "diverge-arrows", or "bracket-arrow" (got ${String(rawKind)})` };
     }
-    const shapeKind = rawKind as VectorShapeKind;
+    const shapeKind: VectorShapeKind = rawKind;
     const flatShape: Record<string, unknown> = { shapeKind };
-    for (const k of ['x1', 'y1', 'x2', 'y2', 'x', 'y', 'width', 'height', 'color', 'strokeWidth', 'dashPattern', 'opacity', 'cornerRadius', 'fillColor', 'fillOpacity', 'arrowHeadSize', 'bidirectional', ...LAYER_STYLING_PROP_KEYS] as const) {
+    for (const k of [...VECTOR_SHAPE_PROP_KEYS, ...LAYER_STYLING_PROP_KEYS] as const) {
       if (entry[k] !== undefined) flatShape[k] = entry[k];
     }
     const props: Record<string, unknown> = {
@@ -691,7 +690,7 @@ export function validateAuthoredAdd(
     };
     const shapeErr = validateVectorShapeProps(props);
     if (shapeErr) return { error: shapeErr };
-    const defaultLabel = shapeKind === 'line' ? '精细直线' : shapeKind === 'rect' ? '矩形边框' : '指向箭头';
+    const defaultLabel = VECTOR_SHAPE_KINDS.find((k) => k.id === shapeKind)?.label ?? '矢量图形';
     return {
       ok: true,
       kind: 'solid',

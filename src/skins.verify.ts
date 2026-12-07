@@ -5,11 +5,13 @@
 import assert from 'node:assert/strict';
 import {
   applySkin,
+  applySkinModePref,
   buildSkinsCss,
   DEFAULT_SKIN,
   findSkinByFamilyAndMode,
   getSkin,
   getSkinDef,
+  getSkinModePref,
   SKIN_FAMILIES,
   SKINS,
 } from './skins';
@@ -84,7 +86,14 @@ for (const s of SKINS) {
   gate('text/panelAlt', contrast(t.text, t.panelAlt), 4.5);
   gate('textMuted/panel', contrast(t.textMuted, t.panel), 4.5);
   gate('textDim/panel', contrast(t.textDim, t.panel), 4.4);
-  gate('onAccent/accent', contrast(t.onAccent, t.accent), 3);
+  gate('accent/panel', contrast(t.accent, t.panel), 4.5);
+  gate('accent/panelAlt', contrast(t.accent, t.panelAlt), 4.5);
+  gate('onAccent/accent', contrast(t.onAccent, t.accent), 4.5);
+  gate('danger/panel', contrast(t.danger, t.panel), 4.5);
+  gate('danger/panelAlt', contrast(t.danger, t.panelAlt), 4.5);
+  gate('onDanger/danger', contrast(t.onDanger, t.danger), 4.5);
+  gate('gold/panel', contrast(t.gold, t.panel), 4.5);
+  assert.notEqual(t.danger, t.accent, `${s.id}: danger 必须与 accent 区分`);
   gate('textStrong/hover', contrast(t.textStrong, t.hover), 4.5);
   gate('audioFxBadge/panelGold10', contrast(t.text, mixHex(t.gold, t.panel, 0.1)), 4.5);
   gate('headingInk/headingBg', contrast(t.headingInk, t.headingBg), 4.5);
@@ -106,6 +115,7 @@ for (const s of SKINS) {
   assert.ok(css.includes(`html[data-cc-skin='${s.id}']`), `${s.id} 覆盖块`);
 }
 assert.ok(css.includes('--cc-on-accent:'), 'on-accent 变量输出');
+assert.ok(css.includes('--cc-on-danger:'), 'on-danger 变量输出');
 assert.ok(css.includes('--cc-accent-soft:'), 'accent-soft 变量输出');
 assert.ok(css.includes('--cc-shadow-rgb:'), 'shadow-rgb 变量输出');
 assert.ok(css.includes('html, body { color-scheme: var(--cc-color-scheme); }'), 'color-scheme 跟随皮肤');
@@ -152,5 +162,16 @@ assert.equal(getSkin(), 'minimalism-light', '极简主义日间选择持久化')
 assert.equal(dataset.ccSkin, 'minimalism-light', '极简主义日间应用到文档');
 assert.equal(dataset.ccSkinFamily, 'minimalism', '极简主义家族标记同步更新');
 assert.equal(dataset.ccSkinMode, 'light', '极简主义日间模式标记同步更新');
+
+// ── System / Manual mode preference ──
+const autoId = applySkinModePref('system', 'liquid-glass');
+assert.equal(getSkinModePref(), 'system', '跟随系统模式持久化');
+assert.equal(dataset.ccSkinModePref, 'system', '跟随系统标记写入文档');
+assert.equal(autoId, 'liquid-glass-dark', '无 window.matchMedia 时默认解析为深色');
+
+const manualLightId = applySkinModePref('light', 'liquid-glass');
+assert.equal(getSkinModePref(), 'light', '手动日间模式持久化');
+assert.equal(dataset.ccSkinModePref, 'light', '手动日间标记写入文档');
+assert.equal(manualLightId, 'liquid-glass-light', '手动日间解析为 liquid-glass-light');
 
 process.stdout.write(`skins.verify: ok (${SKINS.length} skins, 4 families, 对比度门全过)\n`);

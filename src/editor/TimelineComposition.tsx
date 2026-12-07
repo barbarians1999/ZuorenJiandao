@@ -402,7 +402,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
                 : item.kind === 'text'
                 ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} frameOffset={-eb} />
                 : item.kind === 'solid'
-                ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
+                ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} frameOffset={-eb} />
                 : <MediaFill item={item} assets={visualAssets} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
                     muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
                     audioWindowActive={audioWindowActive}

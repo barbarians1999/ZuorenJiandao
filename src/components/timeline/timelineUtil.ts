@@ -8,8 +8,8 @@ import {
   TIMELINE_RULER_HEIGHT,
 } from '../../../shared/timeline-geometry';
 
-/** sticky track-head: pad 16 + compact label + track actions + 4px gaps */
-export const HEADER_W = 212;
+/** sticky track-head: pad 10 + stepper + compact label + 21px track actions + 2px gaps */
+export const HEADER_W = 240;
 export const MIN_ROW = 34;
 export const RULER_H = TIMELINE_RULER_HEIGHT;
 /** Equal-height tracks without per-row duck controls. */

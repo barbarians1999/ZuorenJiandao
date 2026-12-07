@@ -57,7 +57,18 @@ export function PreviewWorkspace({ preview, inspector, text, textVisible, onRigh
   const maskEditing = !textVisible && !!inspector && !inspector.collapsed && !inspector.selectedCaption && !isMosaicItem && activeTab === 'mask';
   const mosaicEditing = !textVisible && !!inspector && !inspector.collapsed && !inspector.selectedCaption && !isMosaicItem && activeTab === 'effects' && hasLocalClipMosaic;
   const showRightShell = textVisible || !!inspector;
-  return <div className="cc-preview-workspace">
+  // Compact windows: the right panel is a drawer the user opens on purpose, never a
+  // permanent cover over the video (CSS only applies this inside the narrow container query).
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+  return <div className="cc-preview-workspace" data-right-drawer={drawerOpen ? 'open' : 'closed'}>
     <PreviewPanel {...preview}
       maskEditing={maskEditing}
       mosaicEditing={mosaicEditing}
@@ -67,6 +78,11 @@ export function PreviewWorkspace({ preview, inspector, text, textVisible, onRigh
       onSetItemEffects={handleSetItemEffects}
       onSetCompositionMosaic={handleSetCompositionMosaic}
     />
+    {showRightShell && <button type="button" className="cc-right-drawer-toggle" aria-expanded={drawerOpen}
+      aria-label={t('右侧面板')} title={t('右侧面板')} onClick={() => setDrawerOpen((open) => !open)}>
+      {drawerOpen ? '›' : '‹'}
+    </button>}
+    {showRightShell && drawerOpen && <div className="cc-right-drawer-scrim" aria-hidden onClick={() => setDrawerOpen(false)} />}
     {showRightShell && <div className="cc-right-panel-shell">
       {(textVisible || !!inspector?.selectedCaption || !inspector?.selectedItem) && (
         <div className="cc-right-panel-tabs" role="tablist" aria-label={t('右侧面板')}>

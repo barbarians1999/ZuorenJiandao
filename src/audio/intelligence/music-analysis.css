@@ -4,19 +4,19 @@
   right: 4px;
   bottom: 0;
   z-index: 3;
-  height: 18px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 0 4px;
+  padding: 0 5px;
   border: 0;
   border-radius: 4px;
   background: var(--cc-panel);
   color: var(--cc-text-muted);
   cursor: pointer;
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -142,19 +142,19 @@
   cursor: pointer;
   font-size: 10px;
 }
-.cc-music-analysis-rhythm summary small { color: var(--cc-text-dim); font-size: 9px; font-variant-numeric: tabular-nums; }
+.cc-music-analysis-rhythm summary small { color: var(--cc-text-dim); font-size: 10px; font-variant-numeric: tabular-nums; }
 .cc-music-analysis-rhythm summary:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: 1px; }
 .cc-music-analysis-timing-row { padding: 0 7px 7px; }
-.cc-music-analysis-timing-row b { color: var(--cc-text); font-size: 9.5px; font-weight: 500; }
-.cc-music-analysis-timing-row p { margin: 3px 0 0; color: var(--cc-text-muted); font-size: 9px; line-height: 1.45; font-variant-numeric: tabular-nums; }
-.cc-music-analysis-timing-row small { display: block; margin-top: 3px; color: var(--cc-text-dim); font-size: 9px; }
+.cc-music-analysis-timing-row b { color: var(--cc-text); font-size: 10px; font-weight: 500; }
+.cc-music-analysis-timing-row p { margin: 3px 0 0; color: var(--cc-text-muted); font-size: 10px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.cc-music-analysis-timing-row small { display: block; margin-top: 3px; color: var(--cc-text-dim); font-size: 10px; }
 .cc-music-analysis-section-title { margin: 10px 0 6px; color: var(--cc-text-muted); font-size: 10px; font-weight: 600; }
 .cc-music-analysis-tags { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; margin: 0; }
 .cc-music-analysis-tags div { min-width: 0; display: flex; align-items: baseline; gap: 5px; }
-.cc-music-analysis-tags dt { flex: 0 0 auto; color: var(--cc-text-dim); font-size: 9.5px; }
+.cc-music-analysis-tags dt { flex: 0 0 auto; color: var(--cc-text-dim); font-size: 10px; }
 .cc-music-analysis-tags dd { min-width: 0; display: flex; align-items: baseline; gap: 4px; overflow: hidden; margin: 0; color: var(--cc-text); font-size: 10.5px; white-space: nowrap; }
 .cc-music-analysis-tags dd span { overflow: hidden; text-overflow: ellipsis; }
-.cc-music-analysis-tags dd small { color: var(--cc-text-dim); font-size: 9px; font-variant-numeric: tabular-nums; }
+.cc-music-analysis-tags dd small { color: var(--cc-text-dim); font-size: 10px; font-variant-numeric: tabular-nums; }
 .cc-music-analysis-sections { max-height: 126px; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .cc-music-analysis-sections li {
   display: grid;

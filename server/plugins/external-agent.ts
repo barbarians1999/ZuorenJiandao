@@ -18,7 +18,15 @@ import {
 } from '../external-agent/broker.ts';
 import { handleMcpRequest, mcpTools } from '../external-agent/mcp.ts';
 import { exportJianyingDraft } from '../external-agent/jianying-export.ts';
-import { CONNECT_CLIENTS, connectExternalClient, inspectExternalClients } from '../external-agent/client-connect.ts';
+import { CONNECT_CLIENTS, connectExternalClient, inspectExternalClients, type ClientToolExposure } from '../external-agent/client-connect.ts';
+import { inspectZrjdCli, installZrjdCli, uninstallZrjdCli } from '../external-agent/cli-install.ts';
+import {
+  inspectBundledSkill,
+  installBundledSkill,
+  SKILL_SYNC_CLIENTS,
+  uninstallBundledSkill,
+  type SkillSyncClient,
+} from '../external-agent/skill-install.ts';
 import { clearMcpDiscovery, mcpDiscoveryPath, writeMcpDiscovery } from '../external-agent/mcp-discovery.ts';
 import { claimBrowserProjectOwnership } from '../external-agent/project-edit-ownership.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
@@ -125,25 +133,64 @@ export async function handleExternalAgentBridge(
   if (write && url.pathname === '/connect-client') {
     const body = await readBridgeJson(req);
     const client = body.client;
+    const toolExposure: ClientToolExposure = body.toolExposure === 'progressive' ? 'progressive' : 'full';
     const token = externalMcpToken();
     if (typeof client !== 'string' || !CONNECT_CLIENTS.includes(client as (typeof CONNECT_CLIENTS)[number])) {
       sendBridgeJson(res, 400, { ok: false, error: 'invalid-client' });
       return;
     }
-    const result = await connectExternalClient(client, `${requestBaseUrl(req)}/api/external-mcp/mcp`, token);
+    const result = await connectExternalClient(
+      client,
+      `${requestBaseUrl(req)}/api/external-mcp/mcp`,
+      token,
+      { toolExposure },
+    );
+    sendBridgeJson(res, result.ok ? 200 : 500, result);
+    return;
+  }
+  if (write && url.pathname === '/install-cli') {
+    await readBridgeJson(req);
+    const result = await installZrjdCli();
+    sendBridgeJson(res, result.ok ? 200 : 500, result);
+    return;
+  }
+  if (write && url.pathname === '/uninstall-cli') {
+    await readBridgeJson(req);
+    const result = await uninstallZrjdCli();
+    sendBridgeJson(res, result.ok ? 200 : 500, result);
+    return;
+  }
+  if (write && url.pathname === '/install-skill') {
+    const body = await readBridgeJson(req);
+    const rawClients = Array.isArray(body.clients) ? body.clients : null;
+    const clients = rawClients
+      ? rawClients.filter((entry): entry is SkillSyncClient =>
+          typeof entry === 'string' && SKILL_SYNC_CLIENTS.includes(entry as SkillSyncClient))
+      : undefined;
+    const result = await installBundledSkill(clients?.length ? { clients } : {});
+    sendBridgeJson(res, result.ok ? 200 : 500, result);
+    return;
+  }
+  if (write && url.pathname === '/uninstall-skill') {
+    await readBridgeJson(req);
+    const result = await uninstallBundledSkill();
     sendBridgeJson(res, result.ok ? 200 : 500, result);
     return;
   }
   if (req.method === 'GET' && url.pathname === '/client-status') {
     const endpoint = `${requestBaseUrl(req)}/api/external-mcp/mcp`;
-    const clients = await inspectExternalClients(endpoint, externalMcpToken());
+    const [clients, cli, skill] = await Promise.all([
+      inspectExternalClients(endpoint, externalMcpToken()),
+      inspectZrjdCli(),
+      inspectBundledSkill(),
+    ]);
     const profile = runtimeProfile();
     const profileId = profile.mode === 'isolated-dev' ? profile.id : undefined;
     const rawDiscoveryPath = mcpDiscoveryPath({ profileId });
     const home = homedir();
     const rel = path.relative(home, rawDiscoveryPath);
     const discoveryPath = rel.startsWith('..') ? rawDiscoveryPath : `~/${rel.split(path.sep).join('/')}`;
-    sendBridgeJson(res, 200, { ok: true, endpoint, discoveryPath, clients });
+    sendBridgeJson(res, 200, { ok: true, endpoint, discoveryPath, clients, cli, skill });
     return;
   }
   await routeExternalAgentBridge(req, res, url, operations);

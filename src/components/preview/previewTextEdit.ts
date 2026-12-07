@@ -22,7 +22,7 @@ const COLOR_KEYS = ['color', 'textColor', 'fillColor', 'titleColor', 'inkColor']
 const FONT_SIZE_KEYS = ['fontSize', 'textSize', 'titleSize'] as const;
 const TEXT_KEYS = [
   'text', 'title', 'headline', 'heading', 'labelText', 'claimText', 'quoteLines',
-  'stepsText', 'itemsText', 'seriesText', 'slicesText', 'chartTitle', 'metricName',
+  'stepsText', 'itemsText', 'seriesText', 'slicesText', 'rowsText', 'tableTitle', 'headersText', 'chartTitle', 'metricName',
   'caption', 'quoteText', 'nameText', 'titleText',
   'line1Text', 'keyword', 'subtitle', 'content', 'label', 'subText',
 ] as const;

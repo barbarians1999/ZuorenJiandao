@@ -301,6 +301,18 @@ assert.equal(st.pacing, 'word', 'pacing routed to CaptionsData.pacing');
 assert.equal(draft3.getState().captions?.pacing, 'word');
 assert.ok(st.ignored?.some((k) => k.startsWith('maxLines')), 'unmapped style field reported in ignored');
 
+// fontSize > 2 像素防呆：自动按像素换算为画布比例，避免放大 1080 倍飞出屏幕
+const stPxGuard = await execCaptionsTool('edit_captions', { action: 'style', json: { fontSize: 66 } }, ctx3) as { ok: boolean; notes?: string[] };
+assert.equal(stPxGuard.ok, true);
+assert.ok(Math.abs((draft3.getState().captions?.styleOverride?.fontSize ?? 0) - 66 / 1080) < 1e-9, 'fontSize > 2 auto-converts as px');
+assert.ok(stPxGuard.notes?.some((n) => n.includes('66') && n.includes('1080')), 'coercion note explains px conversion');
+
+// fontSize <= 2 仍按画布比例直接透传，不产生转换提示
+const stRatio = await execCaptionsTool('edit_captions', { action: 'style', json: { fontSize: 0.06 } }, ctx3) as { ok: boolean; notes?: string[] };
+assert.equal(stRatio.ok, true);
+assert.ok(Math.abs((draft3.getState().captions?.styleOverride?.fontSize ?? 0) - 0.06) < 1e-9, 'fontSize <= 2 stays canvas ratio');
+assert.equal(stRatio.notes, undefined);
+
 // layout:锚点 top-center + 偏移 → CaptionsData.layout
 const ly = await execCaptionsTool('edit_captions', { action: 'layout', json: { preset: 'top-center', offsetYRatio: 0.05 } }, ctx3) as { ok: boolean; layout: { anchor: string; offsetYRatio: number } };
 assert.equal(ly.layout.anchor, 'top-center');

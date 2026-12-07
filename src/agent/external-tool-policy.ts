@@ -9,6 +9,7 @@ export const SERVER_DIRECT_TEMPLATE_IDS: ReadonlySet<string> = new Set([
   'zuoren-explainer-bar-chart',
   'zuoren-explainer-line-chart',
   'zuoren-explainer-pie-chart',
+  'zuoren-explainer-table',
 ]);
 
 const GLOBAL_READ_TOOL_NAMES: Record<string, true> = {

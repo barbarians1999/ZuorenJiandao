@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveCliRuntime } from './cli-install.ts';
 import { mcpTokenPath, type McpTokenLocation } from '../mcp-token.ts';
 
 export interface McpDiscoveryRecord {
@@ -14,6 +15,8 @@ export interface McpDiscoveryRecord {
   readonly authScheme: 'bearer';
   readonly tokenPath: string;
   readonly tokenEnvVar: 'OPENCHATCUT_MCP_TOKEN';
+  readonly cliCommand?: 'zrjd';
+  readonly cliScriptPath?: string;
   readonly updatedAt: string;
 }
 
@@ -58,6 +61,7 @@ export function mcpDiscoveryPath({ home = homedir(), profileId }: McpTokenLocati
 export function writeMcpDiscovery(options: WriteMcpDiscoveryOptions): { path: string; written: boolean } {
   const path = mcpDiscoveryPath(options);
   const cleanOrigin = options.origin.replace(/\/+$/, '');
+  const cliRuntime = resolveCliRuntime();
   const record: McpDiscoveryRecord = {
     app: 'ZuorenJiandao',
     version: options.version?.trim() || resolvePackageVersion(),
@@ -68,6 +72,7 @@ export function writeMcpDiscovery(options: WriteMcpDiscoveryOptions): { path: st
     authScheme: 'bearer',
     tokenPath: mcpTokenPath(options),
     tokenEnvVar: 'OPENCHATCUT_MCP_TOKEN',
+    ...(cliRuntime ? { cliCommand: 'zrjd' as const, cliScriptPath: cliRuntime.scriptPath } : {}),
     updatedAt: new Date().toISOString(),
   };
   try {

@@ -84,6 +84,7 @@ for (const forbidden of [
   '.cc-topbar',
   '.cc-dashboard-titlebar',
   '.cc-timeline-clip',
+  '.cc-storage-migration-banner',
 ]) {
   assert.ok(
     !REFRACTIVE_SURFACE_SELECTOR.includes(forbidden),

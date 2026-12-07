@@ -198,12 +198,12 @@
   color: var(--cc-text-strong);
 }
 .cc-project-confirm-delete {
-  background: color-mix(in srgb, var(--cc-danger) 16%, var(--cc-panel-alt));
-  color: var(--cc-danger);
+  background: var(--cc-danger);
+  color: var(--cc-on-danger);
   font-weight: 600;
 }
 .cc-project-confirm-delete:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--cc-danger) 24%, var(--cc-panel-alt));
+  filter: brightness(1.06);
 }
 .cc-project-confirm-busy {
   background: var(--cc-panel-alt);

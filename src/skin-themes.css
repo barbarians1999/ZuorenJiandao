@@ -59,13 +59,13 @@ html[data-cc-skin-mode='light'] .cc-preview-canvas-status {
 
 /* ── 1. 液态玻璃 (iOS 26 / Glisse-inspired Liquid Glass: Snell bezel refraction, diagonal specular rims, interactive spotlight & elastic press) ── */
 html[data-cc-skin-family='liquid-glass'] {
-  --cc-lg-blur: 20px;
-  --cc-lg-clear-blur: 2px;
-  --cc-lg-saturate: 1.75;
-  --cc-lg-gain: 1.07;
-  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel-alt) 68%, transparent);
-  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel-alt) 82%, transparent);
-  --cc-lg-clear-bg: rgba(24, 26, 32, 0.42);
+  --cc-lg-blur: 22px;
+  --cc-lg-clear-blur: 10px;
+  --cc-lg-saturate: 1.4;
+  --cc-lg-gain: 1.05;
+  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel-alt) 78%, transparent);
+  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel-alt) 84%, transparent);
+  --cc-lg-clear-bg: rgba(20, 22, 28, 0.74);
   --cc-lg-field-bg: rgba(110, 114, 124, 0.24);
   --cc-lg-field-bg-hover: rgba(136, 140, 152, 0.34);
   --cc-lg-press-glow: rgba(255, 255, 255, 0.20);
@@ -75,13 +75,13 @@ html[data-cc-skin-family='liquid-glass'] {
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] {
-  --cc-lg-blur: 20px;
-  --cc-lg-clear-blur: 2px;
-  --cc-lg-saturate: 1.92;
+  --cc-lg-blur: 22px;
+  --cc-lg-clear-blur: 10px;
+  --cc-lg-saturate: 1.45;
   --cc-lg-gain: 1.02;
-  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel) 66%, transparent);
-  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel) 84%, transparent);
-  --cc-lg-clear-bg: rgba(255, 255, 255, 0.56);
+  --cc-lg-popover-bg: color-mix(in srgb, var(--cc-panel) 84%, transparent);
+  --cc-lg-dialog-bg: color-mix(in srgb, var(--cc-panel) 86%, transparent);
+  --cc-lg-clear-bg: rgba(255, 255, 255, 0.72);
   --cc-lg-field-bg: rgba(252, 252, 254, 0.68);
   --cc-lg-field-bg-hover: rgba(255, 255, 255, 0.88);
   --cc-lg-press-glow: rgba(255, 255, 255, 0.58);
@@ -106,11 +106,7 @@ html[data-cc-skin-family='liquid-glass'] .cc-dashboard :is(.cc-dashboard-primary
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-storage-migration-banner {
-  background-color: var(--cc-lg-popover-bg) !important;
-  background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 34%, transparent 68%, rgba(255, 255, 255, 0.06) 100%)) !important;
-  background-size: 100% 100% !important;
-  background-origin: border-box !important;
-  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate));
+  background: var(--cc-panel);
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-storage-migration-primary {
@@ -191,11 +187,9 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
   .cc-bg-fill-presets button,
   .cc-animation-sample
 ) {
-  background: color-mix(in srgb, var(--cc-panel-alt) 62%, transparent);
-  border: 1px solid rgba(var(--cc-ink-rgb), 0.12);
-  box-shadow:
-    inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.16),
-    0 4px 14px rgba(var(--cc-shadow-rgb), 0.14);
+  background: var(--cc-panel-alt);
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.11);
+  box-shadow: 0 2px 10px rgba(var(--cc-shadow-rgb), 0.12);
 }
 
 html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
@@ -416,7 +410,7 @@ html[data-cc-skin-family='liquid-glass'] :is(
   background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 32%, transparent 68%, rgba(255, 255, 255, 0.08) 100%)) !important;
   background-size: 100% 100% !important;
   background-origin: border-box !important;
-  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
+  backdrop-filter: var(--cc-lg-filter, brightness(1)) blur(var(--cc-lg-blur)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.14) !important;
   box-shadow:
     inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.18),
@@ -438,7 +432,7 @@ html[data-cc-skin-family='liquid-glass'] :is(
   background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 30%, transparent 70%, rgba(255, 255, 255, 0.07) 100%)) !important;
   background-size: 100% 100% !important;
   background-origin: border-box !important;
-  backdrop-filter: blur(var(--cc-lg-blur)) var(--cc-lg-filter, brightness(1)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
+  backdrop-filter: var(--cc-lg-filter, brightness(1)) blur(var(--cc-lg-blur)) brightness(var(--cc-lg-gain)) saturate(var(--cc-lg-saturate)) !important;
   border: 1px solid rgba(var(--cc-ink-rgb), 0.15) !important;
   box-shadow:
     inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.16),
@@ -456,7 +450,7 @@ html[data-cc-skin-family='liquid-glass'] :is(
   background-image: var(--cc-lg-rim, linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0%, transparent 40%, transparent 65%, rgba(255, 255, 255, 0.14) 100%)) !important;
   background-size: 100% 100% !important;
   background-origin: border-box !important;
-  backdrop-filter: blur(var(--cc-lg-clear-blur)) var(--cc-lg-filter, brightness(1)) saturate(1.85) !important;
+  backdrop-filter: var(--cc-lg-filter, brightness(1)) blur(var(--cc-lg-clear-blur)) saturate(1.85) !important;
   border: 1px solid rgba(255, 255, 255, 0.22) !important;
   border-radius: 999px !important;
   box-shadow:
@@ -494,7 +488,6 @@ html[data-cc-skin-family='liquid-glass'] :is(
   .cc-scene-dialog,
   .cc-tracking-dialog,
   .cc-font-dialog,
-  .cc-storage-migration-banner,
   .cc-preview-canvas-status,
   .cc-preview-shuttle-badge,
   .cc-preview-transform-hud,
@@ -577,22 +570,12 @@ html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-export {
     0 2px 10px rgba(var(--cc-accent-rgb), 0.32) !important;
 }
 
-/* Interactive pointer-tracking spotlight & elastic press feel (uses ::before so .cc-tip::after stays intact) */
+/* Interactive pointer-tracking spotlight & elastic press feel — reserved for hero/primary actions */
 html[data-cc-skin-family='liquid-glass'] :is(
-  .cc-topbar-home,
-  .cc-utilities-trigger,
   .cc-skin-picker-trigger,
   .cc-topbar-export,
-  .cc-editor-settings-entry .cc-topbar-icon-button,
-  .cc-dashboard-header-actions .cc-topbar-icon-button,
   .cc-timeline-play-button,
   .cc-preview-play-button,
-  .cc-right-panel-tabs button,
-  .cc-insp-tabs button,
-  .cc-insp-segmented button,
-  .cc-caption-workspace-tabs button,
-  .cc-timeline-tabs > div,
-  .cc-library-tool,
   .cc-dashboard-primary-actions button,
   .cc-storage-migration-primary
 ) {
@@ -609,20 +592,10 @@ html[data-cc-skin-family='liquid-glass'] :is(
 }
 
 html[data-cc-skin-family='liquid-glass'] :is(
-  .cc-topbar-home,
-  .cc-utilities-trigger,
   .cc-skin-picker-trigger,
   .cc-topbar-export,
-  .cc-editor-settings-entry .cc-topbar-icon-button,
-  .cc-dashboard-header-actions .cc-topbar-icon-button,
   .cc-timeline-play-button,
   .cc-preview-play-button,
-  .cc-right-panel-tabs button,
-  .cc-insp-tabs button,
-  .cc-insp-segmented button,
-  .cc-caption-workspace-tabs button,
-  .cc-timeline-tabs > div,
-  .cc-library-tool,
   .cc-dashboard-primary-actions button,
   .cc-storage-migration-primary
 )::before {
@@ -832,11 +805,9 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
   .cc-bg-fill-presets button,
   .cc-animation-sample
 ) {
-  background: color-mix(in srgb, var(--cc-panel) 78%, transparent);
+  background: var(--cc-panel);
   border-color: rgba(var(--cc-ink-rgb), 0.09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 2px 10px rgba(var(--cc-shadow-rgb), 0.06);
+  box-shadow: 0 2px 8px rgba(var(--cc-shadow-rgb), 0.05);
 }
 
 html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(
@@ -920,7 +891,6 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
     .cc-scene-dialog,
     .cc-tracking-dialog,
     .cc-font-dialog,
-    .cc-storage-migration-banner,
     .cc-preview-canvas-status,
     .cc-preview-shuttle-badge,
     .cc-preview-transform-hud,
@@ -935,20 +905,10 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
 
 @media (prefers-reduced-motion: reduce) {
   html[data-cc-skin-family='liquid-glass'] :is(
-    .cc-topbar-home,
-    .cc-utilities-trigger,
     .cc-skin-picker-trigger,
     .cc-topbar-export,
-    .cc-editor-settings-entry .cc-topbar-icon-button,
-    .cc-dashboard-header-actions .cc-topbar-icon-button,
     .cc-timeline-play-button,
     .cc-preview-play-button,
-    .cc-right-panel-tabs button,
-    .cc-insp-tabs button,
-    .cc-insp-segmented button,
-    .cc-caption-workspace-tabs button,
-    .cc-timeline-tabs > div,
-    .cc-library-tool,
     .cc-dashboard-primary-actions button,
     .cc-storage-migration-primary
   ) {
@@ -957,6 +917,185 @@ html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-s
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
   }
 }
+
+/* ── 1b. Liquid Glass v2 calibration (critique F2/F4/F6/F7/F12/F18/F21/F23) ── */
+
+/* F2: refract the sharp backdrop first, then frost lightly (filter order handled in tokens above). */
+
+/* F18: dim the page cleanly; the dialog pane itself does the refraction. */
+html[data-cc-skin-family='liquid-glass'] :is(.cc-modal-backdrop, .cc-settings-backdrop, .cc-window-close-backdrop) {
+  background: rgba(var(--cc-shadow-rgb), 0.38);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* F7: only 导出 is a solid accent; engaged toggles are quiet luminous glass. */
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell :is(
+  .cc-timeline-tool-button[aria-pressed='true'],
+  .cc-caption-toggle.active
+),
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(
+  .cc-timeline-tool-button[aria-pressed='true'],
+  .cc-caption-toggle.active
+) {
+  background: linear-gradient(180deg, rgba(var(--cc-accent-rgb), 0.26), rgba(var(--cc-accent-rgb), 0.14)) !important;
+  color: var(--cc-accent) !important;
+  border: 1px solid rgba(var(--cc-accent-rgb), 0.55) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 0.5px rgba(var(--cc-accent-rgb), 0.25) !important;
+}
+
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(
+  .cc-timeline-tool-button[aria-pressed='true'],
+  .cc-caption-toggle.active
+) {
+  color: var(--cc-accent-deep) !important;
+}
+
+/* F21: glass rim PNG replaces the CSS hairline everywhere, in light mode too (no double borders). */
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] [data-cc-lg-rim='1']:not(.cc-topbar-export):not([aria-pressed='true']) {
+  border-color: transparent !important;
+}
+
+/* F6: separate glass bodies never touch, even in compact windows. */
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-actions {
+  gap: 6px;
+}
+
+/* F23: contrast calibration (WCAG AA). */
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-editor-settings-entry .cc-topbar-icon-button {
+  color: var(--cc-text-muted);
+}
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell .cc-topbar-export {
+  background-color: var(--cc-heading-bg) !important;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-primary-actions .cc-dashboard-new-project {
+  background-image: linear-gradient(180deg, #0a68d8 0%, #0055b3 100%);
+}
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard input::placeholder {
+  color: var(--cc-text-dim);
+  opacity: 1;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-skin-picker-option.is-active .cc-skin-picker-tagline {
+  color: var(--cc-text-muted);
+}
+
+/* F12: light-mode sliders keep a visible trough and a defined thumb. */
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(.cc-insp-range, .cc-timeline-zoom)::-webkit-slider-runnable-track {
+  background: rgba(var(--cc-ink-rgb), 0.16);
+}
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell :is(.cc-insp-range, .cc-timeline-zoom)::-webkit-slider-thumb {
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.38);
+  box-shadow: 0 1px 4px rgba(var(--cc-shadow-rgb), 0.30);
+}
+
+/* F5: top bar = three capsules (history · workspace tools · export). The capsule is the glass;
+   buttons inside are plain segments. */
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-actions { gap: 8px; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-group {
+  padding: 2px;
+  height: 40px;
+  border-radius: 999px;
+  background-color: var(--cc-lg-field-bg);
+  background-image: var(--cc-lg-rim, linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, transparent 45%));
+  background-size: 100% 100%;
+  background-origin: border-box;
+  border: 1px solid rgba(var(--cc-ink-rgb), 0.13);
+  box-shadow: inset 0 1px 0 rgba(var(--cc-ink-rgb), 0.2), var(--cc-lg-pill-shadow);
+}
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-group[data-cc-lg-rim='1'] { border-color: transparent; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-group.cc-topbar-group :is(
+  .cc-topbar-icon-button,
+  .cc-utilities-trigger,
+  .cc-skin-picker-trigger,
+  .cc-topbar-utility-cluster
+) {
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  height: 36px;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-group.cc-topbar-group :is(
+  .cc-topbar-icon-button,
+  .cc-utilities-trigger,
+  .cc-skin-picker-trigger
+):hover:not(:disabled) {
+  background-color: rgba(var(--cc-ink-rgb), 0.1) !important;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-group .cc-topbar-utility-cluster { padding: 0; gap: 2px; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-topbar-export { height: 40px !important; }
+
+/* F4: one control height per row. Timeline toolbar = 32px, top bar = 40px capsules / 36px segments. */
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-timeline-tool-group :is(
+  .cc-timeline-tool-button,
+  .cc-track-create > summary,
+  .cc-timeline-speed-trigger,
+  .cc-mic-group
+) {
+  height: 32px !important;
+  min-height: 32px !important;
+  box-sizing: border-box;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell .cc-timeline-tool-group .cc-mic-group .cc-timeline-tool-button {
+  height: 28px !important;
+  min-height: 28px !important;
+}
+
+/* F15: dashboard shares one radius scale: hero blocks 20px, controls full pill. */
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-primary-actions button { border-radius: 20px; }
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard :is(.cc-project-list-heading) { border-radius: 20px 20px 0 0; }
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-project-grid { border-radius: 0 0 20px 20px; }
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-toolbar-actions > label {
+  border-radius: 999px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  box-sizing: border-box;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-toolbar-actions input[type='search'] {
+  border-radius: 999px !important;
+  height: 36px !important;
+  box-sizing: border-box;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-action {
+  border-radius: 999px !important;
+  height: 36px !important;
+  padding: 0 16px !important;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-dashboard .cc-dashboard-heading h1 {
+  border-left: 0;
+  padding-left: 0;
+}
+
+/* ── 1c. WebGL2 glass controls (src/glass/): native elements keep behaviour, canvas draws the look ── */
+.cc-gl-canvas { position: absolute; pointer-events: none; display: block; }
+.cc-gl-canvas--under { z-index: 0; }
+.cc-gl-canvas--over { z-index: 2; }
+html[data-cc-skin-family='liquid-glass'] [data-cc-gl='tabs'] { position: relative; isolation: isolate; }
+html[data-cc-skin-family='liquid-glass'] [data-cc-gl='tabs'] > :not(canvas) { position: relative; z-index: 1; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell [data-cc-gl='tabs'] > :is([aria-selected='true'], [aria-pressed='true'], .active, .is-active),
+html[data-cc-skin-family='liquid-glass'] [data-cc-gl='tabs'] > :is([aria-selected='true'], [aria-pressed='true'], .active, .is-active),
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] .cc-editor-shell [data-cc-gl='tabs'] > :is([aria-selected='true'], [aria-pressed='true'], .active, .is-active),
+html[data-cc-skin-family='liquid-glass'][data-cc-skin-mode='light'] [data-cc-gl='tabs'] > :is([aria-selected='true'], [aria-pressed='true'], .active, .is-active) {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+html[data-cc-skin-family='liquid-glass'] [data-cc-gl='range'] { background: transparent !important; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell [data-cc-gl='range']::-webkit-slider-runnable-track { background: transparent !important; }
+html[data-cc-skin-family='liquid-glass'] .cc-editor-shell [data-cc-gl='range']::-webkit-slider-thumb { opacity: 0; }
+html[data-cc-skin-family='liquid-glass'] [data-cc-gl='range']::-moz-range-thumb { opacity: 0; }
+html[data-cc-skin-family='liquid-glass'] .cc-switch[data-cc-gl='switch'],
+html[data-cc-skin-family='liquid-glass'] .cc-switch[data-cc-gl='switch']:checked {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-cc-skin-family='liquid-glass'] .cc-switch[data-cc-gl='switch']::after,
+html[data-cc-skin-family='liquid-glass'] .cc-switch[data-cc-gl='switch']:checked::after { opacity: 0; }
+/* menus grow from their trigger with a spring (src/glass/popupGrow.ts) */
+html[data-cc-skin-family='liquid-glass'] :is(.cc-utilities-popover, .cc-skin-picker-popover, [popover].cc-popover-menu) { animation: none !important; }
 
 /* ── 2. 构成主义 (Constructivism: strict 0px planar geometry, bold structural rules, zero shadows, 90° block sliders) ── */
 html[data-cc-skin-family='constructivism'] :is(

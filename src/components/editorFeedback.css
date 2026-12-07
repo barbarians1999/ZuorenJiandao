@@ -1,9 +1,9 @@
 .cc-save-feedback { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; white-space: nowrap; }
 .cc-save-feedback .cc-save-status { font-size: 14px; color: var(--cc-text-muted); }
 .cc-save-feedback--saving .cc-save-status { color: var(--cc-text-dim); }
-.cc-save-feedback--error .cc-save-status { color: var(--cc-accent); }
-.cc-save-retry { border: 1px solid currentColor; background: transparent; color: var(--cc-accent); border-radius: 5px; padding: 4px 8px; font: inherit; font-size: 14px; cursor: pointer; }
-.cc-save-retry:hover { background: color-mix(in srgb, var(--cc-accent) 12%, transparent); }
+.cc-save-feedback--error .cc-save-status { color: var(--cc-danger); }
+.cc-save-retry { border: 1px solid currentColor; background: transparent; color: var(--cc-danger); border-radius: 5px; padding: 4px 8px; font: inherit; font-size: 14px; cursor: pointer; }
+.cc-save-retry:hover { background: color-mix(in srgb, var(--cc-danger) 12%, transparent); }
 .cc-save-retry:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
 .cc-timeline-clip.is-linked-follower:not(.is-selected) { outline: 2px dashed var(--cc-accent); outline-offset: -2px; }
 .cc-timeline-clip.is-linked-follower.is-link-blocked:not(.is-selected) { outline-style: dotted; }

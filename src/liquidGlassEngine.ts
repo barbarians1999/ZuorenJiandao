@@ -24,7 +24,6 @@ export const REFRACTIVE_REGULAR_SELECTOR = [
   '.cc-scene-dialog',
   '.cc-tracking-dialog',
   '.cc-font-dialog',
-  '.cc-storage-migration-banner',
 ].join(', ');
 
 export const REFRACTIVE_CLEAR_SELECTOR = [
@@ -37,34 +36,27 @@ export const REFRACTIVE_CLEAR_SELECTOR = [
 export const REFRACTIVE_SURFACE_SELECTOR = `${REFRACTIVE_REGULAR_SELECTOR}, ${REFRACTIVE_CLEAR_SELECTOR}`;
 
 export const INTERACTIVE_PILL_SELECTOR = [
-  '.cc-topbar-home',
-  '.cc-utilities-trigger',
   '.cc-skin-picker-trigger',
   '.cc-topbar-export',
-  '.cc-editor-settings-entry .cc-topbar-icon-button',
-  '.cc-dashboard-header-actions .cc-topbar-icon-button',
   '.cc-timeline-play-button',
   '.cc-preview-play-button',
-  '.cc-right-panel-tabs button',
-  '.cc-insp-tabs button',
-  '.cc-insp-segmented button',
-  '.cc-caption-workspace-tabs button',
-  '.cc-timeline-tabs > div',
-  '.cc-library-tool',
   '.cc-dashboard-primary-actions button',
   '.cc-storage-migration-primary',
 ].join(', ');
 
 export const ALONG_RIM_PILL_SELECTOR = [
   '.cc-topbar-home',
-  '.cc-utilities-trigger',
-  '.cc-skin-picker-trigger',
+  '.cc-utilities-trigger:not(.cc-topbar-group *)',
+  '.cc-skin-picker-trigger:not(.cc-topbar-group *)',
   '.cc-topbar-export',
+  '.cc-editor-settings-entry .cc-topbar-icon-button:not(.cc-topbar-group *)',
+  '.cc-topbar-group',
   '.cc-timeline-play-button',
   '.cc-preview-play-button',
-  '.cc-dashboard-primary-actions button',
-  '.cc-storage-migration-primary',
 ].join(', ');
+
+// Everything the engine may decorate, used to cheaply filter DOM mutations.
+const WATCH_SELECTOR = `${REFRACTIVE_SURFACE_SELECTOR}, ${ALONG_RIM_PILL_SELECTOR}`;
 
 export type RgbaColour = readonly [number, number, number, number];
 
@@ -694,6 +686,9 @@ export function initLiquidGlassEngine(): () => void {
       `${REFRACTIVE_SURFACE_SELECTOR}, ${ALONG_RIM_PILL_SELECTOR}`,
     );
     for (const el of candidates) {
+      // Closed <details>/hidden menus still report a layout box in some cases; never
+      // build filters or rim textures for surfaces the user cannot see.
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
       if (!trackedElements.has(el)) {
         trackedElements.add(el);
         resizeObserver?.observe(el);
@@ -817,16 +812,33 @@ export function initLiquidGlassEngine(): () => void {
       }
     });
 
+    // Playback ticks mutate text nodes and timeline children constantly. Only rescan when a
+    // glass surface/pill could actually have appeared, or a popover/dialog toggled.
+    const relevantNode = (node: Node): boolean =>
+      node instanceof Element &&
+      (node.matches(WATCH_SELECTOR) || node.querySelector(WATCH_SELECTOR) !== null);
     bodyObserver = new MutationObserver((records) => {
       if (!active) return;
       for (const record of records) {
-        if (record.type === 'childList' && (record.addedNodes.length > 0 || record.removedNodes.length > 0)) {
-          scheduleScan();
-          return;
+        if (record.type === 'childList') {
+          for (const node of record.addedNodes) {
+            if (relevantNode(node)) {
+              scheduleScan();
+              return;
+            }
+          }
+          continue;
         }
-        if (record.type === 'attributes') {
-          scheduleScan();
-          return;
+        if (record.type === 'attributes' && record.target instanceof Element) {
+          const target = record.target;
+          if (
+            record.attributeName === 'class'
+              ? target.matches(WATCH_SELECTOR)
+              : true
+          ) {
+            scheduleScan();
+            return;
+          }
         }
       }
     });

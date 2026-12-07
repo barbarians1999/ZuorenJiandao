@@ -69,6 +69,7 @@ for (const [templateId, textKey, sample] of [
   ['zuoren-explainer-bar-chart', 'itemsText', '德国 | 45 | 年'],
   ['zuoren-explainer-line-chart', 'seriesText', '*钢产量 | 135, 3448'],
   ['zuoren-explainer-pie-chart', 'slicesText', '*文盲人口 | 80\n识字人口 | 20'],
+  ['zuoren-explainer-table', 'rowsText', '土地 | 私有 | *公有'],
 ] as const) {
   const chartItem = {
     ...base,

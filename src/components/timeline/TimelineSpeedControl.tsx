@@ -215,7 +215,7 @@ export function TimelineSpeedControl({
   return (
     <div data-testid="timeline-speed-control" onBlur={handleBlur} style={{ position: 'relative', flexShrink: 0 }}>
       <button type="button" disabled={!item} aria-expanded={open} aria-label={t('变速')}
-        className="cc-tip" data-tip={t('变速')} onClick={() => setOpen((value) => !value)}
+        className="cc-tip cc-timeline-speed-trigger" data-tip={t('变速')} onClick={() => setOpen((value) => !value)}
         style={{
           height: 24, minWidth: 45, padding: '0 6px',
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,

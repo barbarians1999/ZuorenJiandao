@@ -13,7 +13,7 @@ import { TrackAudioControl } from '../audio/TrackAudioControl';
 
 
 const flagBtn = (active: boolean): React.CSSProperties => ({
-  width: 17, height: 17, display: 'grid', placeItems: 'center',
+  width: 21, height: 22, display: 'grid', placeItems: 'center',
   background: active ? theme.panelAlt : 'none', border: 'none', borderRadius: 4, cursor: 'pointer', padding: 0,
   color: active ? theme.accent : theme.textMuted, opacity: 1, flexShrink: 0,
 });

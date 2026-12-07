@@ -1,12 +1,17 @@
-import { useId } from 'react';
-import { AbsoluteFill, getRemotionEnvironment, useCurrentFrame, useVideoConfig } from 'remotion';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { AbsoluteFill, continueRender, delayRender, getRemotionEnvironment, useCurrentFrame, useVideoConfig } from 'remotion';
 import { getCompiledTemplate } from '../template-host';
 import type { AspectFit, TimelineItem, Watermark } from './types';
 import { VisualClipSurface } from './TimelineMediaLayer';
 import { resolveTextStyle, TEXT_ANCHOR_MARGIN_X, TEXT_ANCHOR_MARGIN_Y, textBackgroundColor, textColorWithOpacity, textShadowValue, titleAnimationStyle, titleGraphemes, titleWords } from './textStyles';
 import { animationProgress } from './clipAnimation';
 import { getPaperGrainDataUrl, resolvePaperBackground } from './paperBackgrounds';
-import { resolveVectorShape, type ResolvedVectorShape } from './vectorShapes';
+import {
+  buildTopologyGeometry,
+  isTopologyVectorShape,
+  resolveVectorShape,
+  type ResolvedVectorShape,
+} from './vectorShapes';
 import { isVirtualCameraItem } from './virtualCamera';
 import { TextStrokeFilterDefs } from './TextStrokeFilterDefs';
 import { composeTextFilterCss, sanitizeSvgId, type TextStrokeSpec } from './textStroke';
@@ -17,18 +22,108 @@ function vectorDashArray(shape: ResolvedVectorShape): string | undefined {
   return undefined;
 }
 
-function VectorShapeSvg({ shape, canvasW, canvasH }: {
+function renderVectorShapeContent({
+  shape,
+  canvasW,
+  canvasH,
+  markerId,
+  clipId,
+  drawP,
+}: {
   shape: ResolvedVectorShape;
   canvasW: number;
   canvasH: number;
+  markerId: string;
+  clipId: string;
+  drawP: number;
 }) {
-  const markerId = `cc-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const dash = vectorDashArray(shape);
   const opacity = shape.opacity / 100;
   const px1 = shape.x1 * canvasW;
   const py1 = shape.y1 * canvasH;
   const px2 = shape.x2 * canvasW;
   const py2 = shape.y2 * canvasH;
+  const animated = shape.drawDurationSec > 0 && drawP < 0.9999;
+
+  if (isTopologyVectorShape(shape.kind)) {
+    const geom = buildTopologyGeometry(shape, canvasW, canvasH);
+    const primaryP = !animated ? 1 : Math.max(0, Math.min(1, drawP / 0.52));
+    const secondaryP = !animated ? 1 : Math.max(0, Math.min(1, (drawP - 0.38) / 0.52));
+    const headOpacity = !animated ? 1 : Math.max(0, Math.min(1, (drawP - 0.88) / 0.12));
+    const useDashClip = animated && dash !== undefined;
+    const pad = shape.arrowHeadSize + shape.strokeWidth + 8;
+    const clipX = geom.box.x - pad;
+    const clipY = geom.box.y - pad;
+    const clipW = geom.box.width + pad * 2;
+    const clipH = geom.box.height + pad * 2;
+    const clipRect = shape.direction === 'left'
+      ? { x: clipX + clipW * (1 - drawP), y: clipY, width: clipW * drawP, height: clipH }
+      : shape.direction === 'down'
+        ? { x: clipX, y: clipY, width: clipW, height: clipH * drawP }
+        : shape.direction === 'up'
+          ? { x: clipX, y: clipY + clipH * (1 - drawP), width: clipW, height: clipH * drawP }
+          : { x: clipX, y: clipY, width: clipW * drawP, height: clipH };
+
+    return (
+      <svg
+        viewBox={`0 0 ${canvasW} ${canvasH}`}
+        width="100%"
+        height="100%"
+        style={{ display: 'block', overflow: 'visible', opacity, pointerEvents: 'none' }}
+      >
+        {useDashClip && (
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={clipRect.x} y={clipRect.y} width={Math.max(0, clipRect.width)} height={Math.max(0, clipRect.height)} />
+            </clipPath>
+          </defs>
+        )}
+        <g clipPath={useDashClip ? `url(#${clipId})` : undefined}>
+          {geom.paths.map((seg, i) => {
+            const stageP = seg.stage === 'primary' ? primaryP : secondaryP;
+            if (animated && !useDashClip && stageP <= 0.002) return null;
+            return (
+              <path
+                key={i}
+                d={seg.d}
+                fill="none"
+                stroke={shape.color}
+                strokeWidth={shape.strokeWidth}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pathLength={!useDashClip && animated ? 100 : undefined}
+                strokeDasharray={!useDashClip && animated ? '100 100' : dash}
+                strokeDashoffset={!useDashClip && animated ? 100 * (1 - stageP) : undefined}
+              />
+            );
+          })}
+        </g>
+        {headOpacity > 0.01 && geom.arrowheads.map((ah, i) => (
+          <polygon
+            key={`ah-${i}`}
+            points={ah.points}
+            fill={shape.color}
+            opacity={headOpacity}
+          />
+        ))}
+      </svg>
+    );
+  }
+
+  const headReveal = !animated ? 1 : Math.max(0, Math.min(1, (drawP - 0.88) / 0.12));
+  const strokeProps = animated && dash === undefined
+    ? {
+        pathLength: 100,
+        strokeDasharray: '100 100',
+        strokeDashoffset: 100 * (1 - drawP),
+      }
+    : {
+        strokeDasharray: dash,
+      };
+  const clipRectProps = animated && dash !== undefined
+    ? { x: 0, y: 0, width: canvasW * drawP, height: canvasH }
+    : null;
+
   return (
     <svg
       viewBox={`0 0 ${canvasW} ${canvasH}`}
@@ -36,61 +131,134 @@ function VectorShapeSvg({ shape, canvasW, canvasH }: {
       height="100%"
       style={{ display: 'block', overflow: 'visible', opacity, pointerEvents: 'none' }}
     >
-      {shape.kind === 'arrow' && (
+      {(shape.kind === 'arrow' || clipRectProps) && (
         <defs>
-          <marker
-            id={markerId}
-            markerWidth={shape.arrowHeadSize}
-            markerHeight={shape.arrowHeadSize}
-            refX={shape.arrowHeadSize * 0.72}
-            refY={shape.arrowHeadSize / 2}
-            orient="auto-start-reverse"
-            markerUnits="userSpaceOnUse"
-          >
-            <path
-              d={`M 0 0 L ${shape.arrowHeadSize} ${shape.arrowHeadSize / 2} L 0 ${shape.arrowHeadSize} Z`}
-              fill={shape.color}
-            />
-          </marker>
+          {shape.kind === 'arrow' && (
+            <marker
+              id={markerId}
+              markerWidth={shape.arrowHeadSize}
+              markerHeight={shape.arrowHeadSize}
+              refX={shape.arrowHeadSize * 0.72}
+              refY={shape.arrowHeadSize / 2}
+              orient="auto-start-reverse"
+              markerUnits="userSpaceOnUse"
+            >
+              <path
+                d={`M 0 0 L ${shape.arrowHeadSize} ${shape.arrowHeadSize / 2} L 0 ${shape.arrowHeadSize} Z`}
+                fill={shape.color}
+                opacity={headReveal}
+              />
+            </marker>
+          )}
+          {clipRectProps && (
+            <clipPath id={clipId}>
+              <rect {...clipRectProps} />
+            </clipPath>
+          )}
         </defs>
       )}
-      {shape.kind === 'rect' ? (
-        <rect
-          x={shape.x * canvasW}
-          y={shape.y * canvasH}
-          width={Math.max(1, shape.width * canvasW)}
-          height={Math.max(1, shape.height * canvasH)}
-          rx={shape.cornerRadius}
-          ry={shape.cornerRadius}
-          fill={shape.fillOpacity > 0 ? shape.fillColor : 'none'}
-          fillOpacity={shape.fillOpacity > 0 ? shape.fillOpacity / 100 : 0}
-          stroke={shape.color}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-        />
-      ) : (
-        <line
-          x1={px1}
-          y1={py1}
-          x2={px2}
-          y2={py2}
-          stroke={shape.color}
-          strokeWidth={shape.strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={dash}
-          markerEnd={shape.kind === 'arrow' ? `url(#${markerId})` : undefined}
-          markerStart={shape.kind === 'arrow' && shape.bidirectional ? `url(#${markerId})` : undefined}
-        />
-      )}
+      <g clipPath={clipRectProps ? `url(#${clipId})` : undefined}>
+        {shape.kind === 'rect' ? (
+          <rect
+            x={shape.x * canvasW}
+            y={shape.y * canvasH}
+            width={Math.max(1, shape.width * canvasW)}
+            height={Math.max(1, shape.height * canvasH)}
+            rx={shape.cornerRadius}
+            ry={shape.cornerRadius}
+            fill={shape.fillOpacity > 0 ? shape.fillColor : 'none'}
+            fillOpacity={shape.fillOpacity > 0 ? shape.fillOpacity / 100 : 0}
+            stroke={shape.color}
+            strokeWidth={shape.strokeWidth}
+            {...strokeProps}
+          />
+        ) : (
+          <path
+            d={`M ${px1} ${py1} L ${px2} ${py2}`}
+            fill="none"
+            stroke={shape.color}
+            strokeWidth={shape.strokeWidth}
+            strokeLinecap="round"
+            {...strokeProps}
+            markerEnd={shape.kind === 'arrow' && (!animated || headReveal > 0.02) ? `url(#${markerId})` : undefined}
+            markerStart={shape.kind === 'arrow' && shape.bidirectional && (!animated || drawP > 0.05) ? `url(#${markerId})` : undefined}
+          />
+        )}
+      </g>
     </svg>
   );
 }
 
-export function SolidLayer({ item, canvasW, canvasH, borderRadius }: {
+function AnimatedVectorShapeSvg({
+  shape,
+  item,
+  frameOffset,
+  canvasW,
+  canvasH,
+}: {
+  shape: ResolvedVectorShape;
+  item: TimelineItem;
+  frameOffset: number;
+  canvasW: number;
+  canvasH: number;
+}) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '_');
+  const localFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
+  const { fps } = useVideoConfig();
+  const curSec = fps > 0 ? localFrame / fps : 0;
+  const rawP = Math.max(0, Math.min(1, (curSec - shape.drawStartSec) / Math.max(0.05, shape.drawDurationSec)));
+  const drawP = 1 - Math.pow(1 - rawP, 3);
+  return renderVectorShapeContent({
+    shape,
+    canvasW,
+    canvasH,
+    markerId: `cc-arrow-${uid}`,
+    clipId: `cc-shape-clip-${uid}`,
+    drawP,
+  });
+}
+
+function VectorShapeSvg({
+  shape,
+  item,
+  frameOffset,
+  canvasW,
+  canvasH,
+}: {
+  shape: ResolvedVectorShape;
+  item: TimelineItem;
+  frameOffset: number;
+  canvasW: number;
+  canvasH: number;
+}) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (shape.drawDurationSec > 0) {
+    return (
+      <AnimatedVectorShapeSvg
+        shape={shape}
+        item={item}
+        frameOffset={frameOffset}
+        canvasW={canvasW}
+        canvasH={canvasH}
+      />
+    );
+  }
+  return renderVectorShapeContent({
+    shape,
+    canvasW,
+    canvasH,
+    markerId: `cc-arrow-${uid}`,
+    clipId: `cc-shape-clip-${uid}`,
+    drawP: 1,
+  });
+}
+
+export function SolidLayer({ item, canvasW, canvasH, borderRadius, frameOffset = 0 }: {
   item: TimelineItem;
   canvasW: number;
   canvasH: number;
   borderRadius: number;
+  frameOffset?: number;
 }) {
   if (isVirtualCameraItem(item)) return null;
   const shape = resolveVectorShape(item.props);
@@ -98,7 +266,7 @@ export function SolidLayer({ item, canvasW, canvasH, borderRadius }: {
     return (
       <VisualClipSurface item={item} fit="cover" canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
         <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'visible' }}>
-          <VectorShapeSvg shape={shape} canvasW={canvasW} canvasH={canvasH} />
+          <VectorShapeSvg shape={shape} item={item} frameOffset={frameOffset} canvasW={canvasW} canvasH={canvasH} />
         </AbsoluteFill>
       </VisualClipSurface>
     );
@@ -175,6 +343,215 @@ export function WatermarkLayer({ watermark, canvasH }: { watermark: Watermark; c
   if (watermark.position[1] === 'l') style.left = pad;
   else style.right = pad;
   return <AbsoluteFill style={{ pointerEvents: 'none' }}><div style={style}>{watermark.text}</div></AbsoluteFill>;
+}
+
+interface MeasuredTextLine {
+  left: number;
+  right: number;
+  bottom: number;
+}
+
+function measureDomTextLines(container: HTMLElement, fontSize: number): MeasuredTextLine[] {
+  if (typeof document === 'undefined') return [];
+  const box = container.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return [];
+  const sx = container.offsetWidth > 0 ? box.width / container.offsetWidth : 1;
+  const sy = container.offsetHeight > 0 ? box.height / container.offsetHeight : 1;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const rawRects: Array<{ left: number; right: number; bottom: number; cy: number }> = [];
+  let node = walker.nextNode();
+  while (node) {
+    if (node.textContent && node.textContent.replace(/[\r\n\s]/g, '').length > 0) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const clientRects = range.getClientRects();
+      for (let i = 0; i < clientRects.length; i += 1) {
+        const r = clientRects[i]!;
+        if (r.width < 1 || r.height < 1) continue;
+        const left = (r.left - box.left) / sx;
+        const right = (r.right - box.left) / sx;
+        const top = (r.top - box.top) / sy;
+        const bottom = (r.bottom - box.top) / sy;
+        rawRects.push({ left, right, bottom, cy: (top + bottom) / 2 });
+      }
+    }
+    node = walker.nextNode();
+  }
+  rawRects.sort((a, b) => a.cy - b.cy || a.left - b.left);
+  const lineMergeTol = Math.max(8, fontSize * 0.48);
+  const merged: Array<{ left: number; right: number; bottom: number; cy: number }> = [];
+  for (const r of rawRects) {
+    const prev = merged[merged.length - 1];
+    if (prev && Math.abs(r.cy - prev.cy) <= lineMergeTol) {
+      prev.left = Math.min(prev.left, r.left);
+      prev.right = Math.max(prev.right, r.right);
+      prev.bottom = Math.max(prev.bottom, r.bottom);
+    } else {
+      merged.push({ ...r });
+    }
+  }
+  return merged.map(({ left, right, bottom }) => ({ left, right, bottom }));
+}
+
+function underlineLineProgress(
+  lineIndex: number,
+  localFrame: number,
+  fps: number,
+  times: readonly number[],
+  durationSec: number,
+): number {
+  if (!times.length) return 1;
+  const startSec = lineIndex < times.length
+    ? times[lineIndex]!
+    : times[times.length - 1]! + 0.45 * (lineIndex - times.length + 1);
+  const curSec = fps > 0 ? localFrame / fps : 0;
+  const raw = Math.max(0, Math.min(1, (curSec - startSec) / Math.max(0.05, durationSec)));
+  return 1 - Math.pow(1 - raw, 3);
+}
+
+function PerLineBaselineText({
+  text,
+  fontSize,
+  fontFamily,
+  fontWeight,
+  fontStyle,
+  letterSpacing,
+  lineHeight,
+  align,
+  dw,
+  dh,
+  color,
+  thickness,
+  offsetPx,
+  lineTimesSec,
+  durationSec,
+  localFrame,
+  fps,
+  children,
+}: {
+  text: string;
+  fontSize: number;
+  fontFamily: string;
+  fontWeight: number;
+  fontStyle: string;
+  letterSpacing: number;
+  lineHeight: number;
+  align: string;
+  dw: number;
+  dh: number;
+  color: string;
+  thickness: number;
+  offsetPx: number;
+  lineTimesSec: readonly number[];
+  durationSec: number;
+  localFrame: number;
+  fps: number;
+  children: React.ReactNode;
+}) {
+  const innerRef = useRef<HTMLSpanElement | null>(null);
+  const [lines, setLines] = useState<MeasuredTextLine[]>([]);
+  const [renderHandle] = useState<number | null>(() => (
+    typeof document !== 'undefined' && getRemotionEnvironment().isRendering
+      ? delayRender('Measuring per-line text baseline')
+      : null
+  ));
+  const releasedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    let cancelled = false;
+    const finish = () => {
+      if (renderHandle === null || releasedRef.current) return;
+      const release = () => {
+        if (cancelled || releasedRef.current) return;
+        releasedRef.current = true;
+        continueRender(renderHandle);
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(release));
+      } else {
+        release();
+      }
+    };
+    if (!el) {
+      finish();
+      return () => { cancelled = true; };
+    }
+    const measure = () => setLines(measureDomTextLines(el, fontSize));
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.status !== 'loaded') {
+      measure();
+      void document.fonts.ready.then(() => {
+        if (!cancelled && innerRef.current) measure();
+        finish();
+      });
+    } else {
+      measure();
+      finish();
+    }
+    return () => {
+      cancelled = true;
+      if (renderHandle !== null && !releasedRef.current) {
+        releasedRef.current = true;
+        continueRender(renderHandle);
+      }
+    };
+  }, [renderHandle, text, fontSize, fontFamily, fontWeight, fontStyle, letterSpacing, lineHeight, align, dw, dh]);
+
+  const ssrFallback = typeof document === 'undefined';
+  return (
+    <span style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
+      {lines.map((line, idx) => {
+        const p = underlineLineProgress(idx, localFrame, fps, lineTimesSec, durationSec);
+        if (p <= 0.002) return null;
+        return (
+          <span
+            key={idx}
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: line.left,
+              top: line.bottom + offsetPx,
+              width: Math.max(2, line.right - line.left),
+              height: thickness,
+              background: color,
+              borderRadius: thickness / 2,
+              transform: `scaleX(${p.toFixed(4)})`,
+              transformOrigin: 'left center',
+              zIndex: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        );
+      })}
+      {ssrFallback && text.split('\n').map((lineText, lineIdx) => {
+        if (!lineText.trim()) return null;
+        const p = underlineLineProgress(lineIdx, localFrame, fps, lineTimesSec, durationSec);
+        return (
+          <span
+            key={`ssr-ul-${lineIdx}`}
+            aria-hidden="true"
+            data-per-line-underline={lineIdx}
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: (lineIdx + 1) * fontSize * lineHeight - (fontSize * (lineHeight - 1)) / 2 + offsetPx,
+              height: thickness,
+              background: color,
+              borderRadius: thickness / 2,
+              transform: `scaleX(${p.toFixed(4)})`,
+              transformOrigin: 'left center',
+              zIndex: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        );
+      })}
+      <span ref={innerRef} style={{ position: 'relative', zIndex: 1, display: 'inline-block', maxWidth: '100%' }}>
+        {children}
+      </span>
+    </span>
+  );
 }
 
 export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
@@ -303,6 +680,8 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
     : null;
   const accentLeft = style.accentBarPosition === 'left' ? style.accentBarWidth : 0;
   const accentTop = style.accentBarPosition === 'top' ? style.accentBarWidth : 0;
+  const perLineActive = style.underlineMode === 'per-line-baseline';
+  const extraUnderlineBottom = perLineActive ? (style.underlineOffsetPx + style.underlineThickness + 2) : 0;
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
       <TextStrokeFilterDefs id={strokeFilterId} spec={strokeSpec} />
@@ -322,7 +701,7 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
           whiteSpace: 'pre-wrap',
           display: 'inline-block',
           paddingTop: style.backgroundPaddingY + accentTop,
-          paddingBottom: style.backgroundPaddingY,
+          paddingBottom: style.backgroundPaddingY + extraUnderlineBottom,
           paddingLeft: style.backgroundPaddingX + accentLeft,
           paddingRight: style.backgroundPaddingX,
           borderRadius: style.backgroundRadius,
@@ -375,7 +754,29 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
               textShadow: !strokeSpec && !cardBg ? shadowCss : undefined,
             }}
           >
-            {renderTextBody()}
+            {perLineActive ? (
+              <PerLineBaselineText
+                text={style.text}
+                fontSize={style.fontSize}
+                fontFamily={style.fontFamily}
+                fontWeight={style.fontWeight}
+                fontStyle={style.fontStyle}
+                letterSpacing={style.letterSpacing}
+                lineHeight={style.lineHeight}
+                align={align}
+                dw={dw}
+                dh={dh}
+                color={style.underlineColor}
+                thickness={style.underlineThickness}
+                offsetPx={style.underlineOffsetPx}
+                lineTimesSec={style.underlineLineTimesSec}
+                durationSec={style.underlineDurationSec}
+                localFrame={localFrame}
+                fps={fps}
+              >
+                {renderTextBody()}
+              </PerLineBaselineText>
+            ) : renderTextBody()}
           </span>
           {style.strikeAnimated && strikeP > 0 && (
             <span

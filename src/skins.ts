@@ -3,6 +3,7 @@
 
 export type SkinFamilyId = 'liquid-glass' | 'constructivism' | 'material' | 'minimalism';
 export type SkinMode = 'dark' | 'light';
+export type SkinModePref = 'system' | SkinMode;
 
 export interface SkinTokens {
   bg: string;
@@ -30,6 +31,7 @@ export interface SkinTokens {
   select: string;
   success: string;
   danger: string;
+  onDanger: string;
   tlTrack: string;
   tlSidePanel: string;
   trackVideo: string;
@@ -75,7 +77,7 @@ const LIQUID_GLASS_DARK: SkinTokens = {
   headingBg: '#006be6', headingInk: '#ffffff', headingEdge: '#5cb0ff',
   accent: '#3b9eff', accentDeep: '#006be6', accentRgb: '59,158,255', onAccent: '#071426',
   inkRgb: '242,242,247', shadowRgb: '0,0,0', colorScheme: 'dark',
-  gold: '#e6b84c', select: '#3b9eff', success: '#30d158', danger: '#ff453a',
+  gold: '#e6b84c', select: '#3b9eff', success: '#30d158', danger: '#ff564b', onDanger: '#140504',
   tlTrack: '#141518', tlSidePanel: '#191a1e',
   trackVideo: '#5ac8fa', trackAudioA1: '#30d158', trackAudioA2: '#64d2ff', trackCaption: '#bf5af2',
   trackVideoInk: '#071426', trackAudioInk: '#061f0d', trackCaptionInk: '#12061c',
@@ -88,9 +90,9 @@ const LIQUID_GLASS_LIGHT: SkinTokens = {
   border: '#dcdfe5', borderLight: '#c4c9d2',
   text: '#1d1d1f', textMuted: '#515154', textDim: '#68686d', textStrong: '#000000',
   headingBg: '#006be6', headingInk: '#ffffff', headingEdge: '#4da3ff',
-  accent: '#006be6', accentDeep: '#0055bd', accentRgb: '0,107,230', onAccent: '#ffffff',
+  accent: '#0062d6', accentDeep: '#004fb0', accentRgb: '0,98,214', onAccent: '#ffffff',
   inkRgb: '29,29,31', shadowRgb: '15,23,36', colorScheme: 'light',
-  gold: '#b88214', select: '#006be6', success: '#248a3d', danger: '#d70015',
+  gold: '#8f6200', select: '#0062d6', success: '#248a3d', danger: '#c90014', onDanger: '#ffffff',
   tlTrack: '#f5f6f8', tlSidePanel: '#ffffff',
   trackVideo: '#35699e', trackAudioA1: '#1f7a35', trackAudioA2: '#0b7ea8', trackCaption: '#7e48a6',
   trackVideoInk: '#ffffff', trackAudioInk: '#ffffff', trackCaptionInk: '#ffffff',
@@ -103,9 +105,9 @@ const CONSTRUCTIVISM_DARK: SkinTokens = {
   border: '#3e3b33', borderLight: '#6a6558',
   text: '#f2ece0', textMuted: '#cfc8b8', textDim: '#a19988', textStrong: '#ffffff',
   headingBg: '#c8281c', headingInk: '#ffffff', headingEdge: '#e04235',
-  accent: '#df3426', accentDeep: '#b82217', accentRgb: '223,52,38', onAccent: '#ffffff',
+  accent: '#f05344', accentDeep: '#c8281c', accentRgb: '240,83,68', onAccent: '#140706',
   inkRgb: '242,236,224', shadowRgb: '0,0,0', colorScheme: 'dark',
-  gold: '#d49a2a', select: '#df3426', success: '#3c9673', danger: '#e84133',
+  gold: '#d49a2a', select: '#f05344', success: '#3c9673', danger: '#ff6278', onDanger: '#180408',
   tlTrack: '#121210', tlSidePanel: '#181815',
   trackVideo: '#35699e', trackAudioA1: '#c88d22', trackAudioA2: '#55b592', trackCaption: '#d62f22',
   trackVideoInk: '#ffffff', trackAudioInk: '#141008', trackCaptionInk: '#ffffff',
@@ -118,9 +120,9 @@ const CONSTRUCTIVISM_LIGHT: SkinTokens = {
   border: '#141412', borderLight: '#3a3730',
   text: '#141412', textMuted: '#3a3730', textDim: '#524d43', textStrong: '#0a0a08',
   headingBg: '#c8281c', headingInk: '#ffffff', headingEdge: '#141412',
-  accent: '#c8281c', accentDeep: '#a11e14', accentRgb: '200,40,28', onAccent: '#ffffff',
+  accent: '#b82217', accentDeep: '#961910', accentRgb: '184,34,23', onAccent: '#ffffff',
   inkRgb: '20,20,18', shadowRgb: '10,10,8', colorScheme: 'light',
-  gold: '#a67012', select: '#c8281c', success: '#22664d', danger: '#c8281c',
+  gold: '#855700', select: '#b82217', success: '#22664d', danger: '#99112e', onDanger: '#ffffff',
   tlTrack: '#efe8d8', tlSidePanel: '#e8dfcc',
   trackVideo: '#204664', trackAudioA1: '#8f5e0c', trackAudioA2: '#245745', trackCaption: '#c8281c',
   trackVideoInk: '#ffffff', trackAudioInk: '#ffffff', trackCaptionInk: '#ffffff',
@@ -135,7 +137,7 @@ const MATERIAL_DARK: SkinTokens = {
   headingBg: '#7fd1b2', headingInk: '#003828', headingEdge: '#c7e8d6',
   accent: '#7fd1b2', accentDeep: '#5ab896', accentRgb: '127,209,178', onAccent: '#003828',
   inkRgb: '226,234,228', shadowRgb: '0,0,0', colorScheme: 'dark',
-  gold: '#e0b46a', select: '#7fd1b2', success: '#7fd1b2', danger: '#ff897d',
+  gold: '#e0b46a', select: '#7fd1b2', success: '#7fd1b2', danger: '#ff897d', onDanger: '#260705',
   tlTrack: '#141a17', tlSidePanel: '#19201c',
   trackVideo: '#5a9ec9', trackAudioA1: '#7fd1b2', trackAudioA2: '#d49a6a', trackCaption: '#b58ecc',
   trackVideoInk: '#091822', trackAudioInk: '#003828', trackCaptionInk: '#180b21',
@@ -150,7 +152,7 @@ const MATERIAL_LIGHT: SkinTokens = {
   headingBg: '#196b52', headingInk: '#ffffff', headingEdge: '#c7e8d6',
   accent: '#196b52', accentDeep: '#12523e', accentRgb: '25,107,82', onAccent: '#ffffff',
   inkRgb: '26,36,30', shadowRgb: '14,34,22', colorScheme: 'light',
-  gold: '#8a5300', select: '#196b52', success: '#196b52', danger: '#ba1a1a',
+  gold: '#8a5300', select: '#196b52', success: '#196b52', danger: '#ba1a1a', onDanger: '#ffffff',
   tlTrack: '#f2f6f2', tlSidePanel: '#f8fbf8',
   trackVideo: '#2a628f', trackAudioA1: '#196b52', trackAudioA2: '#8a5300', trackCaption: '#76448a',
   trackVideoInk: '#ffffff', trackAudioInk: '#ffffff', trackCaptionInk: '#ffffff',
@@ -165,7 +167,7 @@ const MINIMALISM_DARK: SkinTokens = {
   headingBg: '#ecece7', headingInk: '#141413', headingEdge: '#f25c22',
   accent: '#f25c22', accentDeep: '#d44812', accentRgb: '242,92,34', onAccent: '#141413',
   inkRgb: '236,236,231', shadowRgb: '0,0,0', colorScheme: 'dark',
-  gold: '#f25c22', select: '#f25c22', success: '#4ca673', danger: '#f25c22',
+  gold: '#e0a038', select: '#f25c22', success: '#4ca673', danger: '#ff575f', onDanger: '#160406',
   tlTrack: '#121211', tlSidePanel: '#151514',
   trackVideo: '#7b8794', trackAudioA1: '#658a76', trackAudioA2: '#8f8470', trackCaption: '#9b7b8c',
   trackVideoInk: '#111316', trackAudioInk: '#0e1712', trackCaptionInk: '#161013',
@@ -178,9 +180,9 @@ const MINIMALISM_LIGHT: SkinTokens = {
   border: '#dcdcd4', borderLight: '#c4c4bc',
   text: '#181816', textMuted: '#4e4e4a', textDim: '#686862', textStrong: '#0d0d0c',
   headingBg: '#181816', headingInk: '#fafafa', headingEdge: '#d9480f',
-  accent: '#d9480f', accentDeep: '#b83a09', accentRgb: '217,72,15', onAccent: '#ffffff',
+  accent: '#c23e0a', accentDeep: '#9e3106', accentRgb: '194,62,10', onAccent: '#ffffff',
   inkRgb: '24,24,22', shadowRgb: '20,20,18', colorScheme: 'light',
-  gold: '#c24614', select: '#d9480f', success: '#2c8a56', danger: '#d9480f',
+  gold: '#9c380f', select: '#c23e0a', success: '#2c8a56', danger: '#b91c1c', onDanger: '#ffffff',
   tlTrack: '#f5f5f1', tlSidePanel: '#fafafa',
   trackVideo: '#5a6470', trackAudioA1: '#4e6b5c', trackAudioA2: '#7a6c55', trackCaption: '#7d5868',
   trackVideoInk: '#ffffff', trackAudioInk: '#ffffff', trackCaptionInk: '#ffffff',
@@ -200,7 +202,9 @@ export const SKINS: readonly SkinDef[] = [
 ];
 
 const STORAGE_KEY = 'cc.skin';
+const MODE_PREF_KEY = 'cc.skin.modePref';
 export const DEFAULT_SKIN = 'liquid-glass-dark';
+let systemListenerBound = false;
 
 const LEGACY_MIGRATION: Record<string, string> = {
   'constructivist': 'constructivism-light',
@@ -253,6 +257,23 @@ export function getSkin(): string {
   return DEFAULT_SKIN;
 }
 
+export function getSystemSkinMode(): SkinMode {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+  } catch { /* matchMedia may be unavailable. */ }
+  return 'dark';
+}
+
+export function getSkinModePref(): SkinModePref {
+  try {
+    const saved = localStorage.getItem(MODE_PREF_KEY);
+    if (saved === 'system' || saved === 'dark' || saved === 'light') return saved;
+  } catch { /* Storage may be unavailable. */ }
+  return getSkinDef(getSkin()).mode;
+}
+
 export function applySkin(id: string): void {
   const skin = resolveSkinId(id);
   const def = getSkinDef(skin);
@@ -263,6 +284,16 @@ export function applySkin(id: string): void {
   try { localStorage.setItem(STORAGE_KEY, skin); } catch { /* Storage may be unavailable. */ }
 }
 
+export function applySkinModePref(pref: SkinModePref, family?: SkinFamilyId): string {
+  const targetFamily = family ?? getSkinDef(getSkin()).family;
+  const effectiveMode = pref === 'system' ? getSystemSkinMode() : pref;
+  const next = findSkinByFamilyAndMode(targetFamily, effectiveMode);
+  applySkin(next.id);
+  document.documentElement.dataset.ccSkinModePref = pref;
+  try { localStorage.setItem(MODE_PREF_KEY, pref); } catch { /* Storage may be unavailable. */ }
+  return next.id;
+}
+
 export function initSkins(): void {
   if (!document.getElementById('cc-skins')) {
     const style = document.createElement('style');
@@ -270,5 +301,20 @@ export function initSkins(): void {
     style.textContent = buildSkinsCss();
     document.head.appendChild(style);
   }
-  applySkin(getSkin());
+  const pref = getSkinModePref();
+  if (pref === 'system') {
+    applySkinModePref('system');
+  } else {
+    applySkin(getSkin());
+    document.documentElement.dataset.ccSkinModePref = pref;
+  }
+  if (!systemListenerBound && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    systemListenerBound = true;
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemChange = () => {
+      if (getSkinModePref() === 'system') applySkinModePref('system');
+    };
+    if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onSystemChange);
+    else if (typeof mql.addListener === 'function') mql.addListener(onSystemChange);
+  }
 }

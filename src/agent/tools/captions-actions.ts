@@ -187,7 +187,7 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
 
   // ── style / layout / display / track ──
   if (action === 'style') {
-    const { styleOverride, pacing, ignored } = mapCaptionStyle(json, s.height);
+    const { styleOverride, pacing, ignored, notes } = mapCaptionStyle(json, s.height);
     if (styleOverride.fontFamily && styleOverride.fontAssetId === undefined) {
       const resolved = await getAgentFontResolver(ctx).resolveFont(
         styleOverride.fontFamily,
@@ -226,7 +226,13 @@ export async function editCaptions(args: Args, ctx: AgentContext): Promise<Resul
       if (touchedEntries) patch.sourceEntries = nextEntries;
     }
     ctx.commands.updateCaptions(patch);
-    return { ok: true, applied: Object.keys(styleOverride), ...(pacing ? { pacing } : {}), ...(ignored.length ? { ignored } : {}) };
+    return {
+      ok: true,
+      applied: Object.keys(styleOverride),
+      ...(pacing ? { pacing } : {}),
+      ...(ignored.length ? { ignored } : {}),
+      ...(notes?.length ? { notes } : {}),
+    };
   }
   if (action === 'animation') {
     const requestedPreset = str(args.motionPreset) || str(json.preset);

@@ -6,7 +6,7 @@ export function mcpServerInstructions(
 ): string {
   return [
     'Zuoren Jiandao is a local video editor, not an embedded AI chat. Plan, translate, write JSX and run models in Codex; use this MCP only for deterministic editor operations. Cloud generation and software-internal model/API configuration are unavailable.',
-    `OpenChatCut external skill baseline: ${skillBaseline}. Update with npx skills update openchatcut when the installed skill is older.`,
+    `ZuorenJiandao base skill (zuoren-jiandao) baseline: ${skillBaseline}. When the installed skill is older, instruct the user to open ZuorenJiandao Settings -> 外部 Agent 接入 (MCP & CLI) and click "一键更新技能" to sync Antigravity & Codex.`,
     'Bind this MCP transport with target_project before editing (pass readOnly=true for a lockless read-only mount alongside active writers). A connected browser is preferred; an existing stored project can use the offline fallback when no browser owns it.',
     'The target response and openchatcut_status report bindingMode. Offline bindings expose server-direct data, local media import/upload, media pool, manage_versions, list_edit_sessions, and generic clip placement tools and require approvalMode="auto".',
     exposureMode === 'progressive'

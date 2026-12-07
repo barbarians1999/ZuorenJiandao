@@ -537,6 +537,41 @@ export function TextControl({ item, mixed, onPropChange }: { item: TimelineItem;
         </div>}
       </div>
       <div className="cc-insp-collapsible-group">
+        <div className="cc-insp-section">{t('逐行基线红底杠')}</div>
+        <label className="cc-switch-row">
+          <span>{t('逐行基线自动贴合')}</span>
+          <input
+            className="cc-switch"
+            type="checkbox"
+            role="switch"
+            checked={style.underlineMode === 'per-line-baseline'}
+            onChange={(e) => onPropChange('underlineMode', e.target.checked ? 'per-line-baseline' : 'none')}
+          />
+        </label>
+        {style.underlineMode === 'per-line-baseline' && <div className="cc-insp-stack">
+          <div className="cc-insp-row">
+            <span className="cc-insp-label">{t('底杠颜色')}</span>
+            <label className="cc-insp-color-chip">
+              <span>{t('底杠色')}</span>
+              <input type="color" value={toColorPickerHex(style.underlineColor, '#a62121')} onChange={(e) => onPropChange('underlineColor', e.target.value)} />
+            </label>
+          </div>
+          {range(t('底杠粗细'), 'underlineThickness', style.underlineThickness, 1, 24, 1, 'px', 6)}
+          {range(t('文字间距'), 'underlineOffsetPx', style.underlineOffsetPx, 0, 32, 1, 'px', 5)}
+          {range(t('划出时长'), 'underlineDurationSec', Number(style.underlineDurationSec.toFixed(2)), 0.05, 3, 0.05, 's', 0.35)}
+          <label className="cc-insp-row">
+            <span className="cc-insp-label">{t('逐行时间')}</span>
+            <input
+              type="text"
+              className="cc-insp-input"
+              placeholder={t('秒，逗号分隔如 0.3, 1.1, 1.9')}
+              value={style.underlineLineTimesSecText}
+              onChange={(e) => onPropChange('underlineLineTimesSec', e.target.value)}
+            />
+          </label>
+        </div>}
+      </div>
+      <div className="cc-insp-collapsible-group">
         <div className="cc-insp-section">{t('入场遮罩与荧光条高亮')}</div>
         <label className="cc-insp-row">
           <span className="cc-insp-label">{t('文字入场')}</span>

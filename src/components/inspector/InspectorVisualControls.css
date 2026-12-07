@@ -4,7 +4,7 @@
 .cc-bg-fill-head input { flex:none; accent-color:var(--cc-accent); }
 .cc-bg-fill-head label > span { min-width:0; display:flex; flex-direction:column; gap:1px; }
 .cc-bg-fill-head strong { font-size:11.5px; font-weight:600; }
-.cc-bg-fill-head small { overflow:hidden; color:var(--cc-text-dim); font-size:9.5px; line-height:1.35; text-overflow:ellipsis; white-space:nowrap; }
+.cc-bg-fill-head small { overflow:hidden; color:var(--cc-text-dim); font-size:10px; line-height:1.35; text-overflow:ellipsis; white-space:nowrap; }
 .cc-bg-fill-head > div { display:flex; align-items:center; gap:2px; }
 .cc-bg-fill-head button { min-height:26px; border:0; border-radius:3px; background:transparent; color:var(--cc-text-muted); cursor:pointer; font-size:10px; }
 .cc-bg-fill-head button:hover:not(:disabled) { background:var(--cc-hover); color:var(--cc-text); }
@@ -18,7 +18,7 @@
 .cc-bg-fill-presets button { min-width:0; min-height:54px; display:flex; flex-direction:column; gap:4px; align-items:stretch; padding:4px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--cc-text-dim); cursor:pointer; }
 .cc-bg-fill-presets button:hover { background:var(--cc-hover); color:var(--cc-text); }
 .cc-bg-fill-presets button.selected { border-color:var(--cc-accent); background:rgba(var(--cc-accent-rgb),.08); color:var(--cc-text); }
-.cc-bg-fill-presets small { overflow:hidden; font-size:9px; line-height:1.25; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
+.cc-bg-fill-presets small { overflow:hidden; font-size:10px; line-height:1.25; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
 .cc-bg-fill-preview { position:relative; height:31px; overflow:hidden; border:1px solid transparent; border-radius:6px; background:linear-gradient(125deg,var(--cc-text-dim) 0 32%,var(--cc-panel-alt) 32% 62%,var(--cc-text-muted) 62%); }
 .cc-bg-fill-preview::before { content:""; position:absolute; inset:-8px; background:inherit; filter:blur(var(--cc-bg-fill-preview-blur)); transform:scale(1.1); }
 .cc-bg-fill-preview.soft { --cc-bg-fill-preview-blur:1px; }

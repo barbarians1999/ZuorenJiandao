@@ -77,6 +77,7 @@ export function TopBar({ projectName, canUndo, canRedo, saveStatus = 'saved', sa
       <div className="cc-topbar-actions">
 
       {/* right: undo · redo · shortcuts · history · layout · export · avatar */}
+      <div className="cc-topbar-group" role="group" aria-label={t('历史与同步')}>
       <TopBarIconButton icon="undo" label={t('撤销')} onClick={() => invokeAction('undo', undefined, 'toolbar')} disabled={!canUndo} />
       <TopBarIconButton icon="redo" label={t('重做')} onClick={() => invokeAction('redo', undefined, 'toolbar')} disabled={!canRedo} />
       {onSyncProject && (
@@ -87,11 +88,13 @@ export function TopBar({ projectName, canUndo, canRedo, saveStatus = 'saved', sa
           disabled={syncingProject}
         />
       )}
+      </div>
+      <div className="cc-topbar-group" role="group" aria-label={t('工作区工具')}>
       <span className="cc-editor-settings-entry">
         <TopBarIconButton icon="sliders" label={t('设置')} onClick={() => invokeAction('open-settings', undefined, 'toolbar')} />
       </span>
       <SkinPicker />
-      <ToolbarUtilities icon="keyboard" label={t('快捷键方案')} triggerText={t(shortcutPresetLabel)}>
+      <ToolbarUtilities icon="keyboard" label={t('快捷键方案')} triggerText={t(shortcutPresetLabel)} iconOnly>
         {SHORTCUT_PRESETS.map(({ id, label }) => (
           <TopBarIconButton key={id} icon={id === shortcutPreset ? 'check' : 'keyboard'} label={t(label)}
             pressed={id === shortcutPreset} onClick={() => {
@@ -110,6 +113,7 @@ export function TopBar({ projectName, canUndo, canRedo, saveStatus = 'saved', sa
         <TopBarIconButton icon="plug" label={t('外部 Agent 接入 (MCP)')} onClick={() => setMcpOpen(true)} />
         <TopBarIconButton icon="palette" label={t('设计风格(品牌)')} onClick={() => invokeAction('open-design', undefined, 'toolbar')} />
       </ToolbarUtilities>
+      </div>
       </div>
       <button onMouseDown={(event) => event.preventDefault()} onClick={() => invokeAction('open-export', undefined, 'toolbar')}
         className="cc-topbar-export cc-tip cc-tip-r"

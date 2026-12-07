@@ -231,30 +231,7 @@ function TimelineMoreControl(props: {
         role="group"
         aria-label={t('更多操作')}
       >
-        <button
-          type="button"
-          disabled={!props.hasSelected}
-          title={t('删除选中片段并前移同轨后续片段 (Shift+Delete)')}
-          onClick={() => {
-            invokeAction('ripple-delete', undefined, 'toolbar');
-            hidePopover(menuRef.current);
-          }}
-        >
-          <Icon name="trim" size={15} />
-          <span>{t('删除并合缝')}</span>
-          <small>Shift+Del</small>
-        </button>
-        <button
-          type="button"
-          title={t('合并同类轨道空隙并清理空轨道')}
-          onClick={() => {
-            props.onCompactTracks();
-            hidePopover(menuRef.current);
-          }}
-        >
-          <Icon name="sort" size={15} />
-          <span>{t('整理轨道')}</span>
-        </button>
+        <strong className="cc-timeline-more-heading">{t('片段操作')}</strong>
         <button
           type="button"
           disabled={!props.trackingEnabled}
@@ -292,16 +269,17 @@ function TimelineMoreControl(props: {
           <small>Shift+]</small>
         </button>
         <hr className="cc-track-create-separator" />
+        <strong className="cc-timeline-more-heading">{t('轨道与视图')}</strong>
         <button
           type="button"
-          aria-pressed={linkageEnabled}
-          className={linkageEnabled ? 'selected' : undefined}
-          title={linkageEnabled ? t('联动：开；绑定素材随主片段移动') : t('联动：关；移动主片段不带动绑定素材')}
-          onClick={props.onToggleLinkage}
+          title={t('合并同类轨道空隙并清理空轨道')}
+          onClick={() => {
+            props.onCompactTracks();
+            hidePopover(menuRef.current);
+          }}
         >
-          <Icon name="paperclip" size={15} />
-          <span>{t('联动')}</span>
-          <small>{linkageEnabled ? t('开') : t('关')}</small>
+          <Icon name="sort" size={15} />
+          <span>{t('整理轨道')}</span>
         </button>
         <button
           type="button"
@@ -323,15 +301,43 @@ function TimelineMoreControl(props: {
           <span>{props.placeMode === 'insert' ? t('插入素材') : t('覆盖素材')}</span>
         </button>
         <hr className="cc-track-create-separator" />
-        <strong className="cc-timeline-more-heading">{t('联动范围')}</strong>
-        {LINKED_KINDS.map(({ kind, label }) => {
-          const kinds: readonly LinkedKind[] = props.state.interaction?.linkedKinds ?? ['text', 'video', 'image', 'other'];
-          return <label key={kind} className="cc-timeline-linkage-option">
-            <input type="checkbox" checked={kinds.includes(kind)} onChange={(event) => props.onLinkageKinds(
-              event.currentTarget.checked ? [...kinds, kind] : kinds.filter((entry) => entry !== kind),
-            )} />{t(label)}
-          </label>;
-        })}
+        <button
+          type="button"
+          aria-pressed={linkageEnabled}
+          className={linkageEnabled ? 'selected' : undefined}
+          title={linkageEnabled ? t('联动：开；绑定素材随主片段移动') : t('联动：关；移动主片段不带动绑定素材')}
+          onClick={props.onToggleLinkage}
+        >
+          <Icon name="paperclip" size={15} />
+          <span>{t('联动')}</span>
+          <small>{linkageEnabled ? t('开') : t('关')}</small>
+        </button>
+        <details className="cc-timeline-linkage-scope">
+          <summary className="cc-timeline-more-heading">{t('联动范围')}</summary>
+          {LINKED_KINDS.map(({ kind, label }) => {
+            const kinds: readonly LinkedKind[] = props.state.interaction?.linkedKinds ?? ['text', 'video', 'image', 'other'];
+            return <label key={kind} className="cc-timeline-linkage-option">
+              <input type="checkbox" checked={kinds.includes(kind)} onChange={(event) => props.onLinkageKinds(
+                event.currentTarget.checked ? [...kinds, kind] : kinds.filter((entry) => entry !== kind),
+              )} />{t(label)}
+            </label>;
+          })}
+        </details>
+        <hr className="cc-track-create-separator" />
+        <button
+          type="button"
+          className="is-danger"
+          disabled={!props.hasSelected}
+          title={t('删除选中片段并前移同轨后续片段 (Shift+Delete)')}
+          onClick={() => {
+            invokeAction('ripple-delete', undefined, 'toolbar');
+            hidePopover(menuRef.current);
+          }}
+        >
+          <Icon name="trim" size={15} />
+          <span>{t('删除并合缝')}</span>
+          <small>Shift+Del</small>
+        </button>
       </div>
     </div>
   );

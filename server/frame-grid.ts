@@ -104,6 +104,10 @@ function escapeDrawtext(text: string): string {
 function fontFile(): string | null {
   const candidates = [
     process.env.OPENCHATCUT_FONT_FILE,
+    'C:/Windows/Fonts/arial.ttf',
+    'C:/Windows/Fonts/segoeui.ttf',
+    'C:/Windows/Fonts/msyh.ttc',
+    'C:/Windows/Fonts/simhei.ttf',
     '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
     '/System/Library/Fonts/Supplemental/Arial.ttf',
     '/System/Library/Fonts/Helvetica.ttc',
@@ -122,22 +126,25 @@ async function stampWithDrawtext(
   output: string,
   label: string,
   cellWidth: number,
+  cellH: number,
   quality: number,
 ): Promise<void> {
   const text = escapeDrawtext(label || '');
   const font = fontFile();
-  const fontOpt = font ? `:fontfile=${font.replace(/:/g, '\\:').replace(/\\/g, '/')}` : '';
+  const fontOpt = font ? `:fontfile='${font.replace(/\\/g, '/').replace(/:/g, '\\:')}'` : '';
   // fontsize scales lightly with cell width
   const fs = Math.max(14, Math.round(cellWidth * 0.07));
-  // cellH computed by caller; use width-only scale + pad to even box later in prepareCell
+  // Composite onto an opaque black canvas and force yuvj420p so RGBA PNGs and blank pads never mismatch pixel formats.
   await run(ffmpegBin(), [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
     '-i', input,
-    '-vf',
+    '-filter_complex',
     [
-      `scale=${cellWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2`,
-      `drawtext=text='${text}':x=8:y=8:fontsize=${fs}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4${fontOpt}`,
-    ].join(','),
+      `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg]`,
+      `[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg]`,
+      `[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,drawtext=text='${text}':x=8:y=8:fontsize=${fs}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4${fontOpt},format=yuvj420p`,
+    ].join(';'),
+    '-pix_fmt', 'yuvj420p',
     '-frames:v', '1',
     '-update', '1',
     '-q:v', String(quality),
@@ -158,7 +165,9 @@ async function stampWithPil(
   await run(ffmpegBin(), [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
     '-i', input,
-    '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black`,
+    '-filter_complex',
+    `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
+    '-pix_fmt', 'yuvj420p',
     '-frames:v', '1',
     '-update', '1',
     '-q:v', String(quality),
@@ -174,6 +183,9 @@ draw = ImageDraw.Draw(im)
 # Prefer a real TTF; fall back to default bitmap font
 font = None
 for fp in [
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
@@ -220,17 +232,7 @@ async function prepareCell(
 ): Promise<void> {
   if (backend === 'drawtext' && label) {
     try {
-      await stampWithDrawtext(rawPath, outPath, label, cellWidth, quality);
-      // normalize height for tile
-      const tmp = `${outPath}.norm.jpg`;
-      await run(ffmpegBin(), [
-        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-i', outPath,
-        '-vf', `scale=${cellWidth}:${cellH}:force_original_aspect_ratio=decrease,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black`,
-        '-q:v', String(quality),
-        tmp,
-      ]);
-      await run(ffmpegBin(), ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', tmp, '-q:v', String(quality), outPath]);
+      await stampWithDrawtext(rawPath, outPath, label, cellWidth, cellH, quality);
       return;
     } catch {
       // fall through to pil/none
@@ -244,11 +246,13 @@ async function prepareCell(
       // fall through
     }
   }
-  // no labels — just scale+pad
+  // no labels — composite onto opaque black & force uniform yuvj420p
   await run(ffmpegBin(), [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
     '-i', rawPath,
-    '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black`,
+    '-filter_complex',
+    `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
+    '-pix_fmt', 'yuvj420p',
     '-frames:v', '1',
     '-update', '1',
     '-q:v', String(quality),
@@ -284,14 +288,16 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
       prepared.push(out);
     }
 
-    // Pad empty cells for incomplete last row
+    // Pad empty cells for incomplete last row using the exact same yuvj420p format as content cells
     const total = cols * rows;
     while (prepared.length < total) {
       const blank = join(dir, `blank-${prepared.length}.jpg`);
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-f', 'lavfi', '-i', `color=c=black:s=${cellWidth}x${cellH}`,
+        '-f', 'lavfi', '-i', `color=c=black:s=${cellWidth}x${cellH},format=yuvj420p`,
+        '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
+        '-update', '1',
         '-q:v', String(quality),
         blank,
       ]);
@@ -301,11 +307,12 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
     const sheet = join(dir, 'sheet.jpg');
     for (let i = 0; i < prepared.length; i += 1) {
       const s = join(dir, `seq-${String(i).padStart(3, '0')}.jpg`);
-      // cells already sized; copy/re-encode for sequence naming
+      // cells already sized; normalize pixel format to yuvj420p so tile never resets mid-sequence
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
         '-i', prepared[i]!,
-        '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black`,
+        '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p`,
+        '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',
         '-q:v', String(quality),
@@ -316,6 +323,7 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
         '-i', join(dir, 'seq-000.jpg'),
+        '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',
         '-q:v', String(quality),
@@ -326,7 +334,8 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
         '-framerate', '1',
         '-i', join(dir, 'seq-%03d.jpg'),
-        '-vf', `tile=${cols}x${rows}`,
+        '-vf', `tile=${cols}x${rows},format=yuvj420p`,
+        '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',
         '-q:v', String(quality),

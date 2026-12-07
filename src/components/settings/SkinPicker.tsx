@@ -7,11 +7,12 @@ import { useT } from '../../i18n/locale';
 import {
   SKIN_FAMILIES,
   type SkinFamilyId,
-  type SkinMode,
-  applySkin,
+  type SkinModePref,
+  applySkinModePref,
   findSkinByFamilyAndMode,
   getSkin,
   getSkinDef,
+  getSkinModePref,
 } from '../../skins';
 import { Icon } from '../icons';
 
@@ -19,6 +20,7 @@ export function SkinPicker() {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [currentId, setCurrentId] = useState(getSkin);
+  const [modePref, setModePref] = useState<SkinModePref>(getSkinModePref);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState({ top: 52, right: 16 });
 
@@ -45,10 +47,11 @@ export function SkinPicker() {
   useEffect(() => {
     const observer = new MutationObserver(() => {
       setCurrentId(getSkin());
+      setModePref(getSkinModePref());
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-cc-skin', 'data-cc-skin-family'],
+      attributeFilter: ['data-cc-skin', 'data-cc-skin-family', 'data-cc-skin-mode-pref'],
     });
     return () => observer.disconnect();
   }, []);
@@ -65,15 +68,14 @@ export function SkinPicker() {
   const activeDef = getSkinDef(currentId);
 
   const pickFamily = (family: SkinFamilyId): void => {
-    const next = findSkinByFamilyAndMode(family, activeDef.mode);
-    applySkin(next.id);
-    setCurrentId(next.id);
+    const nextId = applySkinModePref(modePref, family);
+    setCurrentId(nextId);
   };
 
-  const pickMode = (mode: SkinMode): void => {
-    const next = findSkinByFamilyAndMode(activeDef.family, mode);
-    applySkin(next.id);
-    setCurrentId(next.id);
+  const pickMode = (pref: SkinModePref): void => {
+    const nextId = applySkinModePref(pref, activeDef.family);
+    setModePref(pref);
+    setCurrentId(nextId);
   };
 
   const overlay = open ? (
@@ -87,21 +89,30 @@ export function SkinPicker() {
       >
         <div className="cc-skin-picker-head">
           <span className="cc-skin-picker-head-label">{t('界面主题')}</span>
-          <div role="group" aria-label={t('日间或夜间模式')} className="cc-skin-picker-mode-group">
+          <div role="group" aria-label={t('外观模式')} className="cc-skin-picker-mode-group">
             <button
               type="button"
-              aria-pressed={activeDef.mode === 'dark'}
+              aria-pressed={modePref === 'system'}
+              onClick={() => pickMode('system')}
+              className={`cc-skin-picker-mode-btn${modePref === 'system' ? ' is-active' : ''}`}
+            >
+              <Icon name="sparkles" size={12} />
+              <span>{t('自动')}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={modePref === 'dark'}
               onClick={() => pickMode('dark')}
-              className={`cc-skin-picker-mode-btn${activeDef.mode === 'dark' ? ' is-active' : ''}`}
+              className={`cc-skin-picker-mode-btn${modePref === 'dark' ? ' is-active' : ''}`}
             >
               <Icon name="moon" size={12} />
               <span>{t('夜间')}</span>
             </button>
             <button
               type="button"
-              aria-pressed={activeDef.mode === 'light'}
+              aria-pressed={modePref === 'light'}
               onClick={() => pickMode('light')}
-              className={`cc-skin-picker-mode-btn${activeDef.mode === 'light' ? ' is-active' : ''}`}
+              className={`cc-skin-picker-mode-btn${modePref === 'light' ? ' is-active' : ''}`}
             >
               <Icon name="sun" size={12} />
               <span>{t('日间')}</span>

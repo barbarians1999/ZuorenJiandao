@@ -31,7 +31,16 @@ import {
 import type { ClipBlendMode, ClipTransform, KeyframeEasing, KeyframeProp } from '../../editor/types';
 import { toColorPickerHex } from '../../editor/textStyles';
 import { PAPER_BACKGROUND_PRESETS, resolvePaperBackground, type PaperPresetId } from '../../editor/paperBackgrounds';
-import { resolveVectorShape, VECTOR_SHAPE_DEFAULTS, VECTOR_SHAPE_KINDS, type VectorDashPattern, type VectorShapeKind } from '../../editor/vectorShapes';
+import {
+  isTopologyVectorShape,
+  resolveVectorShape,
+  VECTOR_SHAPE_DEFAULTS,
+  VECTOR_SHAPE_KINDS,
+  type VectorBranchStyle,
+  type VectorDashPattern,
+  type VectorFlowDirection,
+  type VectorShapeKind,
+} from '../../editor/vectorShapes';
 import {
   CAMERA_PRESETS,
   CAMERA_PRESET_ORDER,
@@ -950,29 +959,32 @@ function ImageStyleControl({ item, mixed, onChange }: {
 function VectorShapeControl({ item, mixed, onChange }: { item: TimelineItem; mixed?: boolean; onChange: (key: string, value: unknown) => void }) {
   const t = useT();
   const shape = resolveVectorShape(item.props)!;
+  const isBoxShape = shape.kind === 'rect' || isTopologyVectorShape(shape.kind);
+  const defaultDrawSec = VECTOR_SHAPE_DEFAULTS[shape.kind].drawDurationSec ?? 0;
   return (
     <>
       <SectionLabel>{t('基础矢量图形')}</SectionLabel>
       <div className="cc-insp-stack">
-        <div className="cc-insp-row">
+        <label className="cc-insp-row">
           <span className="cc-insp-label">{t('图形类型')}</span>
-          <div className="cc-insp-segmented" role="group" aria-label={t('图形类型')}>
+          <select
+            className="cc-insp-select"
+            aria-label={t('图形类型')}
+            value={shape.kind}
+            onChange={(e) => {
+              const nextKind = e.target.value as VectorShapeKind;
+              const defaults = VECTOR_SHAPE_DEFAULTS[nextKind];
+              onChange('shapeKind', nextKind);
+              for (const [k, v] of Object.entries(defaults)) onChange(k, v);
+            }}
+          >
             {VECTOR_SHAPE_KINDS.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                aria-pressed={shape.kind === entry.id}
-                onClick={() => {
-                  const defaults = VECTOR_SHAPE_DEFAULTS[entry.id as VectorShapeKind];
-                  onChange('shapeKind', entry.id);
-                  for (const [k, v] of Object.entries(defaults)) onChange(k, v);
-                }}
-              >
+              <option key={entry.id} value={entry.id}>
                 {t(entry.label)}
-              </button>
+              </option>
             ))}
-          </div>
-        </div>
+          </select>
+        </label>
         <div className="cc-insp-row">
           <span className="cc-insp-label">{t('颜色')}</span>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -995,8 +1007,8 @@ function VectorShapeControl({ item, mixed, onChange }: { item: TimelineItem; mix
           max={20}
           step={0.5}
           fmt={`${shape.strokeWidth}px`}
-          onReset={() => onChange('strokeWidth', shape.kind === 'line' ? 2 : 3)}
-          resetDisabled={Math.abs(shape.strokeWidth - (shape.kind === 'line' ? 2 : 3)) < 1e-6}
+          onReset={() => onChange('strokeWidth', VECTOR_SHAPE_DEFAULTS[shape.kind].strokeWidth ?? 3)}
+          resetDisabled={Math.abs(shape.strokeWidth - (VECTOR_SHAPE_DEFAULTS[shape.kind].strokeWidth ?? 3)) < 1e-6}
           onChange={(v) => onChange('strokeWidth', v)}
         />
         <label className="cc-insp-row">
@@ -1022,12 +1034,83 @@ function VectorShapeControl({ item, mixed, onChange }: { item: TimelineItem; mix
           resetDisabled={shape.opacity === 100}
           onChange={(v) => onChange('opacity', v)}
         />
-        {shape.kind === 'rect' ? (
+        <SliderRow
+          label={t('生长时长')}
+          val={shape.drawDurationSec}
+          min={0}
+          max={5}
+          step={0.05}
+          fmt={shape.drawDurationSec <= 0 ? t('关闭') : `${shape.drawDurationSec.toFixed(2)}s`}
+          onReset={() => onChange('drawDurationSec', defaultDrawSec)}
+          resetDisabled={Math.abs(shape.drawDurationSec - defaultDrawSec) < 1e-4}
+          onChange={(v) => onChange('drawDurationSec', v)}
+        />
+        {shape.drawDurationSec > 0 && (
+          <SliderRow
+            label={t('生长延迟')}
+            val={shape.drawStartSec}
+            min={0}
+            max={15}
+            step={0.05}
+            fmt={`${shape.drawStartSec.toFixed(2)}s`}
+            onReset={() => onChange('drawStartSec', 0)}
+            resetDisabled={Math.abs(shape.drawStartSec) < 1e-4}
+            onChange={(v) => onChange('drawStartSec', v)}
+          />
+        )}
+        {isBoxShape ? (
           <>
-            <SliderRow label={t('圆角')} val={shape.cornerRadius} min={0} max={80} step={1} fmt={`${shape.cornerRadius}px`} onReset={() => onChange('cornerRadius', 4)} resetDisabled={shape.cornerRadius === 4} onChange={(v) => onChange('cornerRadius', v)} />
-            <SliderRow label={t('填充不透明')} val={shape.fillOpacity} min={0} max={100} step={1} fmt={`${shape.fillOpacity}%`} onReset={() => onChange('fillOpacity', 0)} resetDisabled={shape.fillOpacity === 0} onChange={(v) => onChange('fillOpacity', v)} />
-            <SliderRow label={t('框宽度')} val={Math.round(shape.width * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.width * 100)}%`} onReset={() => onChange('width', 0.5)} resetDisabled={Math.abs(shape.width - 0.5) < 1e-3} onChange={(v) => onChange('width', v / 100)} />
-            <SliderRow label={t('框高度')} val={Math.round(shape.height * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.height * 100)}%`} onReset={() => onChange('height', 0.5)} resetDisabled={Math.abs(shape.height - 0.5) < 1e-3} onChange={(v) => onChange('height', v / 100)} />
+            {shape.kind === 'rect' ? (
+              <>
+                <SliderRow label={t('圆角')} val={shape.cornerRadius} min={0} max={80} step={1} fmt={`${shape.cornerRadius}px`} onReset={() => onChange('cornerRadius', 4)} resetDisabled={shape.cornerRadius === 4} onChange={(v) => onChange('cornerRadius', v)} />
+                <SliderRow label={t('填充不透明')} val={shape.fillOpacity} min={0} max={100} step={1} fmt={`${shape.fillOpacity}%`} onReset={() => onChange('fillOpacity', 0)} resetDisabled={shape.fillOpacity === 0} onChange={(v) => onChange('fillOpacity', v)} />
+              </>
+            ) : (
+              <>
+                <label className="cc-insp-row">
+                  <span className="cc-insp-label">{t('指向方向')}</span>
+                  <select
+                    className="cc-insp-select"
+                    value={shape.direction}
+                    onChange={(e) => onChange('direction', e.target.value as VectorFlowDirection)}
+                  >
+                    <option value="right">{t('向右 →')}</option>
+                    <option value="left">{t('向左 ←')}</option>
+                    <option value="up">{t('向上 ↑')}</option>
+                    <option value="down">{t('向下 ↓')}</option>
+                  </select>
+                </label>
+                {shape.kind !== 'bracket-arrow' && (
+                  <SliderRow
+                    label={t('分支数量')}
+                    val={shape.branchCount}
+                    min={2}
+                    max={6}
+                    step={1}
+                    fmt={`${shape.branchCount} 支`}
+                    onReset={() => onChange('branchCount', 3)}
+                    resetDisabled={shape.branchCount === 3}
+                    onChange={(v) => onChange('branchCount', v)}
+                  />
+                )}
+                <label className="cc-insp-row">
+                  <span className="cc-insp-label">{t('连接样式')}</span>
+                  <select
+                    className="cc-insp-select"
+                    value={shape.branchStyle}
+                    onChange={(e) => onChange('branchStyle', e.target.value as VectorBranchStyle)}
+                  >
+                    <option value="curved">{shape.kind === 'bracket-arrow' ? t('花括弧 {') : t('平滑曲线')}</option>
+                    <option value="elbow">{shape.kind === 'bracket-arrow' ? t('方括弧 [') : t('直角折线')}</option>
+                  </select>
+                </label>
+                <SliderRow label={t('箭头大小')} val={shape.arrowHeadSize} min={6} max={48} step={1} fmt={`${shape.arrowHeadSize}px`} onReset={() => onChange('arrowHeadSize', 18)} resetDisabled={shape.arrowHeadSize === 18} onChange={(v) => onChange('arrowHeadSize', v)} />
+              </>
+            )}
+            <SliderRow label={t('位置 X')} val={Math.round(shape.x * 100)} min={0} max={95} step={1} fmt={`${Math.round(shape.x * 100)}%`} onReset={() => onChange('x', VECTOR_SHAPE_DEFAULTS[shape.kind].x ?? 0.25)} resetDisabled={Math.abs(shape.x - (VECTOR_SHAPE_DEFAULTS[shape.kind].x ?? 0.25)) < 1e-3} onChange={(v) => onChange('x', v / 100)} />
+            <SliderRow label={t('位置 Y')} val={Math.round(shape.y * 100)} min={0} max={95} step={1} fmt={`${Math.round(shape.y * 100)}%`} onReset={() => onChange('y', VECTOR_SHAPE_DEFAULTS[shape.kind].y ?? 0.25)} resetDisabled={Math.abs(shape.y - (VECTOR_SHAPE_DEFAULTS[shape.kind].y ?? 0.25)) < 1e-3} onChange={(v) => onChange('y', v / 100)} />
+            <SliderRow label={t('框宽度')} val={Math.round(shape.width * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.width * 100)}%`} onReset={() => onChange('width', VECTOR_SHAPE_DEFAULTS[shape.kind].width ?? 0.5)} resetDisabled={Math.abs(shape.width - (VECTOR_SHAPE_DEFAULTS[shape.kind].width ?? 0.5)) < 1e-3} onChange={(v) => onChange('width', v / 100)} />
+            <SliderRow label={t('框高度')} val={Math.round(shape.height * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.height * 100)}%`} onReset={() => onChange('height', VECTOR_SHAPE_DEFAULTS[shape.kind].height ?? 0.5)} resetDisabled={Math.abs(shape.height - (VECTOR_SHAPE_DEFAULTS[shape.kind].height ?? 0.5)) < 1e-3} onChange={(v) => onChange('height', v / 100)} />
           </>
         ) : (
           <>
@@ -1182,6 +1265,8 @@ const ADVANCED_MG_PROP_KEYS = new Set([
   'compareStartFrame',
   'compareEndFrame',
   'dualAnimStyle',
+  'rowFrames',
+  'rowAnimDurationSec',
 ]);
 
 function isAdvancedMotionGraphicProp(field: PropSpec): boolean {

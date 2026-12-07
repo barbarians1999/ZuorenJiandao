@@ -16,7 +16,7 @@ import {
   saveProject,
 } from '../persist/projectStore';
 
-assert.equal(EXPLAINER_TEMPLATES.length, 8);
+assert.equal(EXPLAINER_TEMPLATES.length, 9);
 assert.equal(new Set(TEMPLATES.map((template) => template.id)).size, TEMPLATES.length);
 
 const EXPECTED_IDS = [
@@ -25,6 +25,7 @@ const EXPECTED_IDS = [
   'zuoren-explainer-data-counter',
   'zuoren-explainer-quote-card',
   'zuoren-explainer-strike-refute',
+  'zuoren-explainer-table',
   'zuoren-explainer-bar-chart',
   'zuoren-explainer-line-chart',
   'zuoren-explainer-pie-chart',
@@ -362,6 +363,54 @@ function renderTemplateHtml(
   assert.ok(pillFlow.includes('border-radius:999px'), 'flow-steps pill style uses pill radius');
   const underlineFlow = renderTemplateHtml('zuoren-explainer-flow-steps', 90, { visualStyle: 'underline' });
   assert.ok(underlineFlow.includes('>01<'), 'flow-steps underline style renders step index 01');
+
+  // Comparison table: 4 presets, row timing, * highlight, manual cell line break, fontScale
+  for (const preset of ['crimson-archive', 'warm-paper', 'blueprint-blue', 'dark-charcoal']) {
+    const tblHtml = renderTemplateHtml('zuoren-explainer-table', 90, {
+      themePreset: preset,
+      tableTitle: '对比标题',
+      headersText: '项目 | 甲方 | *乙方',
+      rowsText: '第一行 | 普通内容\\n换行续行 | *重点内容\n*重点行 | 整行高亮 | 第三列',
+      colWeights: '1, 1.5, 1.5',
+      rowTimesSec: '0.2, 1.0',
+      fontScale: 1.25,
+    });
+    assert.ok(tblHtml.includes('对比标题'), `table renders title for ${preset}`);
+    assert.ok(tblHtml.includes('普通内容\n换行续行'), `table supports manual cell newline for ${preset}`);
+    assert.ok(tblHtml.includes('grid-template-columns:1.00fr 1.50fr 1.50fr'), `table applies colWeights for ${preset}`);
+  }
+  const tblEarly = renderTemplateHtml('zuoren-explainer-table', 10, {
+    rowsText: '第一行 | A | B\n第二行 | C | D',
+    rowTimesSec: '0.1, 2.0',
+  });
+  assert.ok(tblEarly.includes('opacity:0'), 'second row remains hidden before its rowTimesSec');
+
+  // Line chart endpoint values stay unclipped (outside clipPath with smart start/end anchors) & fontScale works across all 4 chart kits
+  const lineHtml = renderTemplateHtml('zuoren-explainer-line-chart', 120, {
+    xLabels: '1952, 1957, 1979',
+    seriesText: '*钢产量 | 135, 535, 3448',
+    highlightNodes: '1957',
+    showNodeValues: true,
+    fontScale: 1.4,
+    titleFontSize: 52,
+  });
+  assert.ok(lineHtml.includes('font-size:52px'), 'line chart honors titleFontSize');
+  assert.ok(lineHtml.includes('text-anchor="start"') && lineHtml.includes('>135<'), 'first node value uses start anchor outside clipPath');
+  assert.ok(lineHtml.includes('text-anchor="end"') && lineHtml.includes('>3,448<'), 'last node value uses end anchor outside clipPath');
+  assert.ok(lineHtml.includes('font-size="28"'), 'line chart scales node value font with fontScale 1.4');
+
+  const barHtmlScaled = renderTemplateHtml('zuoren-explainer-bar-chart', 120, { fontScale: 1.4, titleFontSize: 48 });
+  assert.ok(barHtmlScaled.includes('font-size:48px'), 'bar chart honors titleFontSize');
+  assert.ok(barHtmlScaled.includes('font-size:36px'), 'bar chart scales bar labels with fontScale 1.4');
+
+  const pieHtmlScaled = renderTemplateHtml('zuoren-explainer-pie-chart', 120, { fontScale: 1.5, titleFontSize: 50 });
+  assert.ok(pieHtmlScaled.includes('font-size:50px'), 'pie chart honors titleFontSize');
+  assert.ok(pieHtmlScaled.includes('font-size="50"'), 'pie chart scales dual donut % cleanly within inner ring at fontScale 1.5');
+  assert.ok(pieHtmlScaled.includes('font-size:33px'), 'pie chart scales legend with fontScale 1.5');
+
+  const counterHtmlScaled = renderTemplateHtml('zuoren-explainer-data-counter', 120, { fontScale: 1.25, titleFontSize: 54 });
+  assert.ok(counterHtmlScaled.includes('font-size:54px'), 'data-counter honors titleFontSize');
+  assert.ok(counterHtmlScaled.includes('font-size:120px'), 'data-counter scales hero number with fontScale 1.25');
 }
 
 console.log('explainerTemplates.verify: all 8 explainer kits compile in sandbox, themes/styles/fonts, data-counter/strike-refute stability, bar/line/pie charts, scan-focus layout, enlarged defaults, undo/redo, save and reopen OK');

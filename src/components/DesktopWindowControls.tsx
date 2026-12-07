@@ -148,6 +148,20 @@ export function DesktopWindowControls() {
       unsubscribe?.();
     };
   }, [desktop]);
+  useEffect(() => {
+    if (desktop?.platform !== 'darwin') return;
+    const syncFocus = () => {
+      document.documentElement.classList.toggle('cc-window-inactive', !document.hasFocus());
+    };
+    window.addEventListener('focus', syncFocus);
+    window.addEventListener('blur', syncFocus);
+    syncFocus();
+    return () => {
+      window.removeEventListener('focus', syncFocus);
+      window.removeEventListener('blur', syncFocus);
+      document.documentElement.classList.remove('cc-window-inactive');
+    };
+  }, [desktop]);
   if (desktop?.platform !== 'darwin') return null;
 
   return (

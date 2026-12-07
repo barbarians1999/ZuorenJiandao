@@ -12,11 +12,13 @@ export const CONNECT_CLIENTS = ['claude', 'codex', 'cursor', 'antigravity'] as c
 export type ConnectClient = (typeof CONNECT_CLIENTS)[number];
 
 export type ClientConnectionStatus = 'connected' | 'outdated' | 'not-configured' | 'invalid-config';
+export type ClientToolExposure = 'full' | 'progressive';
 
 export interface ClientStatusEntry {
   readonly client: ConnectClient;
   readonly status: ClientConnectionStatus;
   readonly path: string;
+  readonly toolExposure?: ClientToolExposure;
 }
 
 export type ClientConnectResult =
@@ -28,6 +30,8 @@ export interface ClientConnectOptions {
   baseDir?: string;
   /** Codex CLI override (tests inject a stub here). Defaults to auto-detection. */
   codexBin?: string;
+  /** Optional MCP tool exposure mode ('full' default, or 'progressive' to save context tokens). */
+  toolExposure?: ClientToolExposure;
 }
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -163,6 +167,17 @@ async function connectCodex(endpoint: string, token: string, baseDir: string, co
   return { ok: false, error: 'codex-cli-failed', detail: lastStderr.slice(-200) };
 }
 
+function endpointWithExposure(endpoint: string, exposure: ClientToolExposure = 'full'): string {
+  if (exposure !== 'progressive') return endpoint;
+  try {
+    const url = new URL(endpoint);
+    url.searchParams.set('toolExposure', 'progressive');
+    return url.toString();
+  } catch {
+    return endpoint.includes('?') ? `${endpoint}&toolExposure=progressive` : `${endpoint}?toolExposure=progressive`;
+  }
+}
+
 export async function connectExternalClient(
   client: string,
   endpoint: string,
@@ -175,18 +190,19 @@ export async function connectExternalClient(
   if (typeof endpoint !== 'string' || !/^https?:\/\//.test(endpoint) || !TOKEN_PATTERN.test(token)) {
     return { ok: false, error: 'invalid-token' };
   }
+  const targetEndpoint = endpointWithExposure(endpoint, options.toolExposure);
   const baseDir = options.baseDir ?? homedir();
   if (client === 'codex') {
-    const result = await connectCodex(endpoint, token, baseDir, options.codexBin);
+    const result = await connectCodex(targetEndpoint, token, baseDir, options.codexBin);
     if (!result.ok) return result;
     return { ok: true, paths: result.paths.map((file) => displayPath(baseDir, file)) };
   }
   const files: Record<'claude' | 'cursor' | 'antigravity', { file: string; entry: Record<string, unknown> }> = {
-    claude: { file: path.join(baseDir, '.claude.json'), entry: httpEntry(endpoint, token) },
-    cursor: { file: path.join(baseDir, '.cursor', 'mcp.json'), entry: httpEntry(endpoint, token) },
+    claude: { file: path.join(baseDir, '.claude.json'), entry: httpEntry(targetEndpoint, token) },
+    cursor: { file: path.join(baseDir, '.cursor', 'mcp.json'), entry: httpEntry(targetEndpoint, token) },
     antigravity: {
       file: path.join(baseDir, '.gemini', 'antigravity', 'mcp_config.json'),
-      entry: { httpUrl: endpoint, headers: { Authorization: `Bearer ${token}` } },
+      entry: { httpUrl: targetEndpoint, headers: { Authorization: `Bearer ${token}` } },
     },
   };
   const target = files[client as 'claude' | 'cursor' | 'antigravity'];
@@ -199,12 +215,19 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function inspectCodexTomlStatus(text: string, endpoint: string): ClientConnectionStatus {
+function inspectCodexTomlStatus(
+  text: string,
+  endpoint: string,
+): { status: ClientConnectionStatus; toolExposure?: ClientToolExposure } {
   const sectionMatch = /^\s*\[mcp_servers\.(?:"openchatcut"|openchatcut)\][^\r\n]*\r?\n([\s\S]*?)(?=^\s*\[|$)/m.exec(text);
-  if (!sectionMatch) return 'not-configured';
+  if (!sectionMatch) return { status: 'not-configured' };
   const sectionBody = sectionMatch[1] ?? '';
-  const urlPattern = new RegExp(`^\\s*url\\s*=\\s*["']${escapeRegExp(endpoint)}["']\\s*(?:#.*)?$`, 'm');
-  return urlPattern.test(sectionBody) ? 'connected' : 'outdated';
+  const progressiveEndpoint = endpointWithExposure(endpoint, 'progressive');
+  const fullRe = new RegExp(`^\\s*url\\s*=\\s*["']${escapeRegExp(endpoint)}["']\\s*(?:#.*)?$`, 'm');
+  if (fullRe.test(sectionBody)) return { status: 'connected', toolExposure: 'full' };
+  const progRe = new RegExp(`^\\s*url\\s*=\\s*["']${escapeRegExp(progressiveEndpoint)}["']\\s*(?:#.*)?$`, 'm');
+  if (progRe.test(sectionBody)) return { status: 'connected', toolExposure: 'progressive' };
+  return { status: 'outdated' };
 }
 
 async function inspectJsonClientStatus(
@@ -212,31 +235,33 @@ async function inspectJsonClientStatus(
   urlField: 'url' | 'httpUrl',
   endpoint: string,
   token: string,
-): Promise<ClientConnectionStatus> {
+): Promise<{ status: ClientConnectionStatus; toolExposure?: ClientToolExposure }> {
   let text: string;
   try {
     text = await readFile(file, 'utf8');
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'not-configured' : 'invalid-config';
+    return { status: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'not-configured' : 'invalid-config' };
   }
-  if (!text.trim()) return 'not-configured';
+  if (!text.trim()) return { status: 'not-configured' };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return 'invalid-config';
+    return { status: 'invalid-config' };
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'invalid-config';
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { status: 'invalid-config' };
   const servers = (parsed as Record<string, unknown>).mcpServers;
-  if (servers === undefined) return 'not-configured';
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return 'invalid-config';
+  if (servers === undefined) return { status: 'not-configured' };
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return { status: 'invalid-config' };
   const entry = (servers as Record<string, unknown>).openchatcut;
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'not-configured';
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { status: 'not-configured' };
   const record = entry as Record<string, unknown>;
   const headers = record.headers as Record<string, unknown> | undefined;
-  return record[urlField] === endpoint && headers?.Authorization === `Bearer ${token}`
-    ? 'connected'
-    : 'outdated';
+  if (headers?.Authorization !== `Bearer ${token}`) return { status: 'outdated' };
+  const progressiveEndpoint = endpointWithExposure(endpoint, 'progressive');
+  if (record[urlField] === endpoint) return { status: 'connected', toolExposure: 'full' };
+  if (record[urlField] === progressiveEndpoint) return { status: 'connected', toolExposure: 'progressive' };
+  return { status: 'outdated' };
 }
 
 /** Inspect local MCP client configs without modifying files. */
@@ -253,7 +278,9 @@ export async function inspectExternalClients(
 
   const codexStatus = await readFile(codexFile, 'utf8')
     .then((text) => inspectCodexTomlStatus(text, endpoint))
-    .catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? 'not-configured' : 'invalid-config'));
+    .catch((error: NodeJS.ErrnoException) => ({
+      status: (error.code === 'ENOENT' ? 'not-configured' : 'invalid-config') as ClientConnectionStatus,
+    }));
 
   const [claudeStatus, cursorStatus, antigravityStatus] = await Promise.all([
     inspectJsonClientStatus(claudeFile, 'url', endpoint, token),
@@ -262,9 +289,9 @@ export async function inspectExternalClients(
   ]);
 
   return [
-    { client: 'claude', status: claudeStatus, path: displayPath(baseDir, claudeFile) },
-    { client: 'codex', status: codexStatus, path: displayPath(baseDir, codexFile) },
-    { client: 'cursor', status: cursorStatus, path: displayPath(baseDir, cursorFile) },
-    { client: 'antigravity', status: antigravityStatus, path: displayPath(baseDir, antigravityFile) },
+    { client: 'claude', ...claudeStatus, path: displayPath(baseDir, claudeFile) },
+    { client: 'codex', ...codexStatus, path: displayPath(baseDir, codexFile) },
+    { client: 'cursor', ...cursorStatus, path: displayPath(baseDir, cursorFile) },
+    { client: 'antigravity', ...antigravityStatus, path: displayPath(baseDir, antigravityFile) },
   ];
 }

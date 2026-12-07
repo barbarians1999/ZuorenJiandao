@@ -10,7 +10,7 @@ import {
 import { PAPER_BACKGROUND_PRESETS, resolvePaperBackground } from './paperBackgrounds';
 import { resolveTextStyle, resolveTextTransformForTarget, textBackgroundColor, validateTextClipProps } from './textStyles';
 import { resolveCanonicalFamily } from '../fonts/googleFontCatalog';
-import { resolveVectorShape, validateVectorShapeProps, vectorShapeBounds } from './vectorShapes';
+import { buildTopologyGeometry, resolveVectorShape, validateVectorShapeProps, vectorShapeBounds } from './vectorShapes';
 import { measureTextClipRect } from '../components/preview/previewTextGeometry';
 import { previewCandidateGeometry } from '../components/preview/previewTransform';
 import { computeScanFocusLayout } from '../library/explainerTemplates';
@@ -740,6 +740,57 @@ import { buildSparseOverlayPlan } from '../../remotion/overlay-hybrid.mjs';
   });
   const rightEdge = scanGeo.baseRect.x + scanGeo.baseRect.width;
   assert.ok(rightEdge <= 0.70 * 1920 + 30 && rightEdge >= 0.70 * 1920, `expected tight endX hit edge near ${0.70 * 1920}, got ${rightEdge}`);
+
+  // Per-line baseline underline validation & resolution on text clips
+  assert.equal(validateTextClipProps({
+    text: '“第一行经典原话”\n“第二行补充条款”',
+    underlineMode: 'per-line-baseline',
+    underlineColor: '#a62121',
+    underlineThickness: 6,
+    underlineOffsetPx: 5,
+    underlineLineTimesSec: '0.3, 1.1',
+    underlineDurationSec: 0.35,
+  }), null);
+  assert.ok(validateTextClipProps({ underlineMode: 'invalid' })?.includes('per-line-baseline'));
+  const ulStyle = resolveTextStyle({
+    text: '“第一行”\n“第二行”',
+    underlineMode: 'per-line-baseline',
+    underlineLineTimesSec: [0.4, 1.2],
+  });
+  assert.equal(ulStyle.underlineMode, 'per-line-baseline');
+  assert.equal(ulStyle.underlineColor, '#a62121');
+  assert.equal(ulStyle.underlineOffsetPx, 5);
+  assert.deepEqual(ulStyle.underlineLineTimesSec, [0.4, 1.2]);
+
+  // Topology vector shapes (converge-arrows / diverge-arrows / bracket-arrow) & drawDurationSec validation
+  for (const kind of ['converge-arrows', 'diverge-arrows', 'bracket-arrow'] as const) {
+    assert.equal(validateVectorShapeProps({
+      shapeKind: kind,
+      direction: 'right',
+      branchCount: 4,
+      branchStyle: 'curved',
+      drawDurationSec: 0.8,
+      drawStartSec: 0.1,
+    }), null);
+    for (const dir of ['right', 'left', 'up', 'down'] as const) {
+      const resolved = resolveVectorShape({ shapeKind: kind, direction: dir, branchCount: 3 })!;
+      const geom = buildTopologyGeometry(resolved, 1920, 1080);
+      assert.ok(geom.paths.length >= 3, `${kind} (${dir}) builds geometry paths`);
+      assert.equal(geom.arrowheads.length, kind === 'diverge-arrows' ? 3 : 1, `${kind} (${dir}) arrowhead count`);
+      assert.ok(vectorShapeBounds(resolved, 1920, 1080, 24).width > 24);
+    }
+  }
+  assert.ok(validateVectorShapeProps({ shapeKind: 'converge-arrows', branchCount: 9 })?.includes('2..6'));
+
+  // edit_item supports adding topology shapes & per-line-baseline text
+  const topoRes = await execOfflineEditItemTool('edit_item', {
+    adds: [
+      { type: 'shape', shapeKind: 'converge-arrows', track: 'V1', fromFrame: 120, durationInFrames: 90, direction: 'up', branchCount: 3, drawDurationSec: 0.7 },
+      { type: 'shape', shapeKind: 'bracket-arrow', track: 'V1', fromFrame: 210, durationInFrames: 90, direction: 'right', drawDurationSec: 0.6 },
+      { type: 'text', text: '“第一行”\n“第二行”', track: 'V1', fromFrame: 300, durationInFrames: 90, underlineMode: 'per-line-baseline', underlineLineTimesSec: '0.2, 0.8' },
+    ],
+  }, mcpCtx) as { ok?: boolean; error?: string };
+  assert.equal(topoRes.ok, true, topoRes.error);
 }
 
 console.log('archivalSuite.verify: keyframes, imageStyling, paperBackgrounds, strikeRefute+sparse, ink-bleed/archival-line-wipe, 7-layer compound pack/expand, live/offline MCP sync, Module 1-4 extended contracts, text card bg + coordinate alignment, and scan-focus empty-label/endpoint bend OK');

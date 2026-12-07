@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import { ratioLabel, type ProjectDoc } from '../../editor/types';
 import type { EditorCommands } from '../../editor/store';
@@ -23,6 +23,11 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const renameFinished = useRef(false);
+  const draftMenuId = useId();
+  const draftMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeDraftMenu = () => {
+    try { (draftMenuRef.current as (HTMLElement & { hidePopover?: () => void }) | null)?.hidePopover?.(); } catch { /* closed or unsupported */ }
+  };
   const navigationRef = useRef<string[]>([]);
   const path = timelineNavigationPath(doc, navigationRef.current);
   useEffect(() => { navigationRef.current = path; });
@@ -112,14 +117,32 @@ export function TimelineTabs({ doc, commands }: TimelineTabsProps) {
         );
       })}
       <span style={{ width: 6 }} />
-      <button onClick={() => commands.createTimeline({ name: t('草稿 {n}', { n: doc.timelines.length + 1 }) })} title={t('新建空白草稿；不会自动放入其他时间线')} style={tabBtn}>{t('＋空白草稿')}</button>
-      <button onClick={() => commands.duplicateTimeline(doc.activeTimelineId)} title={nestedCopiesStayShared ? t('复制当前草稿的剪辑；内嵌子草稿仍共用，修改内嵌内容会同步到其他引用') : t('创建可单独编辑的当前草稿副本，不复制原素材文件')} style={{ ...tabBtn, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="copy" size={16} />{t('复制当前草稿')}</button>
-      <button
-        onClick={() => commands.duplicateTimeline(doc.activeTimelineId, { retarget: { width: 1080, height: 1920, fit: 'cover' }, name: '竖屏' })}
-        title={t('复制当前草稿为 9:16；内嵌子草稿仍共用，不修改原草稿画幅')}
-        style={{ ...tabBtn, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-      ><Icon name="swap" size={13} />{t('竖屏副本')}</button>
-      <button type="button" style={tabBtn} disabled={!canDelete} title={canDelete ? t('删除当前草稿，不删除原素材；可撤销') : t('至少保留一个草稿，且被引用的子草稿不能删除')} onClick={deleteCurrent}>{t('删除草稿')}</button>
+      <div className="cc-popover-anchor cc-draft-menu-anchor" style={{ flexShrink: 0 }}>
+        <button type="button" className="cc-draft-menu-trigger" popoverTarget={draftMenuId} style={{ ...tabBtn, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+          title={t('草稿管理：新建、复制、竖屏副本、删除')} aria-label={t('草稿管理')}>
+          <Icon name="plus" size={14} />{t('草稿')}<Icon name="chevronDown" size={11} />
+        </button>
+        <div ref={draftMenuRef} id={draftMenuId} popover="auto" className="cc-track-create-menu cc-popover-menu cc-draft-menu" role="group" aria-label={t('草稿管理')}>
+          <button type="button" title={t('新建空白草稿；不会自动放入其他时间线')}
+            onClick={() => { commands.createTimeline({ name: t('草稿 {n}', { n: doc.timelines.length + 1 }) }); closeDraftMenu(); }}>
+            <Icon name="plus" size={15} /><span>{t('＋空白草稿')}</span>
+          </button>
+          <button type="button" title={nestedCopiesStayShared ? t('复制当前草稿的剪辑；内嵌子草稿仍共用，修改内嵌内容会同步到其他引用') : t('创建可单独编辑的当前草稿副本，不复制原素材文件')}
+            onClick={() => { commands.duplicateTimeline(doc.activeTimelineId); closeDraftMenu(); }}>
+            <Icon name="copy" size={15} /><span>{t('复制当前草稿')}</span>
+          </button>
+          <button type="button" title={t('复制当前草稿为 9:16；内嵌子草稿仍共用，不修改原草稿画幅')}
+            onClick={() => { commands.duplicateTimeline(doc.activeTimelineId, { retarget: { width: 1080, height: 1920, fit: 'cover' }, name: '竖屏' }); closeDraftMenu(); }}>
+            <Icon name="swap" size={15} /><span>{t('竖屏副本')}</span>
+          </button>
+          <hr className="cc-track-create-separator" />
+          <button type="button" className="is-danger" disabled={!canDelete}
+            title={canDelete ? t('删除当前草稿，不删除原素材；可撤销') : t('至少保留一个草稿，且被引用的子草稿不能删除')}
+            onClick={() => { closeDraftMenu(); deleteCurrent(); }}>
+            <Icon name="trash" size={15} /><span>{t('删除草稿')}</span>
+          </button>
+        </div>
+      </div>
       {nestedCopiesStayShared && <span style={{ fontSize: 13, color: theme.textDim, whiteSpace: 'nowrap' }}>{t('复制草稿时，内嵌子草稿继续共用')}</span>}
     </div>
   );

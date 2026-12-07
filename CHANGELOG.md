@@ -6,6 +6,31 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.12] - 2026-12-07
+
+### 界面与无障碍体验升级（Apple HIG 审查落地）
+- **全量 8 套皮肤对比度门禁升级与语义色分离（`src/skins.ts`、`src/theme.ts`、`src/components/dashboard/dashboard-ui.css`、`src/skins.verify.ts`）**：
+  - 统一校准 4 套设计语言（液态玻璃、构成主义、Material、极简主义）日/夜 8 套皮肤的高亮、警示与金色色阶，确保文字与背景对比度全部达到 WCAG AA（≥ 4.5:1），新增 `onDanger` 语义色并将「构成主义」「极简主义」的高亮主色与删除危险色彻底分离；工程列表「确认删除」改为高反差实心警示按钮，并纳入自动化校验门禁。
+- **外观模式新增「自动跟随系统」（`src/skins.ts`、`src/components/settings/SkinPicker.tsx`）**：
+  - 主题切换弹窗的模式开关升级为「自动 / 夜间 / 日间」三段式，选「自动」后实时跟随 Windows / macOS 深浅色系统设置自动切换，切换皮肤家族时保持偏好不变。
+- **高频按钮热区扩大与极小字号抬升（`src/components/timeline/timelineUtil.ts`、`src/components/timeline/TrackHead.tsx`、`src/components/DesktopWindowControls.tsx`、`src/index.css`、`src/editor/editor-ui-polish.css`、`src/audio/intelligence/music-analysis.css`、`src/components/inspector/InspectorVisualControls.css`）**：
+  - 轨道头加宽至 `240px`，静音/独奏/隐藏/锁定/删轨及上下移层按钮热区扩大；预览进度条标记点与 macOS 窗口控制按钮热区扩大至 `20×20` 并支持窗口失焦自动变灰；全站消除 `9px` 极小字并抬升至 `10px` 以上，接通内置 `Geist` 字体并统一等宽数字字体变量。
+- **液态玻璃质感精调、WebGL2 交互控件与顶栏精简（`src/glass/`、`src/skin-themes.css`、`src/liquidGlassEngine.ts`、`src/components/editorFeedback.css`、`src/components/ToolbarUtilities.tsx`、`src/components/TopBar.tsx`）**：
+  - 新增 WebGL2 玻璃滑块/开关/分段胶囊与弹窗弹性展开；精调液态玻璃模糊与饱和度、抬高预览画面清透提示胶囊的暗色对比底、移除内容区（主页迁移横幅与属性内嵌卡片）毛玻璃并收敛高频弹跳动效；
+  - 窄窗口下仅隐藏idle「已保存」，始终醒目保留「保存中…」与警示红「保存失败 + 重试保存」，并将顶栏快捷键方案按钮收成紧凑图标。
+
+### 内置 `zrjd` 命令行工具、一键接入向导与 `zuoren-jiandao` 独立技能文档
+- **新增 `zrjd` CLI 与一键安装命令行/技能能力（`cli/`、`server/external-agent/cli-install.ts`、`server/external-agent/skill-install.ts`、`src/components/settings/McpGuide.tsx`）**：
+  - 支持批量媒体导入、批量计划执行、工程体检摘要（`project-inspect-audit.ts`）与拼图抽帧（`server/frame-grid.ts`），并在设置与外部接入向导中提供一键安装与状态检测。
+- **外部 Agent 技能升级为独立 `skills/zuoren-jiandao/` 规范体系（`skills/zuoren-jiandao/`、`server/external-agent/external-skill.verify.mjs`、`server/external-agent/mcp.ts`）**：
+  - 移除旧版 `skills/openchatcut/`，建立独立 `zuoren-jiandao` 技能文档、参数手册与自动化防漂移/隐私校验。
+
+### 内置科普图表/表格模板与预览编辑增强
+- **新增对比表格模板与科普图表/样式预设扩展（`src/library/explainerTableTemplate.ts`、`src/library/explainerTemplates.ts`、`src/library/explainerChartTemplates.ts`、`src/library/explainerStylePresets.ts`、`src/editor/textStyles.ts`、`src/editor/vectorShapes.ts`、`src/editor/TimelineGraphicLayers.tsx`）**：
+  - 补齐原生对比表格模板，增强图表模板、矢量图形、文字样式与档案拼贴能力。
+- **属性面板、时间轴与预览文本编辑增强（`src/components/inspector/InspectorContent.tsx`、`InspectorMediaControls.tsx`、`src/components/preview/PreviewWorkspace.tsx`、`previewTextEdit.ts`、`src/components/timeline/TimelineSpeedControl.tsx`、`TimelineTabs.tsx`、`TimelineToolbar.tsx`）**：
+  - 增强属性面板控制项、变速/时间轴工具栏体验，支持预览区文本直接编辑与窄窗口响应式右侧抽屉收起/展开。
+
 ## [0.6.9] - 2026-12-04
 
 ### 多 Agent / 外部 MCP 自动化剪辑工作流全面升级

@@ -17,6 +17,7 @@ import { backgroundFillStrengthOf } from '../../editor/backgroundFill';
 import { hasOperationalTranscript } from '../../transcript/types';
 import { resolveTimeline } from './timeline-target';
 import { projectTimelineItem } from './timeline-item-projection';
+import { buildServerInspectPayload } from './project-inspect-audit';
 
 // read_project returns one overview of project state, including timeline and assets.
 // Aggregates existing store/doc fields; no separate backend.
@@ -103,7 +104,7 @@ export async function execReadProjectTool(
     return { error: e instanceof Error ? e.message : String(e) };
   }
 
-  const view = args.view === 'timeline' || args.view === 'assets' ? args.view : 'full';
+  const view = args.view === 'timeline' || args.view === 'assets' || args.view === 'inspect' ? args.view : 'full';
   const fromFrame = typeof args.fromFrame === 'number' ? args.fromFrame : undefined;
   const toFrame = typeof args.toFrame === 'number' ? args.toFrame : undefined;
   const trackFilter = typeof args.track === 'string' ? args.track.trim() : '';
@@ -113,6 +114,27 @@ export async function execReadProjectTool(
   const doc = ctx.getDoc();
   const state = timeline as TimelineState;
   const offlineSrcs = ctx.getOfflineMediaSrcs?.() ?? new Set<string>();
+
+  if (view === 'inspect') {
+    const fps = state.fps > 0 ? state.fps : 30;
+    const fromSecFrame = typeof args.fromSeconds === 'number' && Number.isFinite(args.fromSeconds)
+      ? Math.max(0, Math.round(args.fromSeconds * fps))
+      : undefined;
+    const toSecFrame = typeof args.toSeconds === 'number' && Number.isFinite(args.toSeconds)
+      ? Math.max(0, Math.round(args.toSeconds * fps))
+      : undefined;
+    return buildServerInspectPayload({
+      projectId: ctx.getProjectId?.() ?? null,
+      doc,
+      targetTimeline: timeline,
+      maxCaptionWidth: typeof args.maxCaptionWidth === 'number' ? args.maxCaptionWidth : undefined,
+      captionTrackId: typeof args.captionTrackId === 'string' ? args.captionTrackId : undefined,
+      includeTimelineList: args.includeTimelineList !== false,
+      fromFrame: fromFrame ?? fromSecFrame,
+      toFrame: toFrame ?? toSecFrame,
+      offlineSrcs,
+    });
+  }
 
   let trackIdFilter: string | null = null;
   if (trackFilter) {

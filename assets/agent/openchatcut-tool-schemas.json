@@ -1350,13 +1350,13 @@
     },
     {
       "name": "edit_item",
-      "description": "Unified item-level operations across video, image, audio, gif, svg, motion-graphic, text, solid, effect, and transition types. Flex crop (flexcrop) is a spatial inset crop — not a timeline trim. Use edit_item updates.transform.crop or transform.flexCrop {left?,right?,top?,bottom?} in composition pixels (Crop Left/Right 0..canvas width, Crop Top/Bottom 0..canvas height; cropped pixels are fully transparent; null clears). The user does not need to say \"one pass\", \"do not recheck frames\", or \"do not use run_code\" — those are the default. \"Keep only the dashboard/panel/region\" = crop the selected clip (omit itemId or pass \"selected\") so only that region remains, then stop. Set every needed edge in one update. Do not call run_code, probe_media, e2b, or edit_asset. adds place library items (effect/transition/zoom/MG/SFX), a POOL asset as a clip (type=video|image|gif|svg|audio, assetId=…), OR authored clips without assetId: type=text (text/fontSize/color/fontWeight/align/anchor/accentBarPosition/entrance:\"baseline-up\"|\"stagger-up\"|\"word-stagger\"|\"highlighter\"/textStylePreset:\"highlighter-mark\"?), type=solid (color/paperPreset?), type=shape (shapeKind:\"line\"|\"rect\"|\"arrow\", 1..20px strokeWidth), or type=camera (cameraPreset:\"gallery-pan\"|\"slow-push\"|\"slow-pull\"|\"pan-left\"|\"pan-right\"|\"static\", cameraScope:\"all-below\"|\"bound\", keyframes?). updates move/trim/retime by itemId|id. Omit itemId or pass \"selected\" to target the inspector selection (read_project.timeline.selectedId). If the user names the selected clip, do not pick a neighboring track. Video aliases are bottom-up (V1 = bottom video). Passing assetId on a file-backed clip atomically replaces it from the media pool while preserving item id, track, timeline start, duration, and visual/audio edit state. fromFrame is the canonical timing field (startFrame is accepted as an alias). Unknown fields reject the entire call with \"unknown field\" + Did you mean. Entries run in adds→updates→deletes order against one private draft; only a fully valid/applied draft is published once. Any validator or draft-apply failure discards it with no partial timeline state. validateOnly runs that same sequential draft without publishing. Mutating calls then go through propose→apply. split_item cuts clips.",
+      "description": "Unified item-level operations across video, image, audio, gif, svg, motion-graphic, text, solid, effect, and transition types. Flex crop (flexcrop) is a spatial inset crop — not a timeline trim. Use edit_item updates.transform.crop or transform.flexCrop {left?,right?,top?,bottom?} in composition pixels (Crop Left/Right 0..canvas width, Crop Top/Bottom 0..canvas height; cropped pixels are fully transparent; null clears). The user does not need to say \"one pass\", \"do not recheck frames\", or \"do not use run_code\" — those are the default. \"Keep only the dashboard/panel/region\" = crop the selected clip (omit itemId or pass \"selected\") so only that region remains, then stop. Set every needed edge in one update. Do not call run_code, probe_media, e2b, or edit_asset. adds place library items (effect/transition/zoom/MG/SFX), a POOL asset as a clip (type=video|image|gif|svg|audio, assetId=…), OR authored clips without assetId: type=text (text/fontSize/color/fontWeight/align/anchor/accentBarPosition/underlineMode:\"per-line-baseline\"/entrance:\"baseline-up\"|\"stagger-up\"|\"word-stagger\"|\"highlighter\"/textStylePreset:\"highlighter-mark\"?), type=solid (color/paperPreset?), type=shape (shapeKind:\"line\"|\"rect\"|\"arrow\"|\"converge-arrows\"|\"diverge-arrows\"|\"bracket-arrow\", 1..20px strokeWidth, drawDurationSec?), or type=camera (cameraPreset:\"gallery-pan\"|\"slow-push\"|\"slow-pull\"|\"pan-left\"|\"pan-right\"|\"static\", cameraScope:\"all-below\"|\"bound\", keyframes?). updates move/trim/retime by itemId|id. Omit itemId or pass \"selected\" to target the inspector selection (read_project.timeline.selectedId). If the user names the selected clip, do not pick a neighboring track. Video aliases are bottom-up (V1 = bottom video). Passing assetId on a file-backed clip atomically replaces it from the media pool while preserving item id, track, timeline start, duration, and visual/audio edit state. fromFrame is the canonical timing field (startFrame is accepted as an alias). Unknown fields reject the entire call with \"unknown field\" + Did you mean. Entries run in adds→updates→deletes order against one private draft; only a fully valid/applied draft is published once. Any validator or draft-apply failure discards it with no partial timeline state. validateOnly runs that same sequential draft without publishing. Mutating calls then go through propose→apply. split_item cuts clips.",
       "input_schema": {
         "type": "object",
         "properties": {
           "adds": {
             "type": "array",
-            "description": "effect: {type,targetItemId,assetId,propertyOverrides?}. transition: {type,assetId:\"builtin:tr-*\",incomingItemId,outgoingItemId?,durationInFrames?,direction?,originX?,originY?,lineColor?,lineWidthPx?}. motion-graphic: {type,assetId:\"library:motion-graphic:*\",track?,fromFrame|startFrame?,durationInFrames?,name?,props?} (zuoren-explainer-* kits). audio SFX: {type:\"audio\",assetId:library:sound:*,fromFrame?}. POOL media B-roll (video/image/gif/svg/audio): {type,assetId,track|trackId?,fromFrame|startFrame?,durationInFrames?,sourceStartFrame?,sourceDurationInFrames?,sourceStartMs?,sourceEndMs?}. Authored text: {type:\"text\",text,name?,track?,fromFrame?,durationInFrames?,fontFamily?,fontSize?,color?,fontWeight?,align?,anchor?,textStylePreset?,entrance?,exit?,backgroundColor?,backgroundOpacity?,backgroundPaddingX?,backgroundPaddingY?,backgroundRadius?,accentBarPosition?,accentBarColor?,accentBarWidth?,shadowEnabled?,shadowColor?,shadowOpacity?,shadowBlur?,shadowOffsetX?,shadowOffsetY?,strokeColor?,strokeWidth?,strikeAnimated?,strikeColor?,strikeThickness?,strikeStartSec?,strikeDurationSec?,highlightAnimated?,highlightColor?,highlightOpacity?,highlightHeightPct?,highlightStartSec?,highlightDurationSec?,props?} (textStylePreset:\"archival-tag\"|\"archival-top-tag\"|\"refute-strike\"|\"highlighter-mark\"; entrance:\"baseline-up\"|\"stagger-up\"|\"word-stagger\"|\"highlighter\"). Authored solid: {type:\"solid\",color?,paperPreset?,paperCenterColor?,paperMidColor?,paperEdgeColor?,paperLineColor?,paperGrain?,paperVignette?,paperAccentLine?,name?,track?,fromFrame?,durationInFrames?,props?}. Authored vector shape: {type:\"shape\",shapeKind:\"line\"|\"rect\"|\"arrow\",x1?,y1?,x2?,y2?,x?,y?,width?,height?,color?,strokeWidth?,dashPattern?,opacity?,cornerRadius?,fillColor?,fillOpacity?,arrowHeadSize?,bidirectional?,name?,track?,fromFrame?,durationInFrames?,props?}. Virtual camera rig: {type:\"camera\",cameraPreset?:\"gallery-pan\"|\"slow-push\"|\"slow-pull\"|\"pan-left\"|\"pan-right\"|\"static\",cameraScope?:\"all-below\"|\"bound\",keyframes?,track?,fromFrame?,durationInFrames?,name?}. Visual adds/updates also accept mask ({type:\"rectangle\"|\"ellipse\"|\"circle\"|\"polygon\"|\"image\",maskPreset?,x?,y?,width?,height?,feather?,cornerRadius?,points?,invert?,maskSrc?,maskAssetId?,maskChannel?}) and universal layerShadow*/layerOutline*/blendMode.",
+            "description": "effect: {type,targetItemId,assetId,propertyOverrides?}. transition: {type,assetId:\"builtin:tr-*\",incomingItemId,outgoingItemId?,durationInFrames?,direction?,originX?,originY?,lineColor?,lineWidthPx?}. motion-graphic: {type,assetId:\"library:motion-graphic:*\",track?,fromFrame|startFrame?,durationInFrames?,name?,props?} (zuoren-explainer-* kits). audio SFX: {type:\"audio\",assetId:library:sound:*,fromFrame?}. POOL media B-roll (video/image/gif/svg/audio): {type,assetId,track|trackId?,fromFrame|startFrame?,durationInFrames?,sourceStartFrame?,sourceDurationInFrames?,sourceStartMs?,sourceEndMs?}. Authored text: {type:\"text\",text,name?,track?,fromFrame?,durationInFrames?,fontFamily?,fontSize?,color?,fontWeight?,align?,anchor?,textStylePreset?,entrance?,exit?,backgroundColor?,backgroundOpacity?,backgroundPaddingX?,backgroundPaddingY?,backgroundRadius?,accentBarPosition?,accentBarColor?,accentBarWidth?,shadowEnabled?,shadowColor?,shadowOpacity?,shadowBlur?,shadowOffsetX?,shadowOffsetY?,strokeColor?,strokeWidth?,strikeAnimated?,strikeColor?,strikeThickness?,strikeStartSec?,strikeDurationSec?,highlightAnimated?,highlightColor?,highlightOpacity?,highlightHeightPct?,highlightStartSec?,highlightDurationSec?,underlineMode?:\"none\"|\"per-line-baseline\",underlineColor?,underlineThickness?,underlineOffsetPx?,underlineLineTimesSec?,underlineDurationSec?,props?} (textStylePreset:\"archival-tag\"|\"archival-top-tag\"|\"refute-strike\"|\"highlighter-mark\"; entrance:\"baseline-up\"|\"stagger-up\"|\"word-stagger\"|\"highlighter\"). Authored solid: {type:\"solid\",color?,paperPreset?,paperCenterColor?,paperMidColor?,paperEdgeColor?,paperLineColor?,paperGrain?,paperVignette?,paperAccentLine?,name?,track?,fromFrame?,durationInFrames?,props?}. Authored vector shape: {type:\"shape\",shapeKind:\"line\"|\"rect\"|\"arrow\"|\"converge-arrows\"|\"diverge-arrows\"|\"bracket-arrow\",x1?,y1?,x2?,y2?,x?,y?,width?,height?,color?,strokeWidth?,dashPattern?,opacity?,cornerRadius?,fillColor?,fillOpacity?,arrowHeadSize?,bidirectional?,direction?:\"right\"|\"left\"|\"up\"|\"down\",branchCount?:2..6,branchStyle?:\"curved\"|\"elbow\",drawDurationSec?,drawStartSec?,name?,track?,fromFrame?,durationInFrames?,props?}. Virtual camera rig: {type:\"camera\",cameraPreset?:\"gallery-pan\"|\"slow-push\"|\"slow-pull\"|\"pan-left\"|\"pan-right\"|\"static\",cameraScope?:\"all-below\"|\"bound\",keyframes?,track?,fromFrame?,durationInFrames?,name?}. Visual adds/updates also accept mask ({type:\"rectangle\"|\"ellipse\"|\"circle\"|\"polygon\"|\"image\",maskPreset?,x?,y?,width?,height?,feather?,cornerRadius?,points?,invert?,maskSrc?,maskAssetId?,maskChannel?}) and universal layerShadow*/layerOutline*/blendMode.",
             "items": {
               "type": "object"
             }
@@ -1648,7 +1648,7 @@
     },
     {
       "name": "edit_captions",
-      "description": "Manage the captions/subtitles overlay via a single `action`. Read text first only for display_text (use read_captions); every other action is one direct call.\n- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name, `skipAvoidance: true` to skip auto subject-avoidance analysis on long videos, or `json:{manual:true}` to enable an empty manual caption track without ASR).\n- hide_overlay / show_overlay: global captionsHidden flag (toolbar 字幕显示) — hides on-screen caption track overlay without wiping caption data or affecting video-track text clips; show_overlay re-enables.\n- cue_add / cue_update / cue_remove: create, edit, or delete individual manual subtitle cues directly in the caption track (visible in Caption List). cue_add json: {text, startMs, endMs?, laneId?} or {cues:[{text, startMs, endMs?}], laneId?} (auto-enables a manual caption track if off). cue_update json: {cueId|index, laneId?, text?, startMs?, endMs?} or {cues:[...]}. cue_remove json: {cueId} | {cueIds:[...]} | {laneId?, index} | {laneId?, clearAll:true}.\n- import_srt: import UTF-8 SRT subtitle text directly into a caption track via json {srt|content, name?, mode?:\"create_track\"|\"replace\"|\"append_lane\", createTrack?}.\n- paste_transcript: align pasted full script text against a transcribed speech track into a caption track via json {script|text, trackId?, name?, mode?:\"create_track\"|\"replace\"|\"append_lane\", createTrack?}.\n- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` to none, fade-up, pop, word-pop, or karaoke-pulse.\n- layout: place the whole block via `json` {preset:\"bottom-center|top-center|center|…3×3\", offsetXRatio, offsetYRatio, scale, rotation, opacity}; transforms may also be nested as `{transforms:{scale,rotation,opacity}}`.\n- display_text: per-word DISPLAY overrides via `json` {overrides:[{wordRef, text, hidden, forcePageBreak}], clearOverrides} — get the opaque wordRef from read_captions. wordIndex remains a legacy fallback; wordRef is stable across regrouping and source reorder. Set clear:true on an entry to clear that word by either selector. Doesn't touch the transcript.\n- source_set / source_add / source_remove / source_list: choose which transcribed track(s)/item(s) the captions read (json {mode:\"timeline\"} for all audible, or {sources:[{trackId|itemId}]}).\n  Multi-source entries accept a 0-based trackOrder. source_update can move an existing source with {sourceId|index, trackOrder}; source_list returns the normalized visual order.\n- language_mode / bilingual: switch caption language — json {mode:\"original|translation|bilingual\", languageCode} (create the translation first with manage_transcript translate).\n- track: legacy single-source trackId or internal 0-based trackOrder (prefer source_set for visible text sources).\n- layout_policy / positions / source_update: arrange, style, hide, and reorder individual source lanes. preset_* manages user-saved caption styles.",
+      "description": "Manage the captions/subtitles overlay via a single `action`. Read text first only for display_text (use read_captions); every other action is one direct call.\n- enable / disable: toggle captions data (enable optionally takes a built-in `preset` name, `skipAvoidance: true` to skip auto subject-avoidance analysis on long videos, or `json:{manual:true}` to enable an empty manual caption track without ASR).\n- hide_overlay / show_overlay: global captionsHidden flag (toolbar 字幕显示) — hides on-screen caption track overlay without wiping caption data or affecting video-track text clips; show_overlay re-enables.\n- cue_add / cue_update / cue_remove: create, edit, or delete individual manual subtitle cues directly in the caption track (visible in Caption List). cue_add json: {text, startMs, endMs?, laneId?} or {cues:[{text, startMs, endMs?}], laneId?} (auto-enables a manual caption track if off). cue_update json: {cueId|index, laneId?, text?, startMs?, endMs?} or {cues:[...]}. cue_remove json: {cueId} | {cueIds:[...]} | {laneId?, index} | {laneId?, clearAll:true}.\n- import_srt: import UTF-8 SRT subtitle text directly into a caption track via json {srt|content, name?, mode?:\"create_track\"|\"replace\"|\"append_lane\", createTrack?}.\n- paste_transcript: align pasted full script text against a transcribed speech track into a caption track via json {script|text, trackId?, name?, mode?:\"create_track\"|\"replace\"|\"append_lane\", createTrack?}.\n- template: no arg → list the 21 built-in presets; `templatePreset:\"netflix\"` → apply one (size/position preserved).\n- style: custom look via `json` — {font|fontFamily,sizePx|fontSizeRatio|fontSize,color,weight|fontWeight,fontStyle,textAlign|align,underline,strike,letterSpacing,lineHeight,strokeColor,strokeWidth,highlightColor,highlightBackground,shadow|shadowStrength,background|backgroundColor,backgroundOpacity,borderRadius,textTransform,displayMode,wordsPerPage,pacing}. Layered over the current template; unmapped fields are reported in `ignored`. sizePx is relative to CANVAS height — on 9:16 vertical (1080×1920) social captions want sizePx ≥ 86 (≈4.5% of height); leave size unset to keep the template default. Passing fontSize > 2 is automatically treated as pixels (equivalent to sizePx) rather than a canvas-height multiplier. pacing: 'phrase' (default, readable pages + karaoke highlight) — only use 'word' when the user explicitly wants single-word pop.\n- animation: deterministic burn-in motion shared by preview/export; set `motionPreset` to none, fade-up, pop, word-pop, or karaoke-pulse.\n- layout: place the whole block via `json` {preset:\"bottom-center|top-center|center|…3×3\", offsetXRatio, offsetYRatio, scale, rotation, opacity}; transforms may also be nested as `{transforms:{scale,rotation,opacity}}`.\n- display_text: per-word DISPLAY overrides via `json` {overrides:[{wordRef, text, hidden, forcePageBreak}], clearOverrides} — get the opaque wordRef from read_captions. wordIndex remains a legacy fallback; wordRef is stable across regrouping and source reorder. Set clear:true on an entry to clear that word by either selector. Doesn't touch the transcript.\n- source_set / source_add / source_remove / source_list: choose which transcribed track(s)/item(s) the captions read (json {mode:\"timeline\"} for all audible, or {sources:[{trackId|itemId}]}).\n  Multi-source entries accept a 0-based trackOrder. source_update can move an existing source with {sourceId|index, trackOrder}; source_list returns the normalized visual order.\n- language_mode / bilingual: switch caption language — json {mode:\"original|translation|bilingual\", languageCode} (create the translation first with manage_transcript translate).\n- track: legacy single-source trackId or internal 0-based trackOrder (prefer source_set for visible text sources).\n- layout_policy / positions / source_update: arrange, style, hide, and reorder individual source lanes. preset_* manages user-saved caption styles.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2882,9 +2882,10 @@
             "type": "string",
             "enum": [
               "timeline",
-              "assets"
+              "assets",
+              "inspect"
             ],
-            "description": "'timeline' tracks+items+markers; 'assets' library only. Omit for full overview."
+            "description": "'timeline' tracks+items+markers; 'assets' library only; 'inspect' compact health digest (no item/asset dumps, safe for 40+ sub-timeline projects). Omit for full overview."
           },
           "timelineId": {
             "type": "string",
@@ -2902,6 +2903,14 @@
             "type": "number",
             "description": "Exclusive upper frame bound."
           },
+          "fromSeconds": {
+            "type": "number",
+            "description": "For view:\"inspect\": start time in seconds."
+          },
+          "toSeconds": {
+            "type": "number",
+            "description": "For view:\"inspect\": end time in seconds."
+          },
           "itemId": {
             "type": "string",
             "description": "Item id(s) or prefixes, comma-separated."
@@ -2913,6 +2922,18 @@
           "code": {
             "type": "boolean",
             "description": "Include MG code when assetId is set."
+          },
+          "maxCaptionWidth": {
+            "type": "number",
+            "description": "For view:\"inspect\": max full-width character threshold for caption audit (default 22)."
+          },
+          "captionTrackId": {
+            "type": "string",
+            "description": "For view:\"inspect\": caption track alias/id to audit (defaults to C1)."
+          },
+          "includeTimelineList": {
+            "type": "boolean",
+            "description": "For view:\"inspect\": include compact summary of all timelines (default true)."
           },
           "projectId": {
             "type": "string",
@@ -4328,9 +4349,10 @@
             "type": "string",
             "enum": [
               "timeline",
-              "assets"
+              "assets",
+              "inspect"
             ],
-            "description": "'timeline' tracks+items+markers; 'assets' library only. Omit for full overview."
+            "description": "'timeline' tracks+items+markers; 'assets' library only; 'inspect' compact health digest (no item/asset dumps, safe for 40+ sub-timeline projects). Omit for full overview."
           },
           "timelineId": {
             "type": "string",
@@ -4348,6 +4370,14 @@
             "type": "number",
             "description": "Exclusive upper frame bound."
           },
+          "fromSeconds": {
+            "type": "number",
+            "description": "For view:\"inspect\": start time in seconds."
+          },
+          "toSeconds": {
+            "type": "number",
+            "description": "For view:\"inspect\": end time in seconds."
+          },
           "itemId": {
             "type": "string",
             "description": "Item id(s) or prefixes, comma-separated."
@@ -4359,6 +4389,18 @@
           "code": {
             "type": "boolean",
             "description": "Include MG code when assetId is set."
+          },
+          "maxCaptionWidth": {
+            "type": "number",
+            "description": "For view:\"inspect\": max full-width character threshold for caption audit (default 22)."
+          },
+          "captionTrackId": {
+            "type": "string",
+            "description": "For view:\"inspect\": caption track alias/id to audit (defaults to C1)."
+          },
+          "includeTimelineList": {
+            "type": "boolean",
+            "description": "For view:\"inspect\": include compact summary of all timelines (default true)."
           },
           "projectId": {
             "type": "string",

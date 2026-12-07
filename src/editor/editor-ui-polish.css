@@ -2178,7 +2178,7 @@ body > div > .cc-modal {
   justify-content: space-between;
   font-size: 11px;
   line-height: 1.25;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cc-mono-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2263,21 +2263,31 @@ body > div > .cc-modal {
 
 .cc-editor-shell .cc-preview-marker-pin {
   position: absolute;
-  top: -7px;
-  width: 9px;
-  height: 11px;
+  top: -11px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  background: currentColor;
+  background: transparent;
   color: var(--cc-success, #3fb950);
-  clip-path: polygon(15% 0%, 85% 0%, 85% 60%, 50% 100%, 15% 60%);
+  display: grid;
+  place-items: center;
   transform: translateX(-50%);
   cursor: pointer;
   z-index: 2;
 }
 
-.cc-editor-shell .cc-preview-marker-pin:hover {
-  transform: translateX(-50%) scale(1.2);
+.cc-editor-shell .cc-preview-marker-pin::after {
+  content: '';
+  width: 9px;
+  height: 11px;
+  background: currentColor;
+  clip-path: polygon(15% 0%, 85% 0%, 85% 60%, 50% 100%, 15% 60%);
+  transition: transform 120ms ease;
+}
+
+.cc-editor-shell .cc-preview-marker-pin:hover::after {
+  transform: scale(1.2);
 }
 
 .cc-editor-shell .cc-preview-scrub-thumb {
@@ -2355,7 +2365,7 @@ body > div > .cc-modal {
 }
 
 .cc-preview-audio-meter-db {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--cc-mono-font);
   font-size: 10px;
   font-weight: 650;
   line-height: 1.2;
@@ -2435,8 +2445,8 @@ body > div > .cc-modal {
   flex: 1;
   position: relative;
   min-height: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-family: var(--cc-mono-font);
+  font-size: 10px;
   color: var(--cc-text-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -2464,11 +2474,39 @@ body > div > .cc-modal {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 3px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-family: var(--cc-mono-font);
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   text-align: center;
   color: var(--cc-text-dim);
   flex-shrink: 0;
 }
+
+/* Toolbar popovers live in the top layer: anchor them to the button that opened them
+   instead of leaving them at viewport (0,0) offsets (the 18-item "more" menu used to
+   teleport over the top bar). Falls back to the old placement without anchor support. */
+@supports (position-area: top) {
+  .cc-editor-shell [popover].cc-popover-menu {
+    position: fixed;
+    inset: auto;
+    margin: 6px 0;
+    position-area: top span-right;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    max-height: min(70vh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cc-editor-shell [popover].cc-popover-menu.cc-timeline-more-menu,
+  .cc-editor-shell [popover].cc-popover-menu.cc-aspect-popover {
+    position-area: top span-left;
+  }
+}
+.cc-editor-shell .cc-draft-menu { width: 220px; }
+.cc-editor-shell .cc-track-create-menu button.is-danger:not(:disabled) { color: var(--cc-danger); }
+.cc-editor-shell .cc-timeline-linkage-scope > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 7px; }
+.cc-editor-shell .cc-timeline-linkage-scope > summary::-webkit-details-marker { display: none; }
+.cc-editor-shell .cc-timeline-linkage-scope > summary::after { content: '\203A'; margin-left: auto; transition: transform 140ms ease; }
+.cc-editor-shell .cc-timeline-linkage-scope[open] > summary::after { transform: rotate(90deg); }
+.cc-editor-shell .cc-timeline-more-heading { font-size: 12px; letter-spacing: 0.04em; color: var(--cc-text-dim); }
+.cc-editor-shell .cc-topbar-group { display: inline-flex; align-items: center; gap: 2px; }

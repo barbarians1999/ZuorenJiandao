@@ -156,8 +156,14 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
   const posY = Number(p.posY ?? 46);
   const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
   const effectiveScale = Number((cardScale * 1.32).toFixed(4));
+  const fontScale = Math.max(0.8, Math.min(1.8, Number(p.fontScale ?? 1) || 1));
+  const fs = (base) => Math.round(base * fontScale);
+  const titleFontSize = Number(p.titleFontSize) > 0 ? Math.round(Number(p.titleFontSize)) : fs(32);
   const chartTitle = String(p.chartTitle ?? '工业化进程耗时对比').trim();
   const footnote = String(p.footnote || '').trim();
+  const hLabelW = Math.round(168 * Math.max(1, fontScale * 0.88));
+  const hValW = Math.round(156 * Math.max(1, fontScale * 0.92));
+  const vAxisW = Math.round(84 * Math.max(1, fontScale * 0.88));
 
   const formatNum = (val, decimals) => {
     if (decimals > 0) {
@@ -194,7 +200,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             display: 'flex',
             alignItems: 'center',
             gap: 12,
-            fontSize: 32,
+            fontSize: titleFontSize,
             fontWeight: 800,
             letterSpacing: 0.5,
             marginBottom: isVertical ? 20 : 24,
@@ -202,7 +208,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             borderBottom: chrome.isEditorial ? ('2px solid ' + inkColor) : 'none',
             color: inkColor,
           }}>
-            {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
+            {!chrome.isEditorial && <span style={{ width: 6, height: Math.round(titleFontSize * 0.92), borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
             <span>{chartTitle}</span>
           </div>
         ) : null}
@@ -212,10 +218,10 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             {showGrid && (
               <div style={{
                 position: 'absolute',
-                left: 184,
-                right: 170,
+                left: hLabelW + 16,
+                right: hValW + 14,
                 top: 0,
-                bottom: 28,
+                bottom: Math.round(28 * Math.max(1, fontScale * 0.9)),
                 pointerEvents: 'none',
               }}>
                 {ticks.map((ratio, ti) => (
@@ -229,10 +235,10 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                   }}>
                     <span style={{
                       position: 'absolute',
-                      bottom: -28,
+                      bottom: -Math.round(28 * Math.max(1, fontScale * 0.9)),
                       left: 0,
                       transform: 'translateX(-50%)',
-                      fontSize: 18,
+                      fontSize: fs(18),
                       fontWeight: 600,
                       color: mutedInk,
                       fontVariantNumeric: 'tabular-nums',
@@ -245,7 +251,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
               </div>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: rowGap, paddingBottom: showGrid ? 38 : 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: rowGap, paddingBottom: showGrid ? Math.round(38 * Math.max(1, fontScale * 0.9)) : 4 }}>
               {items.map((it, idx) => {
                 const startF = startFrames[idx];
                 const rawP = f <= startF ? 0 : f >= startF + growFrames ? 1 : cubicOut((f - startF) / growFrames);
@@ -260,10 +266,10 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                 return (
                   <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                     <div style={{
-                      width: 168,
+                      width: hLabelW,
                       flexShrink: 0,
                       textAlign: 'right',
-                      fontSize: count >= 5 ? 23 : 26,
+                      fontSize: fs(count >= 5 ? 23 : 26),
                       fontWeight: it.isAccent ? 800 : 700,
                       color: it.isAccent ? accentColor : inkColor,
                       opacity: labelFade,
@@ -294,9 +300,9 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                         }} />
                       </div>
                       <div style={{
-                        width: 156,
+                        width: hValW,
                         flexShrink: 0,
-                        fontSize: count >= 5 ? 23 : 26,
+                        fontSize: fs(count >= 5 ? 23 : 26),
                         fontWeight: it.isAccent ? 900 : 700,
                         color: it.isAccent ? accentColor : inkColor,
                         fontVariantNumeric: 'tabular-nums',
@@ -315,7 +321,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
           <div style={{ paddingTop: 10 }}>
             <div style={{ display: 'flex', alignItems: 'stretch', height: 340 }}>
               <div style={{
-                width: 84,
+                width: vAxisW,
                 flexShrink: 0,
                 position: 'relative',
                 marginRight: 10,
@@ -326,7 +332,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                     right: 6,
                     bottom: (ratio * 100) + '%',
                     transform: 'translateY(50%)',
-                    fontSize: 19,
+                    fontSize: fs(19),
                     fontWeight: 600,
                     color: mutedInk,
                     fontVariantNumeric: 'tabular-nums',
@@ -380,7 +386,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                       zIndex: 1,
                     }}>
                       <div style={{
-                        fontSize: count >= 5 ? 20 : 23,
+                        fontSize: fs(count >= 5 ? 20 : 23),
                         fontWeight: it.isAccent ? 900 : 700,
                         color: it.isAccent ? accentColor : inkColor,
                         fontVariantNumeric: 'tabular-nums',
@@ -403,7 +409,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
               </div>
             </div>
 
-            <div style={{ display: 'flex', paddingLeft: 94, paddingRight: 16, marginTop: 12 }}>
+            <div style={{ display: 'flex', paddingLeft: vAxisW + 10, paddingRight: 16, marginTop: 12 }}>
               {items.map((it, idx) => {
                 const startF = startFrames[idx];
                 const labelFade = f <= startF ? 0 : f >= startF + 8 ? 1 : cubicOut((f - startF) / 8);
@@ -411,7 +417,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
                   <div key={idx} style={{
                     flex: 1,
                     textAlign: 'center',
-                    fontSize: count >= 5 ? 21 : 24,
+                    fontSize: fs(count >= 5 ? 21 : 24),
                     fontWeight: it.isAccent ? 800 : 700,
                     color: it.isAccent ? accentColor : inkColor,
                     opacity: labelFade,
@@ -430,7 +436,7 @@ const BAR_CHART_CODE = `const BarChartCard = ({item}) => {
             marginTop: 18,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 22,
+            fontSize: fs(22),
             fontWeight: 600,
             color: mutedInk,
             opacity: footnoteP,
@@ -615,13 +621,16 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
   const posY = Number(p.posY ?? 46);
   const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
   const effectiveScale = Number((cardScale * 1.32).toFixed(4));
+  const fontScale = Math.max(0.8, Math.min(1.8, Number(p.fontScale ?? 1) || 1));
+  const fs = (base) => Math.round(base * fontScale);
+  const titleFontSize = Number(p.titleFontSize) > 0 ? Math.round(Number(p.titleFontSize)) : fs(32);
 
   const svgW = 1040;
   const svgH = 400;
-  const padL = 94;
-  const padR = 46;
-  const padT = 44;
-  const padB = 60;
+  const padL = Math.round(102 + (fontScale - 1) * 34);
+  const padR = Math.round(78 + (fontScale - 1) * 44);
+  const padT = Math.round(54 + (fontScale - 1) * 28);
+  const padB = Math.round(64 + (fontScale - 1) * 22);
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
 
@@ -699,13 +708,13 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {chartTitle ? (
               <>
-                {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
-                <span style={{ fontSize: 32, fontWeight: 800, color: inkColor }}>{chartTitle}</span>
+                {!chrome.isEditorial && <span style={{ width: 6, height: Math.round(titleFontSize * 0.92), borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
+                <span style={{ fontSize: titleFontSize, fontWeight: 800, color: inkColor }}>{chartTitle}</span>
               </>
             ) : null}
             {unit ? (
               <span style={{
-                fontSize: 19,
+                fontSize: fs(19),
                 fontWeight: 700,
                 color: mutedInk,
                 padding: '3px 10px',
@@ -720,7 +729,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
           {normalizedSeries.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
               {normalizedSeries.map((s, si) => (
-                <div key={si} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 21, fontWeight: 700, color: inkColor }}>
+                <div key={si} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: fs(21), fontWeight: 700, color: inkColor }}>
                   <span style={{ width: 18, height: 4, borderRadius: 2, background: s.color }} />
                   <span>{s.name}</span>
                 </div>
@@ -759,7 +768,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                   y={y + 5}
                   textAnchor="end"
                   fill={mutedInk}
-                  fontSize="19"
+                  fontSize={String(fs(19))}
                   fontWeight="600"
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
@@ -791,10 +800,10 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                 <line x1={x} y1={padT + plotH} x2={x} y2={padT + plotH + 6} stroke={mutedInk} strokeWidth="1.5" opacity="0.6" />
                 <text
                   x={x}
-                  y={padT + plotH + 34}
+                  y={padT + plotH + Math.round(32 * Math.max(1, fontScale * 0.9))}
                   textAnchor="middle"
                   fill={isLit ? accentColor : inkColor}
-                  fontSize={isLit ? '23' : '20'}
+                  fontSize={String(isLit ? fs(23) : fs(20))}
                   fontWeight={isLit ? '800' : '600'}
                 >
                   {lbl}
@@ -821,38 +830,51 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  {pts.map((pt, pi) => {
-                    const isHl = si === 0 && highlightMap.has(pi);
-                    return (
-                      <g key={pi}>
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={si === 0 ? 6 : 4.5}
-                          fill={chrome.isMinimal ? s.color : cardBg}
-                          stroke={s.color}
-                          strokeWidth={si === 0 ? 3.5 : 2.5}
-                        />
-                        {showNodeValues && !isHl && (
-                          <text
-                            x={pt.x}
-                            y={pt.y - 16}
-                            textAnchor="middle"
-                            fill={si === 0 ? inkColor : mutedInk}
-                            fontSize={si === 0 ? '20' : '18'}
-                            fontWeight="700"
-                            style={{ fontVariantNumeric: 'tabular-nums' }}
-                          >
-                            {formatVal(pt.val)}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
                 </g>
               );
             })}
           </g>
+
+          {/* Points & node value labels stay OUTSIDE clipPath so first/last node numbers never clip */}
+          {normalizedSeries.map((s, si) => {
+            const pts = s.values.map((v, i) => ({ x: xOf(i), y: yOf(v), val: v }));
+            return (
+              <g key={'pts-' + si}>
+                {pts.map((pt, pi) => {
+                  const isHl = si === 0 && highlightMap.has(pi);
+                  const ptFrac = maxPts > 1 ? pi / (maxPts - 1) : 0;
+                  const ptVis = drawP >= 0.999 ? 1 : clamp01((drawP - ptFrac + 0.04) / 0.08);
+                  if (ptVis <= 0.01) return null;
+                  const nodeAnchor = pts.length > 1 && pi === 0 ? 'start' : (pts.length > 1 && pi === pts.length - 1 ? 'end' : 'middle');
+                  return (
+                    <g key={pi} opacity={ptVis}>
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={si === 0 ? 6 : 4.5}
+                        fill={chrome.isMinimal ? s.color : cardBg}
+                        stroke={s.color}
+                        strokeWidth={si === 0 ? 3.5 : 2.5}
+                      />
+                      {showNodeValues && !isHl && (
+                        <text
+                          x={pt.x}
+                          y={pt.y - Math.round(16 * Math.max(1, fontScale * 0.85))}
+                          textAnchor={nodeAnchor}
+                          fill={si === 0 ? inkColor : mutedInk}
+                          fontSize={String(si === 0 ? fs(20) : fs(18))}
+                          fontWeight="700"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {formatVal(pt.val)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
 
           {normalizedSeries[0].values.map((val, pi) => {
             const hlCue = highlightMap.get(pi);
@@ -862,9 +884,10 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
             const popP = f >= hlCue + 12 ? 1 : springOut((f - hlCue) / 12);
             if (popP <= 0.02) return null;
             const pillText = formatVal(val) + (unit ? ' ' + unit : '');
-            const pillW = Math.max(86, pillText.length * 15 + 28);
+            const pillW = Math.max(Math.round(86 * fontScale), Math.round(pillText.length * 15 * fontScale + 28 * fontScale));
+            const pillH = Math.round(36 * fontScale);
             const badgeX = Math.max(padL + pillW / 2, Math.min(padL + plotW - pillW / 2, ptX));
-            const badgeY = Math.max(24, ptY - 34);
+            const badgeY = Math.max(Math.round(24 * fontScale), ptY - Math.round(34 * Math.max(1, fontScale * 0.9)));
             return (
               <g key={'hl-' + pi} opacity={clamp01(popP * 1.4)}>
                 <circle cx={ptX} cy={ptY} r={14 * popP} fill={hexToRgba(accentColor, 0.22)} />
@@ -872,18 +895,18 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
                 <g transform={'translate(' + badgeX + ',' + (badgeY + (1 - popP) * 8) + ')'}>
                   <rect
                     x={-pillW / 2}
-                    y={-20}
+                    y={-Math.round(pillH * 0.56)}
                     width={pillW}
-                    height={36}
+                    height={pillH}
                     rx={chrome.isEditorial ? 0 : chrome.isGlass ? 18 : 7}
                     fill={accentColor}
                   />
                   <text
                     x={0}
-                    y={5}
+                    y={Math.round(pillH * 0.14)}
                     textAnchor="middle"
                     fill={activePreset.accentText}
-                    fontSize="20"
+                    fontSize={String(fs(20))}
                     fontWeight="800"
                     style={{ fontVariantNumeric: 'tabular-nums' }}
                   >
@@ -900,7 +923,7 @@ const LINE_CHART_CODE = `const LineChartCard = ({item}) => {
             marginTop: 10,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 22,
+            fontSize: fs(22),
             fontWeight: 600,
             color: mutedInk,
             opacity: footNoteP,
@@ -1009,6 +1032,9 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
   const posY = Number(p.posY ?? 46);
   const cardScale = Math.max(0.5, Math.min(1.6, Number(p.cardScale ?? 100) / 100));
   const effectiveScale = Number((cardScale * 1.32).toFixed(4));
+  const fontScale = Math.max(0.8, Math.min(1.8, Number(p.fontScale ?? 1) || 1));
+  const fs = (base) => Math.round(base * fontScale);
+  const titleFontSize = Number(p.titleFontSize) > 0 ? Math.round(Number(p.titleFontSize)) : fs(32);
   const chartTitle = String(p.chartTitle ?? '全国文盲率前后变化对比').trim();
   const leftTitle = String(p.leftTitle ?? '1949 年').trim();
   const rightTitle = String(p.rightTitle ?? '1978 年').trim();
@@ -1090,7 +1116,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
     // Spread vertical callouts per side so labels never collide
     const adjustSide = (list) => {
       const sorted = list.slice().sort((a, b) => a.ky - b.ky);
-      const minGap = 40;
+      const minGap = Math.round(40 * fontScale);
       for (let i = 1; i < sorted.length; i++) {
         if (sorted[i].ky - sorted[i - 1].ky < minGap) {
           sorted[i].ky = sorted[i - 1].ky + minGap;
@@ -1104,10 +1130,12 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
   };
 
   const renderChartSvg = (slices, sweepRatio, cx, cy, svgW, svgH, rOuter, explodePx, showNamesInCallout) => {
-    const rInner = isDonut ? Math.round(rOuter * 0.56) : 0;
+    const rInner = isDonut ? Math.round(rOuter * (fontScale > 1.1 ? 0.60 : 0.56)) : 0;
     const geom = buildGeometry(slices, cx, cy, rOuter, rInner, 360 * clamp01(sweepRatio), explodePx);
     const focusSlice = slices.find((s) => s.isAccent) || slices[0];
     const focusDisplayPct = sweepRatio >= 1 ? focusSlice.pct : focusSlice.pct * clamp01(sweepRatio);
+    const centerPctFont = isDonut ? Math.min(isDual ? fs(40) : fs(48), Math.round(rInner * 0.74)) : 0;
+    const centerNameFont = isDonut ? Math.min(isDual ? fs(20) : fs(23), Math.round(rInner * 0.36)) : 0;
 
     return (
       <svg width="100%" viewBox={'0 0 ' + svgW + ' ' + svgH} style={{ display: 'block', overflow: 'visible' }}>
@@ -1136,10 +1164,10 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
           <g opacity={clamp01(sweepRatio * 2.5)}>
             <text
               x={cx}
-              y={cy - 4}
+              y={cy - 2}
               textAnchor="middle"
               fill={accentColor}
-              fontSize={isDual ? '40' : '48'}
+              fontSize={String(centerPctFont)}
               fontWeight="900"
               style={{ fontVariantNumeric: 'tabular-nums' }}
             >
@@ -1147,10 +1175,10 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             </text>
             <text
               x={cx}
-              y={cy + 28}
+              y={cy + Math.round(centerNameFont * 1.15)}
               textAnchor="middle"
               fill={mutedInk}
-              fontSize={isDual ? '20' : '23'}
+              fontSize={String(centerNameFont)}
               fontWeight="700"
             >
               {focusSlice.name}
@@ -1177,10 +1205,10 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
               <circle cx={c.ax} cy={c.ay} r="3.5" fill={c.slice.color} />
               <text
                 x={textX}
-                y={c.ky + 6}
+                y={c.ky + Math.round(6 * fontScale)}
                 textAnchor={anchor}
                 fill={c.slice.isAccent ? accentColor : inkColor}
-                fontSize={showNamesInCallout ? '22' : '23'}
+                fontSize={String(showNamesInCallout ? fs(22) : fs(23))}
                 fontWeight={c.slice.isAccent ? '800' : '700'}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
@@ -1240,14 +1268,14 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             display: 'flex',
             alignItems: 'center',
             gap: 12,
-            fontSize: 32,
+            fontSize: titleFontSize,
             fontWeight: 800,
             marginBottom: isDual ? 16 : 8,
             paddingBottom: chrome.isEditorial ? 12 : 0,
             borderBottom: chrome.isEditorial ? ('2px solid ' + inkColor) : 'none',
             color: inkColor,
           }}>
-            {!chrome.isEditorial && <span style={{ width: 6, height: 30, borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
+            {!chrome.isEditorial && <span style={{ width: 6, height: Math.round(titleFontSize * 0.92), borderRadius: chrome.isGlass ? 999 : 3, background: accentColor, flexShrink: 0 }} />}
             <span>{chartTitle}</span>
           </div>
         ) : null}
@@ -1262,13 +1290,13 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div style={{ flex: 1, textAlign: 'center' }}>
               {leftTitle ? (
-                <div style={{ fontSize: 24, fontWeight: 800, color: mutedInk, marginBottom: 4 }}>{leftTitle}</div>
+                <div style={{ fontSize: fs(24), fontWeight: 800, color: mutedInk, marginBottom: 4 }}>{leftTitle}</div>
               ) : null}
-              {renderChartSvg(leftSlices, sweepP, 210, 165, 420, 330, 114, 5, false)}
+              {renderChartSvg(leftSlices, sweepP, 230, 165, 460, 330, 112, 5, false)}
             </div>
 
             <div style={{
-              width: 170,
+              width: 158,
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
@@ -1285,7 +1313,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
                 <div style={{
                   background: accentColor,
                   color: activePreset.accentText,
-                  fontSize: 20,
+                  fontSize: fs(20),
                   fontWeight: 800,
                   padding: '6px 14px',
                   borderRadius: chrome.isEditorial ? 2 : 999,
@@ -1300,9 +1328,9 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
 
             <div style={{ flex: 1, textAlign: 'center', opacity: canMorph ? 1 : clamp01(0.2 + 0.8 * rightSweepRatio) }}>
               {rightTitle ? (
-                <div style={{ fontSize: 24, fontWeight: 800, color: accentColor, marginBottom: 4 }}>{rightTitle}</div>
+                <div style={{ fontSize: fs(24), fontWeight: 800, color: accentColor, marginBottom: 4 }}>{rightTitle}</div>
               ) : null}
-              {renderChartSvg(activeRightSlices, rightSweepRatio, 210, 165, 420, 330, 114, 5, false)}
+              {renderChartSvg(activeRightSlices, rightSweepRatio, 230, 165, 460, 330, 112, 5, false)}
             </div>
           </div>
         )}
@@ -1320,7 +1348,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
               display: 'flex',
               alignItems: 'center',
               gap: 9,
-              fontSize: 22,
+              fontSize: fs(22),
               fontWeight: lg.isAccent ? 800 : 600,
               color: lg.isAccent ? accentColor : inkColor,
               fontVariantNumeric: 'tabular-nums',
@@ -1336,7 +1364,7 @@ const PIE_CHART_CODE = `const PieChartCard = ({item}) => {
             marginTop: 16,
             paddingTop: 12,
             borderTop: '1px solid ' + hexToRgba(mutedInk, 0.22),
-            fontSize: 22,
+            fontSize: fs(22),
             fontWeight: 600,
             color: mutedInk,
             opacity: footNoteP,
@@ -1378,6 +1406,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
+      fontScale: 1,
+      titleFontSize: 0,
       cardBgOpacity: 96,
       fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
@@ -1407,6 +1437,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
       { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
+      { key: 'fontScale', type: 'number', label: '内部字号倍率', defaultValue: 1, min: 0.8, max: 1.8, step: 0.05 },
+      { key: 'titleFontSize', type: 'number', label: '大标题字号 (0=自动)', defaultValue: 0, min: 0, max: 84, step: 2 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1466,6 +1498,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
+      fontScale: 1,
+      titleFontSize: 0,
       cardBgOpacity: 96,
       fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
@@ -1498,6 +1532,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
       { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
+      { key: 'fontScale', type: 'number', label: '内部字号倍率', defaultValue: 1, min: 0.8, max: 1.8, step: 0.05 },
+      { key: 'titleFontSize', type: 'number', label: '大标题字号 (0=自动)', defaultValue: 0, min: 0, max: 84, step: 2 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },
@@ -1559,6 +1595,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       visualStyle: 'classic',
       posY: 46,
       cardScale: 100,
+      fontScale: 1,
+      titleFontSize: 0,
       cardBgOpacity: 96,
       fontFamily: 'Noto Sans SC',
       cardBgColor: '#f4ecda',
@@ -1603,6 +1641,8 @@ export const EXPLAINER_CHART_TEMPLATES: Tpl[] = [
       { key: 'fontFamily', type: 'font', label: '字体', defaultValue: 'Noto Sans SC' },
       { key: 'posY', type: 'number', label: '画面垂直位置 (%)', defaultValue: 46, min: 15, max: 80, step: 1 },
       { key: 'cardScale', type: 'number', label: '整体缩放 (%)', defaultValue: 100, min: 50, max: 160, step: 5 },
+      { key: 'fontScale', type: 'number', label: '内部字号倍率', defaultValue: 1, min: 0.8, max: 1.8, step: 0.05 },
+      { key: 'titleFontSize', type: 'number', label: '大标题字号 (0=自动)', defaultValue: 0, min: 0, max: 84, step: 2 },
       { key: 'cardBgOpacity', type: 'number', label: '底卡不透明度 (%)', defaultValue: 96, min: 0, max: 100, step: 5 },
       { key: 'cardBgColor', type: 'color', label: '底卡颜色', defaultValue: '#f4ecda' },
       { key: 'inkColor', type: 'color', label: '主文字颜色', defaultValue: '#1c1816' },

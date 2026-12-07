@@ -134,6 +134,8 @@ export default {
     // neither a product asset nor portable, and may contain user media.
     { from: 'desktop-dist/remotion-bundle', to: 'remotion-bundle', filter: ['**/*', '!media/uploads', '!media/uploads/**'] },
     { from: 'desktop-dist/chrome-headless-shell', to: 'chrome-headless-shell', filter: ['**/*', '!**/debug.log'] },
+    { from: 'desktop-dist/zrjd-cli.mjs', to: 'cli/zrjd-cli.mjs' },
+    { from: 'skills/zuoren-jiandao', to: 'skills/zuoren-jiandao', filter: ['**/*'] },
   ],
   npmRebuild: false,
   // Fail before producing an installer if a main-process runtime dependency

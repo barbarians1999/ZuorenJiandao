@@ -129,6 +129,19 @@ async function main(): Promise<void> {
     assert.equal(byClient.get('codex'), 'connected');
     assert.equal(byClient.get('claude'), 'invalid-config');
     assert.equal(byClient.get('antigravity'), 'outdated');
+
+    // 10. Progressive toolExposure mode writes ?toolExposure=progressive and reports connected/progressive.
+    const progCursor = await connectExternalClient('cursor', ENDPOINT, TOKEN, {
+      baseDir: home,
+      toolExposure: 'progressive',
+    });
+    assert.equal(progCursor.ok, true);
+    const progCursorJson = JSON.parse(await readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8'));
+    assert.equal(progCursorJson.mcpServers.openchatcut.url, `${ENDPOINT}?toolExposure=progressive`);
+    const inspectedProg = await inspectExternalClients(ENDPOINT, TOKEN, { baseDir: home });
+    const cursorEntry = inspectedProg.find((entry) => entry.client === 'cursor');
+    assert.equal(cursorEntry?.status, 'connected');
+    assert.equal(cursorEntry?.toolExposure, 'progressive');
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }

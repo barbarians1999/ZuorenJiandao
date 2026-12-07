@@ -1,0 +1,18 @@
+interface:
+  display_name: "左人剪刀 (ZuorenJiandao)"
+  short_description: "连接并操作本地视频剪辑软件「左人剪刀」"
+  brand_color: "#7C3AED"
+  icon_small: "./assets/zuoren-jiandao-icon.png"
+  icon_large: "./assets/zuoren-jiandao-icon.png"
+  default_prompt: "Use $zuoren-jiandao to connect to ZuorenJiandao and inspect or edit the selected video project."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "openchatcut"
+      description: "ZuorenJiandao local editor MCP server"
+      transport: "streamable_http"
+      url: "http://localhost:5199/api/external-mcp/mcp"
+
+policy:
+  allow_implicit_invocation: true
