@@ -15,6 +15,41 @@ interface RecoveryDependencies {
   markStale: (session: ExternalEditSession) => Promise<void>;
 }
 
+const ACTIVE_STATUS_SET = new Set(['drafting', 'awaiting_review']);
+const DEFAULT_LIST_SESSIONS_LIMIT = 50;
+const MAX_LIST_SESSIONS_LIMIT = 200;
+
+export function filterAndBoundEditSessions<T>(
+  entries: readonly T[],
+  args: Record<string, unknown> = {},
+): T[] {
+  const statusFilter = typeof args.status === 'string' ? args.status.trim() : '';
+  const includeTerminal = args.includeTerminal !== false;
+  const rawLimit = typeof args.limit === 'number' && Number.isFinite(args.limit)
+    ? Math.floor(args.limit)
+    : DEFAULT_LIST_SESSIONS_LIMIT;
+  const limit = Math.max(1, Math.min(MAX_LIST_SESSIONS_LIMIT, rawLimit));
+
+  const active: T[] = [];
+  const terminal: T[] = [];
+  for (const entry of entries) {
+    const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : null;
+    const status = typeof record?.status === 'string' ? record.status : '';
+    const isActive = ACTIVE_STATUS_SET.has(status);
+    if (statusFilter === 'active') {
+      if (!isActive) continue;
+    } else if (statusFilter && status !== statusFilter) {
+      continue;
+    }
+    if (!includeTerminal && !isActive) continue;
+    if (isActive) active.push(entry);
+    else terminal.push(entry);
+  }
+  terminal.reverse();
+  const combined = [...active, ...terminal];
+  return combined.slice(0, limit);
+}
+
 export async function executeExternalSessionRecovery(
   name: 'list_edit_sessions' | 'recover_edit_session',
   rawArgs: Record<string, unknown>,
@@ -29,7 +64,8 @@ export async function executeExternalSessionRecovery(
     );
   }
   if (name === 'list_edit_sessions') {
-    return [...dependencies.sessions.values()].map(dependencies.info);
+    const projected = [...dependencies.sessions.values()].map(dependencies.info);
+    return filterAndBoundEditSessions(projected, rawArgs);
   }
   const session = dependencies.requireSession(externalSessionId(rawArgs));
   if (!EXTERNAL_ACTIVE_STATUSES.has(session.status)) return dependencies.info(session);

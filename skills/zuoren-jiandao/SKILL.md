@@ -22,7 +22,7 @@ description: >-
    - **批量与体检优先用 `zrjd`**：`zrjd status`、`zrjd projects`、`zrjd inspect`、`zrjd frames`、`zrjd import`、`zrjd batch <plan.json> --snapshot <标签>`、`zrjd session`、`zrjd versions`、`zrjd tools`、`zrjd call`——与 MCP 共用后台与编辑锁，批处理省额度且失败自动回滚。
    - **实时精修与内置专项指导用 MCP**：边看画面边微调、或调用只读内置指导 `load_skill`（按需展开模式下，`ToolSearch` / `load_skill` 会动态展开对应工具并发送 `tools/list_changed`）。
 3. **单写防锁与免锁只读**：
-   - `zrjd inspect`、`zrjd frames` 与 MCP 的 `read_timeline`、`read_captions`、`read_project`、`view_timeline_frames`、`export_preview_frames`、`load_skill` **无需开启 `begin_edit_session`** 即可只读查询（或在 `target_project` 传入 `readOnly: true`）。
+   - `zrjd inspect`、`zrjd frames` 与 MCP 的 `read_timeline`、`read_captions`、`read_project`、`view_timeline_frames`、`export_preview_frames`、`track_export`、`verify_export`、`load_skill` **无需开启 `begin_edit_session`** 即可只读查询（或在 `target_project` 传入 `readOnly: true`）。
    - 任何写入操作在任意时刻只能有 **唯一 1 个活跃写者**；使用 `zrjd batch` 可自动托管快照与回滚，手动调用 MCP 写入时必须在 `finally` 中兜底执行 `discard_edit_session` 并清理会话。
 4. **工程防重与原地推进**：
    - 调用 `create_project` 前先通过 `zrjd projects list` / `list_projects` 核对是否已有同期工程。
@@ -38,6 +38,6 @@ description: >-
 
 ## Skill version
 
-`0.6.11.0`
+`0.6.13.0`
 
 当左人剪刀软件版本升级或 MCP 提示基础技能过期时，请在左人剪刀软件内打开 **设置 → 外部 Agent 接入 (MCP & CLI)**，点击 **「一键更新技能」** 即可同步最新技术手册到 Antigravity 与 Codex。

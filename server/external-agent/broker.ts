@@ -55,6 +55,7 @@ const EDITOR_POLL_BUDGET_MS = 25_000;
 /** Refresh the editor registration before the online lease can expire. */
 const EDITOR_POLL_REFRESH_MS = 8_000;
 const DEFAULT_TIMEOUT_MS = 180_000;
+const VERIFY_EXPORT_TIMEOUT_MS = 300_000;
 const MAX_TIMEOUT_MS = 600_000;
 const queues = new Map<string, QueuedCall[]>();
 const pending = new Map<string, QueuedCall>();
@@ -313,7 +314,7 @@ export function invokeEditorTool(
   binding: EditorBinding,
   name: string,
   args: Record<string, unknown>,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = name === 'verify_export' ? VERIFY_EXPORT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS,
 ): Promise<unknown> {
   const allowRevisionDrift = name === 'get_edit_session';
   const recoveryTool = name === 'list_edit_sessions' || name === 'recover_edit_session';
@@ -542,6 +543,53 @@ export function pendingEditorCallsForTest(ownerId?: string): Array<{
   return [...pending.values()]
     .filter((call) => ownerId === undefined || call.ownerId === ownerId)
     .map((call) => ({ id: call.id, ownerId: call.ownerId, state: call.state }));
+}
+
+export function activeExternalSessionSummary(): {
+  activeCount: number;
+  orphanCount: number;
+  pendingCalls: number;
+  projectIds: string[];
+} {
+  const ownership = sessionOwnership.activeSummary();
+  return {
+    ...ownership,
+    pendingCalls: pending.size,
+  };
+}
+
+export function forceReleaseExternalSessions(projectId?: string): {
+  releasedSessions: number;
+  cancelledCalls: number;
+  notifiedEditors: number;
+  projectIds: string[];
+} {
+  const cancelledCalls = cancelCalls(
+    (call) => !projectId || call.binding.projectId === projectId,
+    'cancelled',
+    'Force released by user in MCP settings.',
+  );
+  const released = sessionOwnership.forceRelease(projectId);
+  let notifiedEditors = 0;
+  for (const status of registry.statuses()) {
+    if (projectId && status.projectId !== projectId) continue;
+    const key = editorKey(status.projectId, status.editorId);
+    const queue = cancellationQueues.get(key) ?? [];
+    queue.push({
+      id: '__force_release_sessions__',
+      outcome: 'cancelled',
+      message: 'Force released by user in MCP settings.',
+    });
+    cancellationQueues.set(key, queue);
+    wakeBrokerWaiters(cancellationWaiters, key);
+    notifiedEditors += 1;
+  }
+  return {
+    releasedSessions: released.releasedSessions,
+    cancelledCalls,
+    notifiedEditors,
+    projectIds: released.projectIds,
+  };
 }
 
 export function resetExternalAgentBrokerForTest(): void {

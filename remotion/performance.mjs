@@ -129,8 +129,17 @@ export function resolveH264VideoBitrate({ width, height, fps, scale = 1 } = {}) 
   return `${Math.ceil(clamped / 500_000) * 500}k`;
 }
 
+/** Fatal binary, dynamic-loader, or OS resource errors that must abort immediately rather than retrying software/SwiftShader. */
+export function isFatalSystemOrBinaryError(error) {
+  const message = error instanceof Error
+    ? `${error.message}\n${error.cause instanceof Error ? error.cause.message : String(error.cause ?? '')}`
+    : String(error ?? '');
+  return /dyld\[\d+\]|Library not loaded:|Referenced from:|image not found|error while loading shared libraries|cannot open shared object file|STATUS_DLL_NOT_FOUND|AAC audio mux finalization failed|PCM audio mux requires|ENOSPC|No space left on device|EACCES|Permission denied|spawn .* ENOENT/i.test(message);
+}
+
 /** Runtime device/driver failure that an encoder-list probe cannot detect. */
 export function isHardwareEncoderFailure(error) {
+  if (isFatalSystemOrBinaryError(error)) return false;
   const message = error instanceof Error
     ? `${error.message}\n${error.cause instanceof Error ? error.cause.message : String(error.cause ?? '')}`
     : String(error ?? '');

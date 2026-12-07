@@ -432,6 +432,19 @@ export class ExternalBridgeRuntime {
     );
   }
 
+  /** Force-discard every active session (used by the Settings UI recovery button). */
+  async forceDiscardAllActiveSessions(): Promise<number> {
+    let released = 0;
+    for (const session of [...this.sessions.values()]) {
+      if (!EXTERNAL_ACTIVE_STATUSES.has(session.status)) continue;
+      await this.markTerminal(session, 'cancelled').catch(() => {
+        this.finishInMemory(session, 'cancelled');
+      });
+      released += 1;
+    }
+    return released;
+  }
+
   async reject(): Promise<void> {
     const session = this.currentProposalSession();
     if (!session) return;
@@ -517,18 +530,26 @@ export class ExternalBridgeRuntime {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const run = this.requireRun(session.id);
-    const executed = await run.executeDraftTool({
-      session,
-      name,
-      args,
-      context: this.getContext(),
-      signal,
-      markStale: () => this.markTerminal(session, 'stale'),
-    });
-    await this.persistence.saveExternalProposal(this.projectId,
-      storedExternalSession(executed.session, 'drafting', undefined, run.runId));
-    this.sessions.set(session.id, executed.session);
-    return executed.result;
+    try {
+      const executed = await run.executeDraftTool({
+        session,
+        name,
+        args,
+        context: this.getContext(),
+        signal,
+        markStale: () => this.markTerminal(session, 'stale'),
+      });
+      await this.persistence.saveExternalProposal(this.projectId,
+        storedExternalSession(executed.session, 'drafting', undefined, run.runId));
+      this.sessions.set(session.id, executed.session);
+      return executed.result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/Agent run ownership lost/i.test(message)) {
+        await this.markTerminal(session, 'failed').catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   private async validateTerminalReadBinding(
@@ -588,7 +609,11 @@ export class ExternalBridgeRuntime {
       session, status, appliedOperationCount, this.runs.get(session.id)?.runId,
     );
     await this.persistence.saveExternalProposal(this.projectId, stored);
-    await this.recordRunTerminal(session, status);
+    try {
+      await this.recordRunTerminal(session, status);
+    } catch {
+      // A lost or expired run lease must never block discarding or terminating a session.
+    }
     this.finishInMemory(session, status, appliedOperationCount);
   }
 
@@ -626,7 +651,24 @@ export class ExternalBridgeRuntime {
       this.terminalRevisions.delete(session.id);
     }
     if (this.proposalSessionId === session.id) this.proposalSessionId = null;
+    this.pruneTerminalSessions(80);
     this.publish({ proposal: null, stale: status === 'stale' });
+  }
+
+  private pruneTerminalSessions(maxTerminal: number): void {
+    const terminalIds: string[] = [];
+    for (const [id, entry] of this.sessions) {
+      if (!EXTERNAL_ACTIVE_STATUSES.has(entry.status)) terminalIds.push(id);
+    }
+    if (terminalIds.length <= maxTerminal) return;
+    const toEvict = terminalIds.length - maxTerminal;
+    for (let i = 0; i < toEvict; i += 1) {
+      const id = terminalIds[i]!;
+      this.sessions.delete(id);
+      this.terminalRevisions.delete(id);
+      this.sessionWarnings.delete(id);
+      this.runs.delete(id);
+    }
   }
 
   private info(session: ExternalEditSession): Record<string, unknown> {

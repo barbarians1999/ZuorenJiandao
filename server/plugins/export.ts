@@ -10,6 +10,7 @@ import {
 import { getStoredEntry } from './project-store.ts';
 import { isUnresolvedExportRecovery } from './project-store-export-recovery.ts';
 import { resolveUploadFile, uploadDir } from '../media-dir.ts';
+import { sweepStaleRenderTempDirs } from '../../remotion/render-temp-cleanup.mjs';
 import { setUploadsDirProvider } from './export-rendering.ts';
 import {
   registerProjectRenderFramesRoute,
@@ -41,6 +42,7 @@ export function exportPlugin(): Plugin {
     name: 'openchatcut-export',
     configureServer(server) {
       setUploadsDirProvider(uploadDir);
+      void sweepStaleRenderTempDirs({ maxAgeMs: 15 * 60_000 }).catch(() => undefined);
 
       registerRenderStillRoute(server);
       registerProjectRenderFramesRoute(server);

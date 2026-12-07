@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserExecutable, resolveRenderGlBackend, withAbortableCompositionSelection } from './render-browser.mjs';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { browserExecutable, closeBrowserSafely, resolveRenderGlBackend, withAbortableCompositionSelection } from './render-browser.mjs';
+import { activeRenderCount, enterActiveRender, leaveActiveRender, sweepStaleRenderTempDirs } from './render-temp-cleanup.mjs';
 import { withAbortableCompositionSelection as legacyInterface } from './render.mjs';
 import { timelineStillOptions } from './render-contract.mjs';
 
@@ -66,4 +71,53 @@ await withAbortableCompositionSelection({selectionOptions:{mediaCacheSizeInBytes
   openBrowserImpl:async()=>({close:async()=>{}}),
   selectCompositionImpl:async(options)=>{assert.equal(options.mediaCacheSizeInBytes,512*1024**2);return {};},run:async()=>{},
 });
+
+// Hung browser.close() triggers bounded process-tree force kill without hanging the caller.
+{
+  const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  assert.ok(sleeper.pid && sleeper.pid > 0);
+  const hungBrowser = {
+    process: () => sleeper,
+    close: () => new Promise(() => {}),
+  };
+  const t0 = Date.now();
+  await closeBrowserSafely(hungBrowser, { graceMs: 60 });
+  assert.ok(Date.now() - t0 < 2_500, 'closeBrowserSafely must not hang when browser.close() stalls');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.throws(() => process.kill(sleeper.pid, 0), 'stalled browser child PID must be terminated');
+}
+
+// Stale render temp dir sweeper cleans only expired render/QA prefixes when idle.
+{
+  const sandboxTmp = await mkdtemp(join(tmpdir(), 'occ-sweep-verify-'));
+  try {
+    const staleRender = join(sandboxTmp, 'react-motion-renderXYZ');
+    const staleAssets = join(sandboxTmp, 'remotion-v4.0.509-assets-abc');
+    const freshRender = join(sandboxTmp, 'react-motion-renderFRESH');
+    const unrelatedDir = join(sandboxTmp, 'user-other-dir');
+    await Promise.all([mkdir(staleRender), mkdir(staleAssets), mkdir(freshRender), mkdir(unrelatedDir)]);
+    await writeFile(join(staleRender, 'element-00000.jpeg'), 'frame');
+    const oldTime = new Date(Date.now() - 40 * 60_000);
+    await utimes(staleRender, oldTime, oldTime);
+    await utimes(staleAssets, oldTime, oldTime);
+    await utimes(unrelatedDir, oldTime, oldTime);
+
+    enterActiveRender();
+    assert.equal(activeRenderCount() >= 1, true);
+    const duringActive = await sweepStaleRenderTempDirs({ tmpRoot: sandboxTmp, maxAgeMs: 15 * 60_000 });
+    assert.equal(duringActive.skipped, true, 'never sweeps while a render is active');
+    leaveActiveRender();
+
+    const afterIdle = await sweepStaleRenderTempDirs({ tmpRoot: sandboxTmp, maxAgeMs: 15 * 60_000 });
+    assert.equal(afterIdle.skipped, false);
+    assert.equal(afterIdle.removed, 2);
+    await assert.rejects(stat(staleRender), { code: 'ENOENT' });
+    await assert.rejects(stat(staleAssets), { code: 'ENOENT' });
+    assert.equal((await stat(freshRender)).isDirectory(), true, 'fresh render temp dir is preserved');
+    assert.equal((await stat(unrelatedDir)).isDirectory(), true, 'unrelated temp dir is preserved');
+  } finally {
+    await rm(sandboxTmp, { recursive: true, force: true });
+  }
+}
+
 console.log('render-browser: unchanged interface, configuration, success, failure and cancellation ownership passed');

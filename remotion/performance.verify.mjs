@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import {
   h264FfmpegOverride,
   hardwareEncoderFailureClass,
+  isFatalSystemOrBinaryError,
   isHardwareEncoderFailure,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
@@ -247,5 +248,15 @@ await assert.rejects(
   assert.doesNotMatch(render, /binariesDirectory: undefined/, 'the software retry keeps the binaries directory');
   assert.match(render, /attempt\.codec === 'h264'\s*\?\s*renderDirectHardware/,
     'hardware and software H.264 share the PCM mux clock; the encoder fallback keeps its own bounded override');
+}
+// Missing dylibs / AAC mux / disk errors must fail fast and never trigger software or SwiftShader retries.
+{
+  const dyldErr = new Error('dyld[75187]: Library not loaded: libavdevice.dylib\nReferenced from: /Users/test/remotion-binaries-0.6.1/ffmpeg');
+  assert.equal(isFatalSystemOrBinaryError(dyldErr), true);
+  assert.equal(isHardwareEncoderFailure(dyldErr), false);
+  const aacErr = new Error('AAC audio mux finalization failed (1): dyld: Library not loaded: libavcodec.dylib');
+  assert.equal(isFatalSystemOrBinaryError(aacErr), true);
+  assert.equal(isHardwareEncoderFailure(aacErr), false);
+  assert.equal(isFatalSystemOrBinaryError(new Error('No NVENC capable devices found')), false);
 }
 console.log('remotion performance verification passed');

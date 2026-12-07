@@ -9,6 +9,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
 import type { AgentContext } from '../../src/agent/context.ts';
 import { ExternalBridgeRuntime } from '../../src/agent/external-bridge-runtime.ts';
+import { filterAndBoundEditSessions } from '../../src/agent/external-session-recovery.ts';
 import { revisionOf } from '../../src/agent/external-edit-session.ts';
 import {
   AUTHORED_ADD_KINDS,
@@ -150,6 +151,10 @@ const { handleMcpRequest, resetMcpSessionsForTest } = await import('./mcp.ts');
 const { execOfflineEditItemTool } = await import('./offline-edit-item.ts');
 const { OfflineExternalEditRuntime } = await import('./offline-runtime.ts');
 const { externalToolSchemas } = await import('../../src/agent/external-tool-schemas.ts');
+const { activeExternalSessionSummary, forceReleaseExternalSessions } = await import('./broker.ts');
+const { EditSessionOwnershipRegistry } = await import('./edit-session-ownership.ts');
+const { trackServerExportJobs } = await import('./server-export-tracker.ts');
+const { jobs: generationJobsMap } = await import('../plugins/generation-job-store.ts');
 
 const projectId = 'upgrade-connected-project';
 await setStoredEntry(`project:${projectId}`, makeProjectDoc());
@@ -733,6 +738,79 @@ try {
     audio: [],
   }) as Record<string, unknown>;
   assert.ok(emptyRead.style && emptyRead.layout, 'read_captions exposes style and layout even when words array is empty');
+
+  // ── 5. Bounded/filtered list_edit_sessions, direct orphan recovery, server-direct track_export, and force release ──
+  {
+    const sampleSessions = [
+      ...Array.from({ length: 65 }, (_, idx) => ({ editSessionId: `done_${idx}`, status: 'cancelled' })),
+      { editSessionId: 'active_1', status: 'drafting' },
+      { editSessionId: 'done_latest', status: 'applied' },
+    ];
+    const defaultBounded = filterAndBoundEditSessions(sampleSessions, {});
+    assert.equal(defaultBounded.length, 50, 'default limit caps long session history at 50');
+    assert.equal(defaultBounded[0]?.editSessionId, 'active_1', 'active sessions are always sorted first');
+    assert.equal(defaultBounded[1]?.editSessionId, 'done_latest', 'terminal sessions appear newest-first');
+    const activeOnly = filterAndBoundEditSessions(sampleSessions, { status: 'active' });
+    assert.deepEqual(activeOnly.map((s) => s.editSessionId), ['active_1']);
+    const noTerminal = filterAndBoundEditSessions(sampleSessions, { includeTerminal: false, limit: 10 });
+    assert.deepEqual(noTerminal.map((s) => s.editSessionId), ['active_1']);
+
+    const ownership = new EditSessionOwnershipRegistry();
+    const b1 = { projectId: 'p1', editorInstanceId: 'e1', baseRevision: 'r1' };
+    // Unowned persisted session can be recovered directly without calling list_edit_sessions first.
+    ownership.reserveRecovery({
+      id: 'call-rec-1', ownerId: 'owner-2', binding: b1,
+      name: 'recover_edit_session', arguments: { editSessionId: 'direct-orphan', action: 'discard' },
+    });
+    ownership.releaseRecovery({
+      id: 'call-rec-1', ownerId: 'owner-2', binding: b1,
+      name: 'recover_edit_session', arguments: { editSessionId: 'direct-orphan', action: 'discard' },
+    });
+    // Live active owned session still blocks recovery.
+    ownership.finishApplied({
+      id: 'call-begin', ownerId: 'owner-1', binding: b1, name: 'begin_edit_session', arguments: {},
+    }, { editSessionId: 'live-owned' });
+    assert.throws(
+      () => ownership.reserveRecovery({
+        id: 'call-rec-2', ownerId: 'owner-2', binding: b1,
+        name: 'recover_edit_session', arguments: { editSessionId: 'live-owned', action: 'discard' },
+      }),
+      /Only an orphaned edit session can be recovered/,
+    );
+
+    // Server-direct track_export reads generation-job-store without needing any browser editor.
+    generationJobsMap.set('exp-server-1', {
+      id: 'exp-server-1',
+      status: 'running',
+      progress: 89,
+      phase: 'rendering',
+      processedFrames: 890,
+      totalFrames: 1000,
+      params: { kind: 'export', exportFailure: { stage: 'render', code: 'export_render_failed', message: 'none' } },
+      resultUrls: [],
+      retryClass: 'none',
+      timestamps: { createdAt: 1, submittedAt: 1, updatedAt: 2 },
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      retentionMs: Number.POSITIVE_INFINITY,
+    });
+    const tracked = await trackServerExportJobs({ action: 'status', renderId: 'exp-server' });
+    assert.equal(tracked.ok, true);
+    assert.equal(tracked.renderId, 'exp-server-1');
+    assert.equal(tracked.status, 'running');
+    assert.equal(tracked.progress, 89);
+    assert.equal(tracked.phase, 'rendering');
+    generationJobsMap.delete('exp-server-1');
+
+    // Force-release clears active/orphaned locks and updates summary.
+    const beforeRelease = activeExternalSessionSummary();
+    assert.equal(typeof beforeRelease.activeCount, 'number');
+    const released = forceReleaseExternalSessions(projectId);
+    assert.equal(released.notifiedEditors >= 1, true);
+    const afterRelease = activeExternalSessionSummary();
+    assert.equal(afterRelease.activeCount, 0);
+    assert.equal(afterRelease.orphanCount, 0);
+  }
 } finally {
   pumpStop = true;
   globalThis.fetch = originalFetch;

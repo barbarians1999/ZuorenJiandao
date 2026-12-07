@@ -441,6 +441,13 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
   const [skillMessage, setSkillMessage] = useState<{ message: string; ok: boolean } | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [connectStatus, setConnectStatus] = useState<Record<string, { message: string; ok: boolean }>>({});
+  const [activeSessionInfo, setActiveSessionInfo] = useState<{ activeCount: number; orphanCount: number; pendingCalls: number }>({
+    activeCount: 0,
+    orphanCount: 0,
+    pendingCalls: 0,
+  });
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [releaseMessage, setReleaseMessage] = useState<{ message: string; ok: boolean } | null>(null);
 
   const refreshClientStatus = useCallback(() => {
     void fetch('/api/external-agent/client-status')
@@ -453,12 +460,21 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
           clients?: ClientStatusEntry[];
           cli?: ZrjdCliInfo;
           skill?: BundledSkillInfo;
+          activeSessions?: { activeCount?: number; orphanCount?: number; pendingCalls?: number };
         } | null;
         if (!data?.ok) return;
         if (typeof data.endpoint === 'string' && data.endpoint) setEndpoint(data.endpoint);
         if (typeof data.discoveryPath === 'string' && data.discoveryPath) setDiscoveryPath(data.discoveryPath);
         if (data.cli) setCliInfo(data.cli);
         if (data.skill) setSkillInfo(data.skill);
+        if (data.activeSessions && typeof data.activeSessions === 'object') {
+          const info = data.activeSessions as { activeCount?: number; orphanCount?: number; pendingCalls?: number };
+          setActiveSessionInfo({
+            activeCount: Number(info.activeCount ?? 0),
+            orphanCount: Number(info.orphanCount ?? 0),
+            pendingCalls: Number(info.pendingCalls ?? 0),
+          });
+        }
         if (Array.isArray(data.clients)) {
           const next: Partial<Record<ClientId, ClientConnectionStatus>> = {};
           const nextExp: Partial<Record<ClientId, ClientToolExposure>> = {};
@@ -535,6 +551,45 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
         setCliMessage({ ok: false, message: t('命令行配置请求失败，请确认编辑器窗口连接正常。') });
       })
       .finally(() => setCliBusy(false));
+  };
+
+  const handleForceReleaseSessions = () => {
+    setReleaseBusy(true);
+    setReleaseMessage(null);
+    void fetch('/api/external-agent/release-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+      .then(async (response) => {
+        const data = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          releasedSessions?: number;
+          cancelledCalls?: number;
+          notifiedEditors?: number;
+          error?: string;
+        } | null;
+        if (response.ok && data?.ok) {
+          setReleaseMessage({
+            ok: true,
+            message: t('已强制释放挂起会话（清理 {sessions} 个会话、{calls} 个阻塞调用，并通知 {editors} 个编辑窗口解锁）', {
+              sessions: data.releasedSessions ?? 0,
+              calls: data.cancelledCalls ?? 0,
+              editors: data.notifiedEditors ?? 0,
+            }),
+          });
+          refreshClientStatus();
+        } else {
+          setReleaseMessage({
+            ok: false,
+            message: t('释放失败：{detail}', { detail: data?.error ?? '未知错误' }),
+          });
+        }
+      })
+      .catch(() => {
+        setReleaseMessage({ ok: false, message: t('释放会话请求失败，请确认编辑器窗口连接正常。') });
+      })
+      .finally(() => setReleaseBusy(false));
   };
 
   const cliInstalled = cliInfo?.status === 'installed';
@@ -776,6 +831,64 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
         {skillMessage?.message ? (
           <div style={{ color: skillMessage.ok ? theme.success : theme.danger, fontSize: 11.5 }}>
             {skillMessage.message}
+          </div>
+        ) : null}
+      </div>
+
+      <div style={cardStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span
+            aria-hidden
+            style={{
+              width: 26, height: 26, borderRadius: 6, flex: '0 0 auto',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              background: theme.panel, border: `0.5px solid ${theme.borderLight}`,
+              color: (activeSessionInfo.activeCount + activeSessionInfo.orphanCount + activeSessionInfo.pendingCalls) > 0
+                ? theme.gold
+                : theme.textMuted,
+            }}
+          >
+            <Icon name="plug" size={14} />
+          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{t('外部编辑会话锁状态')}</span>
+              <span style={{ color: theme.textDim, fontSize: 11 }}>
+                {t('活跃 {active} · 挂起 {orphan} · 等待调用 {calls}', {
+                  active: activeSessionInfo.activeCount,
+                  orphan: activeSessionInfo.orphanCount,
+                  calls: activeSessionInfo.pendingCalls,
+                })}
+              </span>
+            </div>
+            <span style={{ color: theme.textMuted, fontSize: 11.5, lineHeight: 1.4 }}>
+              {t('若外部 AI 客户端异常断线留下卡死的编辑锁，可在此一键强制释放。')}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={releaseBusy}
+            onClick={handleForceReleaseSessions}
+            style={{
+              marginLeft: 'auto',
+              flex: '0 0 auto',
+              padding: '6px 12px',
+              borderRadius: 999,
+              border: `1px solid ${theme.borderLight}`,
+              background: theme.panel,
+              color: theme.text,
+              fontSize: 12,
+              fontWeight: 550,
+              cursor: releaseBusy ? 'default' : 'pointer',
+              opacity: releaseBusy ? 0.65 : 1,
+            }}
+          >
+            {releaseBusy ? t('释放中…') : t('强制释放挂起会话')}
+          </button>
+        </div>
+        {releaseMessage?.message ? (
+          <div style={{ color: releaseMessage.ok ? theme.success : theme.danger, fontSize: 11.5 }}>
+            {releaseMessage.message}
           </div>
         ) : null}
       </div>

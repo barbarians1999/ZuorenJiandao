@@ -8,6 +8,7 @@ import { spawnMediaProcess } from '../server/media-process.ts';
 import { resolveUploadFile, uploadDir } from '../server/media-dir.ts';
 import { mediaReferenceManifestPath } from '../server/media-references.ts';
 import { normalizeMediaFile, type NormalizeMediaFileResult } from '../server/media-normalization-runner.ts';
+import { ensureBrowserCompatibleImage, type ImageCompatibilityResult } from '../server/image-compatibility.ts';
 import { normalizationAbortError, throwIfNormalizationAborted } from '../server/media-normalization.ts';
 import {
   createTransparentMovProxy,
@@ -60,6 +61,11 @@ export interface DirectoryImportDependencies {
     publicSrc: string,
     signal: AbortSignal,
   ) => Promise<NormalizeMediaFileResult>;
+  readonly normalizeImage?: (
+    inputPath: string,
+    publicSrc: string,
+    signal: AbortSignal,
+  ) => Promise<ImageCompatibilityResult>;
   readonly probeMedia: (
     path: string,
     kind: DirectoryImportMediaKind,
@@ -126,6 +132,17 @@ function normalizeDirectoryVideo(
 
 
 
+function normalizeDirectoryImage(
+  inputPath: string,
+  publicSrc: string,
+  signal: AbortSignal,
+): Promise<ImageCompatibilityResult> {
+  return ensureBrowserCompatibleImage(inputPath, publicSrc, {
+    uploadsDirectory: uploadDir(),
+    signal,
+  });
+}
+
 const DEFAULT_DEPENDENCIES: DirectoryImportDependencies = {
   realpath,
   stat,
@@ -135,6 +152,7 @@ const DEFAULT_DEPENDENCIES: DirectoryImportDependencies = {
   createTransparentMovProxy,
   resolveUpload: resolveUploadFile,
   normalizeVideo: normalizeDirectoryVideo,
+  normalizeImage: normalizeDirectoryImage,
   probeMedia: probeDirectoryMedia,
   unlink,
 };
@@ -333,6 +351,18 @@ async function resolveDirectoryPublication(
   const storedPath = dependencies.resolveUpload(imported.storedName);
   if (!storedPath) throw new Error('referenced directory media is offline');
   if (kind !== 'video') {
+    if (kind === 'image' && dependencies.normalizeImage) {
+      const checkedImage = await checked(
+        dependencies.normalizeImage(storedPath, imported.src, request.signal),
+        request.cancelled,
+      );
+      await assertPinnedDestination(request.pinnedUploadDirectory, dependencies, request.cancelled);
+      return {
+        src: checkedImage.path,
+        storedName: checkedImage.normalized ? basename(checkedImage.outputPath) : imported.storedName,
+        probe: { width: checkedImage.width, height: checkedImage.height },
+      };
+    }
     const probe = await checked(
       dependencies.probeMedia(storedPath, kind, request.signal), request.cancelled,
     );

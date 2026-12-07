@@ -9,6 +9,7 @@ import { cp, mkdir, readdir, rm, stat, symlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
   h264FfmpegOverride,
+  isFatalSystemOrBinaryError,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
   resolveRenderMemorySettings,
@@ -16,9 +17,21 @@ import {
   withEncoderProfileFallback,
 } from './performance.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
-import { assertMaterializedRenderSnapshot, normalizeH264Profile, timelineStillOptions } from './render-contract.mjs';
+import { assertMaterializedRenderSnapshot, formatRemotionRenderErrorMessage, normalizeH264Profile, timelineStillOptions } from './render-contract.mjs';
 import { resolveRenderTimeout } from './render-timeout.mjs';
-import { browserExecutable, resolveRenderGlBackend, withAbortableCompositionSelection } from './render-browser.mjs';
+import {
+  browserExecutable,
+  closeBrowserSafely,
+  registerManagedBrowser,
+  resolveRenderGlBackend,
+  withAbortableCompositionSelection,
+} from './render-browser.mjs';
+import {
+  activeRenderCount,
+  enterActiveRender,
+  leaveActiveRender,
+  sweepStaleRenderTempDirs,
+} from './render-temp-cleanup.mjs';
 import { nativeOpaqueVideoSources, nativeVideoExperimentEnabled } from './native-video.mjs';
 import { tryDirectCutExport, inspectDirectCutExport } from './direct-cut.mjs';
 import {
@@ -34,8 +47,10 @@ import { binariesDirectory, currentRenderConcurrency, remotionFfmpegPath, remoti
 import { linkGoogleFontCacheIntoServeDir, prefetchGoogleFontsForTimeline } from './google-font-cache.mjs';
 
 function isNonGlRenderError(error) {
+  if (error instanceof AggregateError) return true;
+  if (isFatalSystemOrBinaryError(error)) return true;
   const message = error instanceof Error ? error.message : String(error ?? '');
-  return /NetworkError|A network error occurred|Failed to fetch|在线字体|缺少字体|无法读取字体|compile error|Received a status code of 404|ENOENT/i.test(message);
+  return /NetworkError|A network error occurred|Failed to fetch|在线字体|缺少字体|无法读取字体|compile error|Received a status code of 404|ENOENT|Hardware encoding failed:.*; software fallback failed:|finalization failed|out of memory|insufficient memory|Timed out loading Google Font/i.test(message);
 }
 
 async function googleFontPropsFor(state, project, serveUrl, signal) {
@@ -656,6 +671,9 @@ export async function renderTimeline({
   signal?.throwIfAborted();
   assertMaterializedRenderSnapshot(state, 'renderTimeline');
   if (project) assertMaterializedRenderSnapshot(project, 'renderTimeline', timelineId);
+  enterActiveRender();
+  let renderFailedOrCancelled = false;
+  try {
   const startedAt = Date.now();
   let directCutDeclined;
   let hybridDeclined;
@@ -712,7 +730,7 @@ export async function renderTimeline({
       sessionPromise = null;
       try {
         const s = await prev;
-        await s.browser.close({ silent: true }).catch(() => {});
+        await closeBrowserSafely(s.browser);
       } catch {
         // Ignore broken browser during cleanup
       }
@@ -733,10 +751,10 @@ export async function renderTimeline({
           ...await googleFontPropsFor(state, project, serveUrl, signal),
           ...await nativeVideoInput(state, project, signal),
         };
-        const browser = await openBrowser('chrome', {
+        const browser = registerManagedBrowser(await openBrowser('chrome', {
           browserExecutable: browserExecutable(),
           chromiumOptions: { gl: glMode },
-        });
+        }));
         try {
           const composition = await selectComposition({
             ...resolveRenderMemorySettings(),
@@ -750,7 +768,7 @@ export async function renderTimeline({
           });
           return { serveUrl, inputProps, browser, composition };
         } catch (err) {
-          await browser.close({ silent: true }).catch(() => {});
+          await closeBrowserSafely(browser);
           throw err;
         }
       })();
@@ -940,6 +958,8 @@ export async function renderTimeline({
   } catch (error) {
     if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
     console.warn(`[render] Remotion GL (${preferredGl}) failed; retrying with swangle: ${error instanceof Error ? error.message : String(error)}`);
+    onProgressStage?.('rendering');
+    onProgress?.(0);
     usedGlMode = 'swangle';
     rendered = await runRemotionAttempt('swangle');
   }
@@ -967,6 +987,19 @@ export async function renderTimeline({
       : {}),
     diagnostics,
   };
+  } catch (error) {
+    renderFailedOrCancelled = true;
+    if (error instanceof Error && !(error instanceof AggregateError)) {
+      const formatted = formatRemotionRenderErrorMessage(error.message);
+      if (formatted !== error.message) error.message = formatted;
+    }
+    throw error;
+  } finally {
+    leaveActiveRender();
+    if (renderFailedOrCancelled && activeRenderCount() === 0) {
+      void sweepStaleRenderTempDirs({ maxAgeMs: 10 * 60_000 }).catch(() => undefined);
+    }
+  }
 }
 
 /**
@@ -994,6 +1027,8 @@ export async function renderClip({
   if (!outputLocation) throw new Error('renderClip: outputLocation is required');
   signal?.throwIfAborted();
   assertMaterializedRenderSnapshot(state, 'renderClip');
+  enterActiveRender();
+  try {
   const cancelSignal = remotionCancelSignal(signal);
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
@@ -1034,6 +1069,9 @@ export async function renderClip({
   });
   signal?.throwIfAborted();
   return outputLocation;
+  } finally {
+    leaveActiveRender();
+  }
 }
 
 /**
@@ -1068,6 +1106,8 @@ export async function renderTimelineStills({
   signal?.throwIfAborted();
   assertMaterializedRenderSnapshot(state, 'renderTimelineStills');
   if (project) assertMaterializedRenderSnapshot(project, 'renderTimelineStills', timelineId);
+  enterActiveRender();
+  try {
   const serveUrl = await getServeUrl();
   signal?.throwIfAborted();
   const inputProps = {
@@ -1080,12 +1120,12 @@ export async function renderTimelineStills({
   // Reuse one browser for the batch when caller doesn't pass one — opening Chrome
   // per frame was the dominant cost of view_*_frames.
   const ownBrowser = !puppeteerInstance;
-  const browser = puppeteerInstance ?? await openBrowser('chrome', {
+  const browser = puppeteerInstance ?? registerManagedBrowser(await openBrowser('chrome', {
     browserExecutable: browserExecutable(),
     chromiumOptions: { gl: resolveRenderGlBackend() },
-  });
+  }));
   const closeOnAbort = () => {
-    if (ownBrowser) void browser.close({ silent: true }).catch(() => undefined);
+    if (ownBrowser) void closeBrowserSafely(browser);
   };
   signal?.addEventListener('abort', closeOnAbort, { once: true });
   try {
@@ -1120,10 +1160,19 @@ export async function renderTimelineStills({
       out.push({ frame: f, base64: buffer.toString('base64'), format: resolvedFormat });
     }
     return out;
+  } catch (error) {
+    if (error instanceof Error) {
+      const formatted = formatRemotionRenderErrorMessage(error.message);
+      if (formatted !== error.message) error.message = formatted;
+    }
+    throw error;
   } finally {
     signal?.removeEventListener('abort', closeOnAbort);
     if (ownBrowser) {
-      try { await browser.close({ silent: true }); } catch { /* ignore */ }
+      await closeBrowserSafely(browser);
     }
+  }
+  } finally {
+    leaveActiveRender();
   }
 }

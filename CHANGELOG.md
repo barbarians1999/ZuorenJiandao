@@ -6,6 +6,35 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.13] - 2026-12-07
+
+### 长视频导出稳定性与致命错误快速止损
+- **macOS 升级后动态库软链自愈与致命错误快速止损（`desktop/remotion-binaries.ts`、`desktop/packaged-runtime.ts`、`remotion/direct-hardware.mjs`、`remotion/performance.mjs`、`remotion/render.mjs`）**：
+  - macOS 每次启动与校验自动清理旧版本悬空 `.dylib` 软链并重新链接有效 `ffmpeg` 动态库，同时补充 `DYLD_FALLBACK_LIBRARY_PATH` 搜索路径兜底；
+  - 将缺动态库（`dyld` / `Library not loaded`）、AAC 音轨封装失败、磁盘空间不足与命令缺失等系统/环境级报错明确归类为致命错误，杜绝导出末尾失败后误回退 SwiftShader 软件渲染从第 0 帧重跑。
+- **渲染无头浏览器进程树强杀与临时帧目录自动清扫（`remotion/render-browser.mjs`、`remotion/render-temp-cleanup.mjs`、`remotion/render.mjs`、`server/plugins/export.ts`）**：
+  - 为渲染无头浏览器增加 4 秒优雅关闭超时与 Windows `taskkill /T /F` / POSIX 进程组兜底强杀，并在空闲期自动清理遗留过期的 `react-motion-render*`、`remotion-v*-assets*` 与 `occ-export-qa-*` 临时目录。
+
+### 快速混合导出效率升级与新版动效全覆盖
+- **解锁高密度音量关键帧原生混音并拆分三段进度（`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`）**：
+  - 将硬件/混合导出的音量关键帧上限从 `24` 提升至 `4096`，并将非线性缓动采样为平衡二叉树 FFmpeg `volume` 表达式（树深 `<= 12`），消除百点以上关键帧导致的表达式过深或退回慢速链路问题；
+  - 将混合导出后段进度拆分为「画面分段编码」「音轨提取与混音」「最终封装」三阶段实时上报，消除 86%–97% 区间长时间进度静止。
+- **补齐新版图文动效识别与无头测量提速（`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`、`src/editor/TimelineGraphicLayers.tsx`）**：
+  - 将「逐行基线下划线（`per-line-baseline`）」与「矢量图形路径生长（`drawDurationSec`）」正式纳入混合导出动效帧窗口规划，且在无头导出环境下跳过不必要的双帧 `requestAnimationFrame` 空等。
+
+### 外部 Agent (MCP) 会话防锁死、断点直连导出追踪与验收提速
+- **会话列表防截断、孤立会话直接恢复与一键释放（`src/agent/external-tool-shape.ts`、`src/agent/external-bridge-runtime.ts`、`server/external-agent/edit-session-ownership.ts`、`server/plugins/external-agent.ts`、`src/agent/useExternalAgentBridge.ts`、`src/components/settings/McpGuide.tsx`）**：
+  - `list_edit_sessions` 默认过滤终态并限制返回条数（默认 50 条、活跃会话优先）且自动裁剪过期历史；`recover_edit_session` 支持直接恢复无主孤立会话而无需前置列表查询；
+  - 在「外部 Agent 接入 (MCP & CLI)」弹窗中实时展示挂起会话数量，并提供一键「强制释放挂起会话」按钮。
+- **导出状态免会话服务端直查与抽检提速（`server/external-agent/server-export-tracker.ts`、`server/external-agent/mcp.ts`、`src/agent/external-tool-policy.ts`、`server/plugins/export-qa.ts`、`server/external-agent/broker.ts`）**：
+  - `track_export` / `verify_export` 纳入免锁只读工具，`track_export` 支持直接在服务端读取 `generation-job-store`，避免前端刷新或断连时进度丢失；
+  - `verify_export` 在执行 `blackdetect` / `freezedetect` 前将画面降采样至最大 320px 宽并限制 FFmpeg 并发线程（`-threads 4`），将检查超时上限放宽至 5 分钟，避免长视频全高清抽检占满 CPU 超时。
+
+### 媒体导入真伪校验与本机桥接加固
+- **真实文件头魔数校验、报错清洗与本机导入回环兜底（`server/image-compatibility.ts`、`desktop/directory-watch-import.ts`、`server/plugins/normalize-media.ts`、`src/media/upload.ts`、`remotion/render-contract.mjs`、`src/agent/tools/agent-path-import-tools.ts`）**：
+  - 导入与规范化阶段读取真实魔数文件头，自动识别并转码伪装成 `.jpg` / `.png` 的 TIFF 或 CMYK 图片，防止无头渲染白屏或解码失败；
+  - 清洗导出报错中误导用户的内部 `localhost:3000` 地址并给出中文排查提示；在本机浏览器访问模式下为 `import_assets` 补齐本地回环导入兜底通路。
+
 ## [0.6.12] - 2026-12-07
 
 ### 界面与无障碍体验升级（Apple HIG 审查落地）

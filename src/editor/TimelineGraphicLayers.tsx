@@ -467,7 +467,10 @@ function PerLineBaselineText({
         releasedRef.current = true;
         continueRender(renderHandle);
       };
-      if (typeof requestAnimationFrame === 'function') {
+      // In headless export, fonts are already waited on before release and layout
+      // is already measured synchronously in useLayoutEffect; skipping double rAF avoids
+      // extra compositor ticks per rendered frame.
+      if (typeof requestAnimationFrame === 'function' && !getRemotionEnvironment().isRendering) {
         requestAnimationFrame(() => requestAnimationFrame(release));
       } else {
         release();

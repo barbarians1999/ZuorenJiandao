@@ -30,11 +30,11 @@
 
 发起写入前如果报错已有活跃会话：
 
-1. 调用 `list_edit_sessions`（或终端运行 `zrjd session list`）查看当前会话列表。
-2. 对标记为 `orphaned: true` 的断连残留会话，调用 `recover_edit_session`（或 `zrjd session recover --id <sessionId> --action discard|resume`）：
+1. 调用 `list_edit_sessions`（可传 `status: "active"` 或 `includeTerminal: false, limit: 20` 避免历史列表过长；或终端运行 `zrjd session list`）查看当前会话列表。
+2. 对标记为 `orphaned: true` 的断连残留会话，或已知 `editSessionId` 的遗留草稿，直接调用 `recover_edit_session`（或 `zrjd session recover --id <sessionId> --action discard|resume`）：
    - `resume`：仅当草稿基准版本仍与当前工程一致时继续使用；
    - `discard`：安全丢弃废弃草稿，不影响已提交工程数据。
-3. 若会话归属另一个在线窗口，必须由原持有者完成或丢弃，不可强抢。
+3. 若极端情况出现会话死锁，可在软件 **设置 → 外部 Agent 接入 (MCP & CLI)** 中点击 **「强制释放挂起会话」** 一键解锁。
 4. 已处于 `stale`、`cancelled`、`failed` 终态的会话不可复用，直接重新 `begin_edit_session`。
 
 ---

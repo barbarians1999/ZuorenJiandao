@@ -19,6 +19,8 @@ import {
   resolveStreamPlan,
   type NormalizeEncodeContext,
 } from './normalize-media.ts';
+import { ensureBrowserCompatibleImage, ImageCompatibilityError, inspectImageHeader } from '../image-compatibility.ts';
+import { formatRemotionRenderErrorMessage } from '../../remotion/render-contract.mjs';
 import { postNormalize, probeVideoFixture, waitFor } from './normalize-media-verify-helpers.ts';
 
 assert.equal(parseFrameRate('30/1'), 30);
@@ -475,6 +477,40 @@ try {
     (await readdir(testDir)).some((name) => name.includes('.norm-') && name.endsWith('.tmp.mp4')),
     false,
     'successful recovery must also remove every transaction temp',
+  );
+
+  // Image magic-byte validation & auto-transcoding for disguised TIFF / HTML payloads.
+  const imgDir = join(testDir, 'img-check');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(imgDir, { recursive: true });
+  const realPng = join(imgDir, 'real.png');
+  spawnSync(ffmpegBin(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=32x32:d=1', '-frames:v', '1', realPng]);
+  assert.equal(await inspectImageHeader(realPng), 'png');
+  const nativePngRes = await ensureBrowserCompatibleImage(realPng, '/media/uploads/real.png', { uploadsDirectory: imgDir });
+  assert.equal(nativePngRes.normalized, false, 'browser-native PNG passes untouched');
+  assert.equal(nativePngRes.width, 32);
+
+  const disguisedTiff = join(imgDir, 'fake_photo.jpg');
+  const tiffRes = spawnSync(ffmpegBin(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=48x36:d=1', '-frames:v', '1', '-f', 'image2', '-vcodec', 'tiff', disguisedTiff]);
+  if (tiffRes.status === 0) {
+    assert.equal(await inspectImageHeader(disguisedTiff), 'tiff');
+    const fixedTiff = await ensureBrowserCompatibleImage(disguisedTiff, '/media/uploads/fake_photo.jpg', { uploadsDirectory: imgDir });
+    assert.equal(fixedTiff.normalized, true, 'disguised TIFF renamed .jpg must be auto-transcoded');
+    assert.match(fixedTiff.path, /\.compat\.jpg$/);
+    assert.equal(await inspectImageHeader(fixedTiff.outputPath), 'jpeg');
+  }
+
+  const disguisedHtml = join(imgDir, 'error.jpg');
+  await writeFile(disguisedHtml, '<!doctype html><html><body>404</body></html>');
+  await assert.rejects(
+    ensureBrowserCompatibleImage(disguisedHtml, '/media/uploads/error.jpg', { uploadsDirectory: imgDir }),
+    (err) => err instanceof ImageCompatibilityError,
+    'HTML disguised as .jpg must fail fast at import time',
+  );
+
+  assert.equal(
+    formatRemotionRenderErrorMessage('Error loading image with src: http://localhost:3000/media/uploads/export-references/abc/ref_A12.jpg'),
+    '图片素材解码失败（可能为损坏文件或非标准编码格式，如 TIFF/CMYK 假后缀）：Error loading image with src: /media/uploads/ref_A12.jpg',
   );
 } finally {
   releaseEncoderGate?.();

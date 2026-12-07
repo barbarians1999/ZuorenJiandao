@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { STRIP_METADATA_ARGS } from './performance.mjs';
@@ -21,13 +22,28 @@ export function remuxHardwareOutputToAac({ input, audio, output, binariesDirecto
     '-movflags', '+faststart', output,
   ];
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpegPath(binariesDirectory), args, { stdio: ['ignore', 'ignore', 'pipe'], signal, windowsHide: true });
+    const env = process.platform === 'darwin' && binariesDirectory
+      ? {
+          ...process.env,
+          DYLD_FALLBACK_LIBRARY_PATH: [
+            binariesDirectory,
+            ...(process.env.DYLD_FALLBACK_LIBRARY_PATH ?? '').split(':').filter((p) => p && p !== binariesDirectory),
+          ].join(':'),
+        }
+      : undefined;
+    const child = spawn(ffmpegPath(binariesDirectory), args, {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      signal,
+      windowsHide: true,
+      ...(binariesDirectory && existsSync(binariesDirectory) ? { cwd: binariesDirectory } : {}),
+      ...(env ? { env } : {}),
+    });
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-MAX_ERROR_OUTPUT); });
     child.once('error', reject);
     child.once('close', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`hardware encoder finalization failed (${code ?? 'unknown'}): ${stderr}`));
+      else reject(new Error(`AAC audio mux finalization failed (${code ?? 'unknown'}): ${stderr}`));
     });
   });
 }

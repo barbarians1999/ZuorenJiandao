@@ -4320,6 +4320,71 @@
       }
     },
     {
+      "name": "track_export",
+      "description": "Inspect render/export jobs started by submit_render_job. action=status: return current status. action=wait: poll until terminal or timeoutSeconds elapses. Use one bounded wait; if waitExpired=true, report the background status and end the turn instead of calling wait again or starting another export. Pass renderIds when available. If omitted, latest defaults to true. Returns status, progress, and — when completed — a downloadUrl plus mediaPoolStatus when saveToMediaPool was requested.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "status",
+              "wait"
+            ],
+            "description": "status or wait"
+          },
+          "renderIds": {
+            "type": "string",
+            "description": "Comma-separated render job IDs or prefixes returned by submit_render_job."
+          },
+          "latest": {
+            "type": "boolean",
+            "description": "When true, read the newest matching render job. Defaults to true when renderIds is omitted."
+          },
+          "onlyActive": {
+            "type": "boolean",
+            "description": "When latest=true, return only currently rendering jobs. Use false/omit to include recently completed or failed renders."
+          },
+          "timelineId": {
+            "type": "string",
+            "description": "Optional timeline ID or prefix to narrow latest lookup."
+          },
+          "timeoutSeconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "For action=wait, maximum seconds before returning the current non-terminal status. Defaults to 20. Use 0 only when the caller owns a sufficiently long tool deadline."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "verify_export",
+      "description": "Quality-check a COMPLETED video export before delivery. Pass renderId from submit_render_job/track_export, or a /media/uploads/ export src. Checks stream presence, duration, resolution, frame rate, black/frozen frames, long silence, and audio peaks. Returns a structured issue list plus a labeled before/after contact sheet around timeline edit points. Run after every important export; inspect warnings and fix the timeline before re-exporting when needed.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "renderId": {
+            "type": "string",
+            "description": "Completed render job ID returned by submit_render_job."
+          },
+          "src": {
+            "type": "string",
+            "description": "Alternative completed export path under /media/uploads/."
+          },
+          "maxCuts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "Maximum edit boundaries to include in the evidence sheet; defaults to 8."
+          }
+        }
+      }
+    },
+    {
       "name": "search_fonts",
       "description": "Search bundled, Google, user-imported, and installed local/Windows system fonts (supports Chinese family names like \"思源黑体\" / \"方正小标宋简体\", English/PostScript names like \"FZXiaoBiaoSong-B05S\", and aliases). Use when picking fontFamily for text clips, motion-graphic items, or captions. Any installed system/imported font name or custom fontFamily string can also be passed directly to edit_item / update_item_props / edit_captions without restriction.",
       "input_schema": {

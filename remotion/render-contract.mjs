@@ -170,6 +170,19 @@ function createTimelineVisitor(timelines, scanMediaFields) {
   return visitTimeline;
 }
 
+/** Rewrite confusing internal Remotion bundle URLs (e.g. http://localhost:3000/media/uploads/...) in render errors. */
+export function formatRemotionRenderErrorMessage(rawMessage) {
+  const text = String(rawMessage ?? '');
+  const cleaned = text.replace(
+    /https?:\/\/(?:localhost|127\.0\.0\.1):\d+(\/media\/uploads\/)(?:export-references\/[^/\s"']+\/)?([^\s"']+)/gi,
+    '$1$2',
+  );
+  if (/Error loading image with src:/i.test(cleaned) && !cleaned.includes('图片素材解码失败')) {
+    return `图片素材解码失败（可能为损坏文件或非标准编码格式，如 TIFF/CMYK 假后缀）：${cleaned}`;
+  }
+  return cleaned;
+}
+
 /** Inspect only the active timeline and sequence timelines it can render. */
 export function assertMaterializedRenderSnapshot(snapshot, operation = 'render', timelineId) {
   const root = renderSnapshotRecord(snapshot);

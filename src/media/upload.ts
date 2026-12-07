@@ -345,11 +345,50 @@ async function uploadPreparedMedia(
   return { ...transferred, sourceRevision, asrPath };
 }
 
+async function normalizeUploadedImage(
+  src: string,
+): Promise<{ src: string; width?: number; height?: number }> {
+  try {
+    const res = await fetch('/api/normalize-media', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ src }),
+    });
+    const data = (await res.json()) as {
+      path?: string;
+      width?: number;
+      height?: number;
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.path?.startsWith('/media/uploads/')) {
+      return {
+        src: data.path,
+        width: typeof data.width === 'number' ? data.width : undefined,
+        height: typeof data.height === 'number' ? data.height : undefined,
+      };
+    }
+    throw new Error('server returned no media path');
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(t('图片兼容性检查失败：{error}', { error: message }));
+  }
+}
+
 async function resolveReadySource(
   prepared: PreparedMediaImport,
   uploaded: UploadedMediaImport,
 ): Promise<ReadyMediaSource> {
   const { fps, kind, meta } = prepared;
+  if (kind === 'image' && (!meta.width || !meta.height)) {
+    const repaired = await normalizeUploadedImage(uploaded.src);
+    return {
+      src: repaired.src,
+      width: repaired.width ?? meta.width,
+      height: repaired.height ?? meta.height,
+      durationInFrames: meta.durationInFrames,
+    };
+  }
   if (!shouldNormalizeImportedVideo(kind, uploaded.desktopImport)) {
     return {
       src: uploaded.src,

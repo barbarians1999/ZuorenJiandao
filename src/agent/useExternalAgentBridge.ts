@@ -45,6 +45,7 @@ interface ExternalCallRuntime {
   execute: ExternalBridgeRuntime['execute'];
   binding?: ExternalBridgeRuntime['binding'];
   discardOwnerSessions?: (sessionIds: string[]) => Promise<void>;
+  forceDiscardAllActiveSessions?: () => Promise<number>;
 }
 
 export type ExternalResultSender = (
@@ -222,6 +223,10 @@ async function pollCancellations(
     if (response.status === 204) continue;
     if (!response.ok) throw new EditorBridgeRequestError('cancellation poll', response.status);
     const cancellation = parseCancellation(await response.json());
+    if (cancellation.id === '__force_release_sessions__') {
+      await runtime.forceDiscardAllActiveSessions?.();
+      continue;
+    }
     if (cancellation.ownerGone?.length) {
       await runtime.discardOwnerSessions?.(cancellation.ownerGone);
       continue;

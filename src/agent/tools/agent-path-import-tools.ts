@@ -4,6 +4,7 @@
 // assets. Browsers have no local filesystem bridge and get a clear error.
 import type { AgentContext } from '../context';
 import type { AgentToolSchema } from '../tool-schema';
+import { fetchWithEditorSession } from '../../persist/projectStoreTransport';
 import { directoryFileToAsset } from '../../media/directoryImportAsset';
 import type { AgentPathImportResult } from '../../../shared/directory-import';
 import { isAgentLocalMediaRequest, type AgentLocalMediaRequest, type AgentLocalMediaResult } from '../../../shared/agent-local-media';
@@ -88,11 +89,33 @@ interface DesktopPathImportApi {
   }): Promise<AgentPathImportResult>;
 }
 
+async function postLocalMediaBridge<T>(endpoint: string, payload: unknown): Promise<T> {
+  const response = await fetchWithEditorSession(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!response.ok || !data) {
+    throw new Error(data?.error ?? `local media bridge failed (${response.status})`);
+  }
+  return data;
+}
+
 function desktopApi(): DesktopPathImportApi | null {
-  const bridge = (typeof window === 'undefined' ? undefined : window) as unknown as {
+  const win = (typeof window === 'undefined' ? undefined : window) as unknown as {
     openChatCutDesktop?: DesktopPathImportApi;
+    location?: { hostname?: string };
   };
-  return bridge?.openChatCutDesktop ?? null;
+  if (win?.openChatCutDesktop) return win.openChatCutDesktop;
+  const host = typeof win?.location?.hostname === 'string' ? win.location.hostname.trim() : '';
+  if (/^(?:127\.0\.0\.1|localhost|\[::1\])$/i.test(host)) {
+    return {
+      browseLocalMedia: (request) => postLocalMediaBridge<AgentLocalMediaResult>('/api/external-agent/local-media/browse', request),
+      importAgentPaths: (request) => postLocalMediaBridge<AgentPathImportResult>('/api/external-agent/local-media/import-paths', request),
+    };
+  }
+  return null;
 }
 
 export async function execAgentPathImportTool(

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { compositorPackageName, ensureRemotionBinaries } from './remotion-binaries.ts';
@@ -51,10 +51,22 @@ try {
   assert.equal(await readFile(join(macDestination, 'libremotion.dylib'), 'utf8'), 'dylib');
   assert.equal(await ensureRemotionBinaries(mac), macDestination);
 
-  // A new version replaces the old directory.
+  // A new version replaces the old directory and repairs dangling macOS dylib symlinks.
+  await symlink(join(macUserData, 'remotion-binaries-0.5.1', 'libavdevice.dylib'), join(macUserData, 'libavdevice.dylib')).catch(() => {});
   const next = await ensureRemotionBinaries({ ...mac, version: '0.2.15' });
   assert.equal(next, join(macUserData, 'remotion-binaries-0.2.15'));
   await assert.rejects(readFile(join(macDestination, 'remotion')), 'the previous version directory is cleaned up');
+  if (process.platform === 'darwin' || await readlink(join(macUserData, 'libremotion.dylib')).then(() => true, () => false)) {
+    assert.equal(await readlink(join(macUserData, 'libremotion.dylib')), join(next, 'libremotion.dylib'));
+    await assert.rejects(readlink(join(macUserData, 'libavdevice.dylib')), 'dangling 0.5.1 dylib symlink is removed');
+  }
+  // Re-running on an already-ready directory also heals stale dylib links.
+  await rm(join(macUserData, 'libremotion.dylib'), { force: true }).catch(() => {});
+  await symlink(join(macUserData, 'remotion-binaries-0.5.1', 'libremotion.dylib'), join(macUserData, 'libremotion.dylib')).catch(() => {});
+  await ensureRemotionBinaries({ ...mac, version: '0.2.15' });
+  if (await readlink(join(macUserData, 'libremotion.dylib')).then(() => true, () => false)) {
+    assert.equal(await readlink(join(macUserData, 'libremotion.dylib')), join(next, 'libremotion.dylib'));
+  }
 } finally {
   await rm(root, { recursive: true, force: true });
 }

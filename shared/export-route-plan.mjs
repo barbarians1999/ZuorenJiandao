@@ -564,18 +564,46 @@ export function resolveOpacityKeyframeFade(keyframes, durationInFrames) {
   };
 }
 
+const MAX_VOLUME_KEYFRAMES = 4096;
+
 export function resolveAudioVolumeKeyframes(keyframes) {
   const raw = keyframes?.volume;
   if (!Array.isArray(raw) || raw.length === 0) return null;
-  if (raw.length > 24) return { unsupported: true };
+  if (raw.length > MAX_VOLUME_KEYFRAMES) return { unsupported: true };
   const cleaned = [];
   for (const kf of raw) {
     if (!kf || !Number.isFinite(kf.frame) || !Number.isFinite(kf.value)) return { unsupported: true };
-    if (kf.easing && kf.easing !== 'linear') return { unsupported: true };
-    cleaned.push({ frame: Number(kf.frame), value: clamp(Number(kf.value), 0, 2) });
+    if (kf.easing && kf.easing !== 'linear' && !isValidSpriteKeyframeEasing(kf.easing)) {
+      return { unsupported: true };
+    }
+    cleaned.push({
+      frame: Number(kf.frame),
+      value: clamp(Number(kf.value), 0, 2),
+      ...(kf.easing && kf.easing !== 'linear' ? { easing: kf.easing } : {}),
+    });
   }
   cleaned.sort((a, b) => a.frame - b.frame);
-  return cleaned;
+  const linear = [];
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const cur = cleaned[i];
+    if (!cur.easing || i + 1 >= cleaned.length) {
+      linear.push({ frame: cur.frame, value: cur.value });
+      continue;
+    }
+    const next = cleaned[i + 1];
+    const span = next.frame - cur.frame;
+    if (span <= 1 || Math.abs(next.value - cur.value) < 1e-5) {
+      linear.push({ frame: cur.frame, value: cur.value });
+      continue;
+    }
+    const step = Math.max(3, Math.ceil(span / 24));
+    for (let f = cur.frame; f < next.frame; f += step) {
+      const val = clamp(evalKeyframeCurveAt([cur, next], cur.value, f), 0, 2);
+      linear.push({ frame: f, value: val });
+    }
+    if (linear.length > MAX_VOLUME_KEYFRAMES) return { unsupported: true };
+  }
+  return linear.length > MAX_VOLUME_KEYFRAMES ? { unsupported: true } : linear;
 }
 
 export function hasAnyKeyframes(keyframes) {
@@ -1195,6 +1223,9 @@ function resolveSpriteEligibility(item, width, height) {
     if (ent !== 'none' || ex !== 'none') return null;
     if (item.props?.strikeAnimated === true || item.props?.textStylePreset === 'refute-strike') return null;
     if (item.props?.highlightAnimated === true || item.props?.textStylePreset === 'highlighter-mark') return null;
+    if (item.props?.underlineMode === 'per-line-baseline') return null;
+  } else if (item.kind === 'solid' && Number(item.props?.drawDurationSec ?? 0) > 0) {
+    return null;
   }
 
   const crop = resolveFlexCrop(item.transform?.crop, width, height);
@@ -1435,9 +1466,19 @@ function isOverlayItemAnimated(it) {
     const isLowerThird = it.props?.textStylePreset === 'lower-third';
     const ent = it.props?.entrance ?? (isLowerThird ? 'slide-left' : 'none');
     const ex = it.props?.exit ?? (isLowerThird ? 'fade' : 'none');
-    if (ent !== 'none' || ex !== 'none' || it.props?.strikeAnimated === true || it.props?.textStylePreset === 'refute-strike') {
+    if (
+      ent !== 'none'
+      || ex !== 'none'
+      || it.props?.strikeAnimated === true
+      || it.props?.textStylePreset === 'refute-strike'
+      || it.props?.highlightAnimated === true
+      || it.props?.textStylePreset === 'highlighter-mark'
+      || it.props?.underlineMode === 'per-line-baseline'
+    ) {
       return true;
     }
+  } else if (it.kind === 'solid' && Number(it.props?.drawDurationSec ?? 0) > 0) {
+    return true;
   } else if (pictureAnimationWindows(it).length > 0) {
     return true;
   }

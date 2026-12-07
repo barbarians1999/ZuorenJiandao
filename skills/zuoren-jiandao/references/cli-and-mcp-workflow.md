@@ -35,12 +35,12 @@
 ### 2.1 免锁只读查询
 以下操作可直接调用（无需 `begin_edit_session`）：
 - 控制与查询：`openchatcut_status`、`list_projects`、`get_editor_url`、`load_skill`、`ToolSearch`
-- 工程只读：`read_timeline`、`read_captions`、`read_project`、`read_transcript`、`find_transcript`、`view_timeline_frames`、`view_asset_frames`、`export_preview_frames`、`search_fonts`、`browse_library`、`list_templates`、`search_templates`、`probe_media`
+- 工程只读与导出查询：`read_timeline`、`read_captions`、`read_project`、`read_transcript`、`find_transcript`、`view_timeline_frames`、`view_asset_frames`、`export_preview_frames`、`track_export`、`verify_export`、`search_fonts`、`browse_library`、`list_templates`、`search_templates`、`probe_media`
 - 如通过 `target_project` 绑定项目供只读巡检，可传 `readOnly: true`（即使存在其他写者也不抢锁）。
 
 ### 2.2 写入执行闭环
 1. `target_project(projectId=...)` 绑定目标工程（检查 `bindingMode`：浏览器在线桥接或离线直连）。
-2. `list_edit_sessions` 检查是否有残留 `drafting` 会话；若为已断连的孤立会话（`orphaned: true`），调用 `recover_edit_session` 清理。
+2. `list_edit_sessions`（支持 `status`、`includeTerminal`、`limit` 筛选与分页，默认上限 50 且活跃会话排在最前）检查是否有残留 `drafting` 会话；若为已断连的孤立会话（`orphaned: true`），调用 `recover_edit_session` 清理。
 3. `begin_edit_session(clientName=..., approvalMode=...)`：
    - 交互式需人工在软件中点同意：`approvalMode: "manual"`；
    - 无人值守或离线直连原子应用：`approvalMode: "auto"`。

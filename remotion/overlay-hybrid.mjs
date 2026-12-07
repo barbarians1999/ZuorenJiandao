@@ -498,6 +498,41 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
         const hTo = Math.min(itemEnd, itemStart + Math.ceil((startSec + durSec) * fps) + 1);
         if (hTo > hFrom) itemAnimated.push([hFrom, hTo]);
       }
+      if (item.props?.underlineMode === 'per-line-baseline') {
+        const fps = Number(state.fps) > 0 ? Number(state.fps) : 30;
+        const rawTimes = item.props?.underlineLineTimesSec;
+        const parsedTimes = Array.isArray(rawTimes)
+          ? rawTimes.map(Number).filter((n) => Number.isFinite(n) && n >= 0)
+          : typeof item.props?.underlineLineTimesSecText === 'string'
+            ? item.props.underlineLineTimesSecText.split(/[\s,，;]+/).map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n >= 0)
+            : [];
+        const times = parsedTimes.length ? parsedTimes : [0.15];
+        const rawDur = Number(item.props?.underlineDurationSec ?? 0.38);
+        const durSec = Number.isFinite(rawDur) ? clamp(rawDur, 0.05, 5) : 0.38;
+        const fontSize = Math.max(16, Number(item.props?.fontSize ?? 52) || 52);
+        const charsPerLine = Math.max(8, Math.floor(1480 / fontSize));
+        const wrappedLines = String(item.props?.text ?? '')
+          .split('\n')
+          .reduce((sum, line) => sum + Math.max(1, Math.ceil(Array.from(line).length / charsPerLine)), 0);
+        const estLines = Math.max(times.length, wrappedLines);
+        const minStart = Math.min(...times);
+        const lastProvided = times[times.length - 1];
+        const maxStart = estLines <= times.length
+          ? Math.max(...times)
+          : lastProvided + 0.45 * (estLines - times.length);
+        const uFrom = itemStart + Math.floor(minStart * fps);
+        const uTo = Math.min(itemEnd, itemStart + Math.ceil((maxStart + durSec) * fps) + 2);
+        if (uTo > uFrom) itemAnimated.push([uFrom, uTo]);
+      }
+    } else if (item.kind === 'solid' && Number(item.props?.drawDurationSec ?? 0) > 0) {
+      const fps = Number(state.fps) > 0 ? Number(state.fps) : 30;
+      const rawStart = Number(item.props?.drawStartSec ?? 0);
+      const rawDur = Number(item.props?.drawDurationSec ?? 0);
+      const startSec = Number.isFinite(rawStart) ? clamp(rawStart, 0, 60) : 0;
+      const durSec = Number.isFinite(rawDur) ? clamp(rawDur, 0.05, 30) : 0.6;
+      const dFrom = itemStart + Math.floor(startSec * fps);
+      const dTo = Math.min(itemEnd, itemStart + Math.ceil((startSec + durSec) * fps) + 2);
+      if (dTo > dFrom) itemAnimated.push([dFrom, dTo]);
     } else {
       for (const [wFrom, wUntil] of pictureAnimationWindows(item)) {
         itemAnimated.push([wFrom, wUntil]);
@@ -3097,7 +3132,37 @@ function packAudioLanes(audioSegments) {
   return lanes.map((l) => l.segments);
 }
 
-export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecutable, checkResources, signal, run = directCutCommand }) {
+function compileVolumeKeyframeExpr(kfs, frameExpr, segStartFrame, segEndFrame) {
+  if (!Array.isArray(kfs) || kfs.length < 2) return null;
+  let loIdx = 0;
+  while (loIdx + 1 < kfs.length && kfs[loIdx + 1].frame <= segStartFrame) loIdx += 1;
+  let hiIdx = kfs.length - 1;
+  while (hiIdx - 1 >= 0 && kfs[hiIdx - 1].frame >= segEndFrame) hiIdx -= 1;
+  const active = kfs.slice(loIdx, Math.max(loIdx + 1, hiIdx + 1));
+  const firstVal = active[0].value;
+  if (active.every((kf) => Math.abs(kf.value - firstVal) < 1e-6)) {
+    return firstVal.toFixed(6);
+  }
+  const segExprAt = (idx) => {
+    if (idx <= 0) return active[0].value.toFixed(6);
+    if (idx >= active.length) return active[active.length - 1].value.toFixed(6);
+    const a = active[idx - 1];
+    const b = active[idx];
+    const span = b.frame - a.frame;
+    if (span <= 0 || Math.abs(a.value - b.value) < 1e-7) return b.value.toFixed(6);
+    const slope = (b.value - a.value) / span;
+    return `(${a.value.toFixed(6)}+(${slope.toFixed(8)})*(${frameExpr}-(${a.frame})))`;
+  };
+  const buildTree = (start, end) => {
+    if (start >= end) return segExprAt(start);
+    const mid = (start + end) >> 1;
+    const pivotFrame = active[mid].frame;
+    return `if(lte(${frameExpr},${pivotFrame}),${buildTree(start, mid)},${buildTree(mid + 1, end)})`;
+  };
+  return `clip(${buildTree(0, active.length)},0,2)`;
+}
+
+export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecutable, checkResources, signal, run = directCutCommand, onProgress }) {
   if (!plan.audioSegments.length) return null;
   const { fps, rangeStart, rangeEnd, frames } = plan;
   const sampleRate = 48000;
@@ -3188,20 +3253,11 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
         }
       }
       if (seg.volumeKeyframes?.length >= 2) {
-        const kfs = seg.volumeKeyframes;
-        const frameExpr = `(${seg.offsetInItem}+t*${fps})`;
-        let kfExpr = kfs[kfs.length - 1].value.toFixed(6);
-        for (let ki = kfs.length - 2; ki >= 0; ki--) {
-          const a = kfs[ki];
-          const b = kfs[ki + 1];
-          const span = b.frame - a.frame;
-          const segExpr = span <= 0 || a.value === b.value
-            ? b.value.toFixed(6)
-            : `(${a.value.toFixed(6)}+(${((b.value - a.value) / span).toFixed(8)})*(${frameExpr}-(${a.frame})))`;
-          kfExpr = `if(lte(${frameExpr},${b.frame}),${segExpr},${kfExpr})`;
-        }
-        kfExpr = `if(lte(${frameExpr},${kfs[0].frame}),${kfs[0].value.toFixed(6)},${kfExpr})`;
-        chain.push(`volume='clip(${kfExpr},0,2)':eval=frame`);
+        const segStart = seg.offsetInItem ?? 0;
+        const segEnd = segStart + seg.frames;
+        const frameExpr = `(${segStart}+t*${fps})`;
+        const compiled = compileVolumeKeyframeExpr(seg.volumeKeyframes, frameExpr, segStart, segEnd);
+        if (compiled) chain.push(`volume='${compiled}':eval=frame`);
       }
       if (seg.gain !== 1) chain.push(`volume=${seg.gain.toFixed(6)}`);
       filters.push(`[${inputIdx}:a]${chain.join(',')}[aseg${i}]`);
@@ -3276,6 +3332,7 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
     ], { signal, timeoutMs: 300_000, collect: false, checkResources });
     void rangeEnd;
     laneWavs.push(wavPath);
+    onProgress?.(((laneIdx + 1) / lanes.length) * (lanes.length > 1 ? 0.85 : 1));
   }
 
   if (laneWavs.length === 1) return laneWavs[0];
@@ -3293,6 +3350,7 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
     '-y', mixedWav,
   );
   await run(ffmpegExecutable, mixArgs, { signal, timeoutMs: 300_000, collect: false, checkResources });
+  onProgress?.(1);
   return mixedWav;
 }
 
@@ -3887,11 +3945,13 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       if (plateWeight > 0) onProgress?.(plateWeight);
       const customOverride = activeProfile?.hardware ? h264FfmpegOverride(activeProfile.id, { vaapiDevice }) : undefined;
       const override = renderFfmpegOverride({ hardwareOverride: customOverride });
+      const hasAnyAudioWork = plan.audioSegments.length > 0 || chunks.some((ch) => ch.kind === 'compat' && ch.compatAudio);
+      const videoEncodeCeil = hasAnyAudioWork ? 0.86 : 0.94;
       const chunkProgress = new Array(chunks.length).fill(0);
       const reportChunkFrame = (chunkIdx, f) => {
         chunkProgress[chunkIdx] = f;
         const sumFrames = chunkProgress.reduce((s, n) => s + n, 0);
-        const encodeSpan = 0.96 - plateWeight;
+        const encodeSpan = Math.max(0.05, videoEncodeCeil - plateWeight);
         const frac = clamp(sumFrames / Math.max(1, plan.frames), 0, 1);
         onProgress?.(plateWeight + frac * encodeSpan);
       };
@@ -4029,16 +4089,24 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       encodeMs = Date.now() - encodeStart;
 
       signal.throwIfAborted();
-      onProgressStage?.('finalizing');
       const audioStart = Date.now();
+      const reportAudioProgress = (frac) => {
+        onProgress?.(videoEncodeCeil + clamp(frac, 0, 1) * (0.94 - videoEncodeCeil));
+      };
       let audioWav = null;
       const needsCompatAudioSplice = chunks.some((ch) => ch.kind === 'compat' && ch.compatAudio);
       if (!needsCompatAudioSplice) {
-        audioWav = await renderAudioTrack({ plan, sources, temporary, ffmpegExecutable, checkResources, signal, run });
+        audioWav = await renderAudioTrack({
+          plan, sources, temporary, ffmpegExecutable, checkResources, signal, run,
+          onProgress: reportAudioProgress,
+        });
       } else {
         const hasAnyFastAudioChunk = chunks.some((ch) => !(ch.kind === 'compat' && ch.compatAudio));
         const baseAudioWav = hasAnyFastAudioChunk
-          ? await renderAudioTrack({ plan, sources, temporary, ffmpegExecutable, checkResources, signal, run })
+          ? await renderAudioTrack({
+            plan, sources, temporary, ffmpegExecutable, checkResources, signal, run,
+            onProgress: (frac) => reportAudioProgress(frac * 0.85),
+          })
           : null;
         const sampleRate = 48000;
         const totalSamples = Math.round((plan.frames / plan.fps) * sampleRate);
@@ -4091,6 +4159,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       }
       audioMs = Date.now() - audioStart;
 
+      onProgressStage?.('finalizing');
       const muxStart = Date.now();
       let videoOnlyFile = chunkFiles[0];
       if (chunkFiles.length > 1) {

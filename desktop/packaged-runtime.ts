@@ -62,4 +62,11 @@ export async function preparePackagedRuntime(paths: PackagedPaths): Promise<void
       version: paths.version,
     });
   }
+  if (process.platform === 'darwin' && process.env.CC_REMOTION_BINARIES_DIR) {
+    const dir = process.env.CC_REMOTION_BINARIES_DIR;
+    const existing = (process.env.DYLD_FALLBACK_LIBRARY_PATH ?? '').split(':').filter(Boolean);
+    if (!existing.includes(dir)) {
+      process.env.DYLD_FALLBACK_LIBRARY_PATH = [dir, ...existing].join(':');
+    }
+  }
 }

@@ -83,7 +83,8 @@ export class EditSessionOwnershipRegistry {
   reserveRecovery(call: EditSessionOwnershipCall): void {
     if (call.name !== 'recover_edit_session') return;
     const sessionId = requestedSessionId(call);
-    if (!sessionId || !this.orphans.has(sessionId)) {
+    const owner = sessionId ? this.owners.get(sessionId) : undefined;
+    if (!sessionId || (owner && owner.active && !this.orphans.has(sessionId))) {
       throw new ExternalEditorCallError('rejected', 'Only an orphaned edit session can be recovered.');
     }
     if (this.recoveryClaims.has(sessionId)) {
@@ -175,6 +176,50 @@ export class EditSessionOwnershipRegistry {
       if (claim.binding.projectId === projectId) return true;
     }
     return false;
+  }
+
+  activeSummary(): { activeCount: number; orphanCount: number; projectIds: string[] } {
+    let activeCount = 0;
+    const projectIds = new Set<string>();
+    for (const owner of this.owners.values()) {
+      if (!owner.active) continue;
+      activeCount += 1;
+      projectIds.add(owner.binding.projectId);
+    }
+    for (const orphanBinding of this.orphans.values()) {
+      projectIds.add(orphanBinding.projectId);
+    }
+    for (const claim of this.recoveryClaims.values()) {
+      projectIds.add(claim.binding.projectId);
+    }
+    return {
+      activeCount,
+      orphanCount: this.orphans.size,
+      projectIds: [...projectIds],
+    };
+  }
+
+  forceRelease(projectId?: string): { releasedSessions: number; projectIds: string[] } {
+    let releasedSessions = 0;
+    const affected = new Set<string>();
+    for (const [sessionId, owner] of this.owners) {
+      if (projectId && owner.binding.projectId !== projectId) continue;
+      if (owner.active) releasedSessions += 1;
+      affected.add(owner.binding.projectId);
+      this.owners.delete(sessionId);
+    }
+    for (const [sessionId, orphanBinding] of this.orphans) {
+      if (projectId && orphanBinding.projectId !== projectId) continue;
+      releasedSessions += 1;
+      affected.add(orphanBinding.projectId);
+      this.orphans.delete(sessionId);
+    }
+    for (const [sessionId, claim] of this.recoveryClaims) {
+      if (projectId && claim.binding.projectId !== projectId) continue;
+      affected.add(claim.binding.projectId);
+      this.recoveryClaims.delete(sessionId);
+    }
+    return { releasedSessions, projectIds: [...affected] };
   }
 
   reset(): void {

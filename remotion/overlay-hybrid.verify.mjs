@@ -2278,4 +2278,90 @@ const complexState = () => ({
   assert.ok(hwWeight >= 0.2 && hwWeight <= 0.35, `unexpected Hengshui-scale hardware plate weight: ${hwWeight}`);
 }
 
+// 18. High-density volume keyframes (160 points, e.g. BGM ducking) & v0.6.12 animations on hybrid fast path
+{
+  const denseKfs = Array.from({ length: 160 }, (_, i) => ({
+    frame: i * 10,
+    value: i % 2 === 0 ? 0.15 : 0.9,
+  }));
+  const kfsState = {
+    fps: 30,
+    width: 320,
+    height: 180,
+    trackOrder: ['V2', 'V1', 'A1'],
+    tracks: { V2: { kind: 'video' }, V1: { kind: 'video' }, A1: { kind: 'audio' } },
+    items: [
+      { id: 'bg', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 1600, props: { color: '#111111' } },
+      {
+        id: 't_ul',
+        kind: 'text',
+        track: 'V2',
+        startFrame: 0,
+        durationInFrames: 120,
+        props: { text: '第一行\n第二行', underlineMode: 'per-line-baseline', underlineLineTimesSec: [0.1, 0.8], underlineDurationSec: 0.4 },
+      },
+      {
+        id: 'vec_draw',
+        kind: 'solid',
+        track: 'V2',
+        startFrame: 120,
+        durationInFrames: 90,
+        props: { vectorShape: 'arrow', drawStartSec: 0, drawDurationSec: 0.5 },
+      },
+      {
+        id: 'bgm',
+        kind: 'audio',
+        track: 'A1',
+        startFrame: 0,
+        durationInFrames: 1600,
+        src: '/media/uploads/bgm.wav',
+        volume: 1,
+        keyframes: { volume: denseKfs },
+      },
+    ],
+  };
+  const kfsPlan = planOverlayHybridExport({ state: kfsState });
+  assert.equal(kfsPlan.eligible, true, '160-keyframe BGM stays eligible on overlay-hybrid fast path');
+  assert.equal(kfsPlan.compatSpans?.length ?? 0, 0, 'dense volume keyframes do not fall back to compat');
+  assert.equal(kfsPlan.audioSegments[0]?.volumeKeyframes?.length, 160);
+  const sparse = buildSparseOverlayPlan(kfsState, 0, 220);
+  const renderedSet = new Set(sparse.framesToRender);
+  assert.ok(renderedSet.has(10) && renderedSet.has(25), 'per-line-baseline underline animates across draw window');
+  assert.ok(!renderedSet.has(90) || sparse.spans.some((sp) => sp.from <= 90 && sp.to > 90 && sp.to - sp.from > 1),
+    'per-line-baseline settles into static hold after underline finishes');
+  assert.ok(renderedSet.has(122) && renderedSet.has(130), 'vector shape drawDurationSec animates across draw window');
+
+  const ffmpegExe = (await import('ffmpeg-static')).default;
+  if (ffmpegExe && existsSync(ffmpegExe)) {
+    const kfDir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-160kf-audio-'));
+    try {
+      const wavSrc = join(kfDir, 'bgm.wav');
+      const { execFileSync } = await import('node:child_process');
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '54', wavSrc]);
+      const audioOnlyPlan = planOverlayHybridExport({
+        state: {
+          fps: 30,
+          width: 320,
+          height: 180,
+          trackOrder: ['V1', 'A1'],
+          tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } },
+          items: [
+            { id: 'bg', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 1600, props: { color: '#000000' } },
+            kfsState.items[3],
+          ],
+        },
+      });
+      const outWav = await renderAudioTrack({
+        plan: audioOnlyPlan,
+        sources: new Map([['/media/uploads/bgm.wav', { file: wavSrc }]]),
+        temporary: kfDir,
+        ffmpegExecutable: ffmpegExe,
+      });
+      assert.ok(outWav && existsSync(outWav), '160-keyframe balanced binary-tree FFmpeg volume expression succeeds');
+    } finally {
+      await rm(kfDir, { recursive: true, force: true });
+    }
+  }
+}
+
 console.log('[verify] overlay-hybrid unit checks passed');

@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
-import { copyFile, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ffmpegBin } from '../server/media-binaries.ts';
 
@@ -73,6 +73,42 @@ async function cleanupOldDirectories(userDataPath: string, keep: string): Promis
 }
 
 /**
+ * macOS Remotion compositor ffmpeg links against bare relative `.dylib` names
+ * (e.g. `libavdevice.dylib`). Some setups resolve those from `userDataPath`, and
+ * upgrades from older releases (e.g. 0.5.x) can leave dangling symlinks in
+ * `userDataPath` pointing at deleted `remotion-binaries-*` folders.
+ * Clean stale/dangling `.dylib` symlinks and ensure every `.dylib` in the active
+ * `binariesDir` is linked into `userDataPath`.
+ */
+export async function reconcileMacDylibSymlinks(userDataPath: string, binariesDir: string): Promise<void> {
+  const activeFolder = basename(binariesDir);
+  for (const entry of await readdir(userDataPath, { withFileTypes: true })) {
+    if (!entry.isSymbolicLink() || !entry.name.endsWith('.dylib')) continue;
+    const entryPath = join(userDataPath, entry.name);
+    const linkTarget = await readlink(entryPath).catch(() => '');
+    const pointsToStaleBinaries = linkTarget.includes(DIRECTORY_PREFIX) && !linkTarget.includes(`${activeFolder}/`) && !linkTarget.includes(`${activeFolder}\\`);
+    if (!existsSync(entryPath) || pointsToStaleBinaries) {
+      await rm(entryPath, { force: true }).catch(() => {});
+    }
+  }
+  const binaryEntries = await readdir(binariesDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of binaryEntries) {
+    if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith('.dylib')) continue;
+    const source = join(binariesDir, entry.name);
+    const linkPath = join(userDataPath, entry.name);
+    try {
+      const existingTarget = await readlink(linkPath).catch(() => null);
+      if (existingTarget === source && existsSync(linkPath)) continue;
+      if (existingTarget === null && existsSync(linkPath)) continue; // Leave real non-symlink files untouched
+      await rm(linkPath, { force: true }).catch(() => {});
+      await symlink(source, linkPath);
+    } catch {
+      // Best-effort: DYLD_FALLBACK_LIBRARY_PATH and cwd also point into binariesDir.
+    }
+  }
+}
+
+/**
  * Mirror the Remotion compositor into a writable, real directory under userData.
  *
  * Two reasons, one per platform family. Windows swaps the compositor's limited ffmpeg for
@@ -86,7 +122,10 @@ export async function ensureRemotionBinaries(options: RemotionBinariesOptions): 
   const platform = options.platform ?? process.platform;
   const name = `${DIRECTORY_PREFIX}${safeVersion(options.version)}`;
   const destination = join(options.userDataPath, name);
-  if (await ready(destination, platform)) return destination;
+  if (await ready(destination, platform)) {
+    if (platform === 'darwin') await reconcileMacDylibSymlinks(options.userDataPath, destination);
+    return destination;
+  }
 
   const temporary = `${destination}-${process.pid}.tmp`;
   const source = options.compositorDirectory ?? compositorDirectory(platform);
@@ -102,6 +141,7 @@ export async function ensureRemotionBinaries(options: RemotionBinariesOptions): 
   await rm(destination, { recursive: true, force: true });
   await rename(temporary, destination);
   await cleanupOldDirectories(options.userDataPath, basename(destination));
+  if (platform === 'darwin') await reconcileMacDylibSymlinks(options.userDataPath, destination);
   return destination;
 }
 

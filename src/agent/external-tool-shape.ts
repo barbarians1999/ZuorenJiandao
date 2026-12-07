@@ -34,8 +34,27 @@ const AUTO_COMMIT_PROPERTY = {
 export const EXTERNAL_SESSION_TOOLS: readonly ExternalRegisteredTool[] = [
   {
     name: 'list_edit_sessions',
-    description: 'List edit sessions for the bound project, including recovery metadata for drafts whose MCP owner disconnected.',
-    input_schema: { type: 'object', properties: {} },
+    description: 'List edit sessions for the bound project, including recovery metadata for drafts whose MCP owner disconnected. Active sessions always appear first.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['active', 'drafting', 'awaiting_review', 'applied', 'rejected', 'cancelled', 'stale', 'failed'],
+          description: 'Optional status filter ("active" returns only drafting/awaiting_review sessions).',
+        },
+        includeTerminal: {
+          type: 'boolean',
+          description: 'Include completed/cancelled/stale/failed historical sessions (default true).',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 200,
+          description: 'Maximum sessions returned (default 50).',
+        },
+      },
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {

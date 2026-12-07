@@ -4,9 +4,11 @@ import path from 'node:path';
 import { TLSSocket } from 'node:tls';
 import type { Plugin } from 'vite';
 import {
+  activeExternalSessionSummary,
   checkMultiWindowConflict,
   editorCallBinding,
   editorEvictionInfo,
+  forceReleaseExternalSessions,
   touchEditor,
   editorRegistrationMatches,
   nextEditorCall,
@@ -28,6 +30,9 @@ import {
   type SkillSyncClient,
 } from '../external-agent/skill-install.ts';
 import { clearMcpDiscovery, mcpDiscoveryPath, writeMcpDiscovery } from '../external-agent/mcp-discovery.ts';
+import { browseLocalMedia } from '../../desktop/agent-local-media.ts';
+import { importAgentPaths } from '../../desktop/agent-path-import.ts';
+import { isAgentLocalMediaRequest } from '../../shared/agent-local-media.ts';
 import { claimBrowserProjectOwnership } from '../external-agent/project-edit-ownership.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
 import {
@@ -177,6 +182,37 @@ export async function handleExternalAgentBridge(
     sendBridgeJson(res, result.ok ? 200 : 500, result);
     return;
   }
+  if (write && url.pathname === '/release-sessions') {
+    const body = (await readBridgeJson(req).catch(() => ({}))) as Record<string, unknown>;
+    const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
+    const result = forceReleaseExternalSessions(projectId);
+    sendBridgeJson(res, 200, { ok: true, ...result, activeSessions: activeExternalSessionSummary() });
+    return;
+  }
+  if (write && url.pathname === '/local-media/browse') {
+    const body = await readBridgeJson(req);
+    if (!isAgentLocalMediaRequest(body)) {
+      sendBridgeJson(res, 400, { error: 'invalid local media browse request' });
+      return;
+    }
+    sendBridgeJson(res, 200, await browseLocalMedia(body));
+    return;
+  }
+  if (write && url.pathname === '/local-media/import-paths') {
+    const body = await readBridgeJson(req);
+    const paths = body.paths;
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    const knownHashes = Array.isArray(body.knownHashes)
+      ? body.knownHashes.filter((h): h is string => typeof h === 'string')
+      : [];
+    if (!projectId || !Array.isArray(paths) || paths.length === 0 || paths.length > 100
+      || !paths.every((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)) {
+      sendBridgeJson(res, 400, { error: 'projectId and 1-100 non-empty paths are required' });
+      return;
+    }
+    sendBridgeJson(res, 200, await importAgentPaths({ paths, projectId, knownHashes }));
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/client-status') {
     const endpoint = `${requestBaseUrl(req)}/api/external-mcp/mcp`;
     const [clients, cli, skill] = await Promise.all([
@@ -190,7 +226,15 @@ export async function handleExternalAgentBridge(
     const home = homedir();
     const rel = path.relative(home, rawDiscoveryPath);
     const discoveryPath = rel.startsWith('..') ? rawDiscoveryPath : `~/${rel.split(path.sep).join('/')}`;
-    sendBridgeJson(res, 200, { ok: true, endpoint, discoveryPath, clients, cli, skill });
+    sendBridgeJson(res, 200, {
+      ok: true,
+      endpoint,
+      discoveryPath,
+      clients,
+      cli,
+      skill,
+      activeSessions: activeExternalSessionSummary(),
+    });
     return;
   }
   await routeExternalAgentBridge(req, res, url, operations);

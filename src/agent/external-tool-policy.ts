@@ -23,6 +23,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   'read_captions', 'read_project', 'read_transcript', 'find_transcript',
   'search_media', 'search_stock_media', 'search_fonts', 'analyze_music', 'inspect_music', 'music_edit_plan', 'music_image_plan',
   'read_agent_artifact', 'browse_local_media',
+  'track_export', 'verify_export',
 ]);
 
 const DRAFT_EDIT_TOOL_NAMES = new Set([

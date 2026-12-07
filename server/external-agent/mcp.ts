@@ -48,6 +48,7 @@ import { exportProjectPreviewFrames } from '../headless-frame-export.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
 import { mcpSessionStatus } from './mcp-session-status.ts';
+import { trackServerExportJobs } from './server-export-tracker.ts';
 import {
   activateMcpToolExposure,
   activatedMcpToolNames,
@@ -67,7 +68,7 @@ import {
 } from './mcp-result.ts';
 export { toMcpContent, toStructuredContent } from './mcp-result.ts';
 
-export const ZUOREN_SKILL_BASELINE = '0.6.11.0';
+export const ZUOREN_SKILL_BASELINE = '0.6.13.0';
 export const OPENCHATCUT_SKILL_BASELINE = ZUOREN_SKILL_BASELINE;
 export const MCP_SESSION_IDLE_LIMIT_MS = 60 * 60 * 1000;
 export const MCP_SESSION_COUNT_LIMIT = 64;
@@ -377,6 +378,11 @@ async function callTool(
     return session.offline.execute(name, args);
   }
   const carriesSession = typeof args.editSessionId === 'string' && args.editSessionId.trim().length > 0;
+  if (name === 'track_export' && !carriesSession && MCP_CONTROL_TOOL_NAMES[name] !== true) {
+    const requested = Number(args.timeoutSeconds);
+    const bounded = { ...args, ...(args.action === 'wait' ? { timeoutSeconds: Math.min(45, requested > 0 ? requested : 45) } : {}) };
+    return await trackServerExportJobs(bounded);
+  }
   const currentEditor = session.binding ? editorBinding(session.binding.projectId) : null;
   const sessionRevisionSynced = Boolean(
     carriesSession
@@ -406,7 +412,19 @@ async function callTool(
     const requested = Number(args.timeoutSeconds);
     args.timeoutSeconds = Math.min(45, requested > 0 ? requested : 45);
   }
-  const result = await invokeEditorTool(session.id, binding, name, args);
+  let result: unknown;
+  try {
+    result = await invokeEditorTool(session.id, binding, name, args);
+  } catch (error) {
+    if (
+      name === 'track_export'
+      && error instanceof ExternalEditorCallError
+      && (error.outcome === 'cancelled' || error.outcome === 'stale')
+    ) {
+      return await trackServerExportJobs(args);
+    }
+    throw error;
+  }
   if (!allowRevisionDrift && session.binding) {
     const refreshed = editorBinding(session.binding.projectId);
     if (

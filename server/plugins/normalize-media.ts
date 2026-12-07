@@ -14,6 +14,7 @@ import {
   normalizeMediaFile,
   NormalizeMediaProbeError,
 } from '../media-normalization-runner.ts';
+import { ensureBrowserCompatibleImage, ImageCompatibilityError } from '../image-compatibility.ts';
 
 export {
   createNormalizeAdmission,
@@ -40,12 +41,21 @@ const VIDEO_EXTENSIONS: Record<string, true> = {
   '.mpeg': true,
   '.mpg': true,
 };
-const PASSTHROUGH_EXTENSIONS: Record<string, true> = {
+const IMAGE_NORMALIZE_EXTENSIONS: Record<string, true> = {
   '.jpg': true,
   '.jpeg': true,
   '.png': true,
-  '.gif': true,
   '.webp': true,
+  '.bmp': true,
+  '.tif': true,
+  '.tiff': true,
+  '.avif': true,
+  '.heic': true,
+  '.heif': true,
+};
+
+const PASSTHROUGH_EXTENSIONS: Record<string, true> = {
+  '.gif': true,
   '.svg': true,
   '.mp3': true,
   '.wav': true,
@@ -144,7 +154,7 @@ function sendNormalizeError(
     sendJson(res, 429, { error: error.message, code: 'NORMALIZE_QUEUE_FULL' });
     return;
   }
-  if (error instanceof NormalizeMediaProbeError) {
+  if (error instanceof NormalizeMediaProbeError || error instanceof ImageCompatibilityError) {
     sendJson(res, 422, { error: error.message, code: 'MEDIA_PROBE_FAILED' });
     return;
   }
@@ -230,6 +240,32 @@ async function handleNormalizeRequest(
     return;
   }
   const extension = extname(name).toLowerCase();
+  if (extension in IMAGE_NORMALIZE_EXTENSIONS) {
+    const abort = bindRequestAbort(req, res);
+    try {
+      const checkedImage = await ensureBrowserCompatibleImage(inputPath, src, {
+        uploadsDirectory: uploadDir(),
+        signal: abort.signal,
+      });
+      if (!abort.signal.aborted) {
+        sendJson(res, 200, {
+          ok: true,
+          path: checkedImage.path,
+          normalized: checkedImage.normalized,
+          reason: checkedImage.reason,
+          width: checkedImage.width,
+          height: checkedImage.height,
+        });
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        sendNormalizeError(res, error, (message) => logger.error(message));
+      }
+    } finally {
+      abort.dispose();
+    }
+    return;
+  }
   if (isPassthrough(name)) {
     sendJson(res, 200, { ok: true, path: src, normalized: false, reason: 'not a video master' });
     return;

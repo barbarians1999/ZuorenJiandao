@@ -13,6 +13,8 @@ import {
 } from '../../src/agent/external-edit-session.ts';
 import { assertOfflineToolAllowed } from './offline-tool-authorization.ts';
 import { isExternalDraftTool, isExternalReadTool } from '../../src/agent/external-tool-policy.ts';
+import { filterAndBoundEditSessions } from '../../src/agent/external-session-recovery.ts';
+import { trackServerExportJobs } from './server-export-tracker.ts';
 import { EXPLAINER_TEMPLATES } from '../../src/library/explainerTemplates.js';
 import type { AgentContext } from '../../src/agent/context.ts';
 import { ExternalEditorCallError, isProjectConnected } from './broker.ts';
@@ -184,10 +186,12 @@ export class OfflineExternalEditRuntime {
           );
         }
         if (name === 'list_edit_sessions') {
-          return [...this.sessions.values()].map(({ session }) => this.info(session));
+          const projected = [...this.sessions.values()].map(({ session }) => this.info(session));
+          return filterAndBoundEditSessions(projected, rawArgs);
         }
         if (name === 'begin_edit_session') return await this.begin(args.clientName, args.approvalMode);
         if (isReadOnlyWithoutSession) {
+          if (name === 'track_export') return await trackServerExportJobs(args);
           assertOfflineToolAllowed(name, args, this.editorUrl);
           const readSession = createExternalEditSession(this.baseDoc, 'offline-read', 'auto');
           return await this.executeTool(

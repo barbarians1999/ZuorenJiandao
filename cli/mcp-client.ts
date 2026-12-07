@@ -469,5 +469,5 @@ export function readCliPackageVersion(): string {
       // try next candidate
     }
   }
-  return '0.6.12';
+  return '0.6.13';
 }

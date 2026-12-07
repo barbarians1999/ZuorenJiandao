@@ -189,4 +189,36 @@ try {
 } finally {
   delete (globalThis as unknown as { window?: unknown }).window;
 }
+
+// ── Loopback browser view falls back to authenticated local-media HTTP bridge ──
+{
+  const originalFetch = globalThis.fetch;
+  const bridgeCalls: Array<{ url: string; body: unknown }> = [];
+  (globalThis as unknown as { window?: unknown }).window = {
+    location: { hostname: '127.0.0.1' },
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    bridgeCalls.push({ url, body });
+    if (url.endsWith('/api/external-agent/bootstrap')) {
+      return new Response(JSON.stringify({ editorBridgeToken: 'tok', mcpToken: 'mcp' }), { status: 200 });
+    }
+    if (url.endsWith('/api/external-agent/local-media/import-paths')) {
+      return new Response(JSON.stringify({ imported: [importedFile], errors: [], unsupportedFiles: [], duplicateCount: 0 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ path: '/media', entries: [], nextOffset: null, truncated: false, errors: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const browseRes = await execAgentPathImportTool('browse_local_media', { path: '/media' }, projectCtx);
+    assert.equal(browseRes.ok, true);
+    const importRes = await execAgentPathImportTool('import_assets', { paths: ['/media/take.mp4'] }, projectCtx);
+    assert.equal(importRes.ok, true);
+    assert.ok(bridgeCalls.some((c) => c.url === '/api/external-agent/local-media/browse'));
+    assert.ok(bridgeCalls.some((c) => c.url === '/api/external-agent/local-media/import-paths'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete (globalThis as unknown as { window?: unknown }).window;
+  }
+}
 console.log('agent-path-import-tools.verify: discovery and batch import passed');

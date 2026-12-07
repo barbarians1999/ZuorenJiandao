@@ -150,8 +150,8 @@ async function probeMedia(file: string): Promise<Pick<
 
 async function analyzeVideo(file: string): Promise<string> {
   const { stderr } = await runProcess(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-i', file,
-    '-map', '0:v:0', '-vf', 'blackdetect=d=0.12:pic_th=0.98:pix_th=0.10,freezedetect=n=-50dB:d=0.5',
+    '-threads', '4', '-nostdin', '-hide_banner', '-i', file,
+    '-map', '0:v:0', '-vf', "scale='min(320,iw)':-2:flags=fast_bilinear,blackdetect=d=0.12:pic_th=0.98:pix_th=0.10,freezedetect=n=-50dB:d=0.5",
     '-an', '-f', 'null', '-',
   ]);
   return stderr;
@@ -159,7 +159,7 @@ async function analyzeVideo(file: string): Promise<string> {
 
 async function analyzeAudio(file: string): Promise<string> {
   const { stderr } = await runProcess(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-i', file,
+    '-threads', '4', '-nostdin', '-hide_banner', '-i', file,
     '-map', '0:a:0', '-af', 'silencedetect=n=-48dB:d=2,volumedetect',
     '-vn', '-f', 'null', '-',
   ]);
