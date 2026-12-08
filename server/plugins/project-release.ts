@@ -4,6 +4,7 @@ import {
   PROJECT_LATEST_RELEASE_URL,
   PROJECT_REPOSITORY_URL,
 } from '../../shared/project-repository.ts';
+import { proxyDispatcher } from '../outbound-proxy.ts';
 
 export type FallbackReleaseFetcher = (
   input: string,
@@ -65,11 +66,13 @@ export async function fetchLatestReleaseTag(
 
   try {
     // GitHub exposes the latest stable release as a redirect, without the REST API quota.
+    const dispatcher = fetcher === globalThis.fetch ? proxyDispatcher() : undefined;
     const response = await fetcher(latestReleaseUrl, {
       method: 'HEAD',
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
-    });
+      ...(dispatcher ? { dispatcher } : {}),
+    } as RequestInit);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       const tag = location ? extractReleaseTagFromUrl(location, repositoryUrl) : null;

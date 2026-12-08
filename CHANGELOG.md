@@ -6,6 +6,20 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.14] - 2026-12-08
+
+### 应用内直连 GitHub 自动更新（macOS 免隔离原地替换 + Windows/Linux 升级）
+- **新增无签名 GitHub Releases 自更新引擎（`desktop/github-updater.ts`、`desktop/github-updater.verify.ts`）**：
+  - 直接检查并拉取 `barbarians1999/ZuorenJiandao` Releases 中的 `latest-arm64-mac.yml` / `latest-mac.yml` / `latest.yml` / `latest-x64-linux.yml`，在后台流式下载安装包并校验精确字节大小与 SHA-512 安全指纹；
+  - 自动复用软件内配置的 `PROXY_URL` / 系统代理，支持同版本已校验缓存复用，并在发现运行于 macOS DMG 只读镜像或 AppTranslocation 隔离目录时提前拦截给出明确中文引导。
+- **macOS 免「隐私与安全性」重复认证原地替换，打通全平台默认直连更新（`desktop/main.ts`、`desktop/update-ipc.ts`、`desktop/update-service.ts`、`server/plugins/project-release.ts`、`shared/desktop-update.ts`、`src/ui/upstreamUpdate.ts`、`src/ui/upstreamUpdateAction.ts`、`src/components/settings/SettingsDialog.tsx`）**：
+  - macOS 应用内下载的 `.zip` 不带浏览器 `com.apple.quarantine` 隔离标签；下载后经 `/usr/bin/ditto` 解压并清理隔离属性，点击「重启并安装」后脱离进程带备份/回滚校验完成 `.app` 原地替换并重开新版；
+  - Windows 与 Linux 分别拉起静默覆盖升级（受限时自动回退安装向导）与 AppImage 原地替换；设置页面与提示条展示中文失败详情，并提供「查看发布页」一键兜底入口。
+
+### 安装包精简：不再内置技能包，仅保留 `zrjd` 命令行
+- **移除随包分发的技能文件夹与设置页技能同步卡片（`config/electron-builder.config.mjs`、`desktop/packaged-runtime-dependencies.mjs`、`desktop/packaged-runtime-dependencies.verify.mjs`、`server/plugins/external-agent.ts`、`src/components/settings/McpGuide.tsx`）**：
+  - 桌面安装包不再内置 `skills/zuoren-jiandao/`，仅保留 `zrjd` 命令行工具与 MCP 客户端接入；代码库继续保留 `skills/zuoren-jiandao/` 纯软件技术参考文档与 `npm run verify:agent-skill` 一致性校验，并同步更新 `server/external-agent/mcp-instructions.ts` 与 `AGENTS.md`。
+
 ## [0.6.13] - 2026-12-07
 
 ### 长视频导出稳定性与致命错误快速止损

@@ -16,8 +16,6 @@ type ClientId = 'claude' | 'codex' | 'cursor' | 'antigravity';
 type ClientConnectionStatus = 'connected' | 'outdated' | 'not-configured' | 'invalid-config';
 type ClientToolExposure = 'full' | 'progressive';
 type ZrjdCliStatus = 'installed' | 'outdated' | 'not-installed' | 'unavailable';
-type SkillSyncClient = 'antigravity' | 'codex';
-type SkillSyncStatus = 'up-to-date' | 'outdated' | 'not-installed' | 'unavailable';
 
 interface ClientStatusEntry {
   client: ClientId;
@@ -34,23 +32,6 @@ interface ZrjdCliInfo {
   scriptPath: string | null;
   inPath: boolean;
   runtimeMode: 'packaged' | 'dev' | null;
-}
-
-interface SkillClientStatus {
-  client: SkillSyncClient;
-  detected: boolean;
-  status: SkillSyncStatus;
-  targetPath: string;
-  installedVersion: string | null;
-}
-
-interface BundledSkillInfo {
-  status: SkillSyncStatus;
-  skillName: string;
-  bundledVersion: string | null;
-  bundledHash: string | null;
-  sourceMode: 'packaged' | 'dev' | null;
-  clients: SkillClientStatus[];
 }
 
 interface ClientSnippet {
@@ -344,70 +325,6 @@ function CliStatusBadge({ status, loading }: { status?: ZrjdCliStatus; loading?:
   );
 }
 
-function SkillStatusBadge({ status, loading }: { status?: SkillSyncStatus; loading?: boolean }) {
-  const t = useT();
-  if (loading && !status) {
-    return <StatusBadge loading />;
-  }
-  const effective: SkillSyncStatus = status ?? 'not-installed';
-  const isUpToDate = effective === 'up-to-date';
-  const isOutdated = effective === 'outdated';
-  const isUnavailable = effective === 'unavailable';
-  const label = isUpToDate
-    ? t('已是最新')
-    : isOutdated
-      ? t('有新版本可更新')
-      : isUnavailable
-        ? t('未内置')
-        : t('未安装');
-  const color = isUpToDate
-    ? theme.success
-    : isOutdated
-      ? theme.gold
-      : theme.textDim;
-  const background = isUpToDate
-    ? 'color-mix(in srgb, var(--cc-success) 16%, transparent)'
-    : isOutdated
-      ? 'color-mix(in srgb, var(--cc-gold) 15%, transparent)'
-      : theme.panel;
-  const borderColor = isUpToDate
-    ? 'color-mix(in srgb, var(--cc-success) 45%, transparent)'
-    : isOutdated
-      ? 'color-mix(in srgb, var(--cc-gold) 45%, transparent)'
-      : theme.border;
-  return (
-    <span
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        padding: '2px 8px',
-        borderRadius: 999,
-        fontSize: 11,
-        fontWeight: 600,
-        background,
-        color,
-        border: `1px solid ${borderColor}`,
-      }}
-    >
-      {isUpToDate && <Icon name="check" size={11} strokeWidth={2.4} />}
-      {label}
-    </span>
-  );
-}
-
-function skillClientName(client: SkillSyncClient): string {
-  return client === 'antigravity' ? 'Antigravity' : 'Codex';
-}
-
-function skillClientStatusLabel(t: ReturnType<typeof useT>, entry: SkillClientStatus): string {
-  if (!entry.detected && entry.status === 'not-installed') return t('未检测到');
-  if (entry.status === 'up-to-date') return t('已是最新');
-  if (entry.status === 'outdated') return t('有新版本可更新');
-  if (entry.status === 'unavailable') return t('未内置');
-  return t('未安装');
-}
-
 const cardStyle: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 8,
   background: theme.panelAlt, border: `1px solid ${theme.border}`,
@@ -436,9 +353,6 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
   const [cliInfo, setCliInfo] = useState<ZrjdCliInfo | null>(null);
   const [cliBusy, setCliBusy] = useState(false);
   const [cliMessage, setCliMessage] = useState<{ message: string; ok: boolean } | null>(null);
-  const [skillInfo, setSkillInfo] = useState<BundledSkillInfo | null>(null);
-  const [skillBusy, setSkillBusy] = useState(false);
-  const [skillMessage, setSkillMessage] = useState<{ message: string; ok: boolean } | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [connectStatus, setConnectStatus] = useState<Record<string, { message: string; ok: boolean }>>({});
   const [activeSessionInfo, setActiveSessionInfo] = useState<{ activeCount: number; orphanCount: number; pendingCalls: number }>({
@@ -459,14 +373,12 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
           discoveryPath?: string;
           clients?: ClientStatusEntry[];
           cli?: ZrjdCliInfo;
-          skill?: BundledSkillInfo;
           activeSessions?: { activeCount?: number; orphanCount?: number; pendingCalls?: number };
         } | null;
         if (!data?.ok) return;
         if (typeof data.endpoint === 'string' && data.endpoint) setEndpoint(data.endpoint);
         if (typeof data.discoveryPath === 'string' && data.discoveryPath) setDiscoveryPath(data.discoveryPath);
         if (data.cli) setCliInfo(data.cli);
-        if (data.skill) setSkillInfo(data.skill);
         if (data.activeSessions && typeof data.activeSessions === 'object') {
           const info = data.activeSessions as { activeCount?: number; orphanCount?: number; pendingCalls?: number };
           setActiveSessionInfo({
@@ -603,60 +515,6 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
         ? t('更新命令')
         : t('一键启用 zrjd');
 
-  const handleSkillAction = (action: 'install' | 'uninstall') => {
-    setSkillBusy(true);
-    setSkillMessage(null);
-    void fetch(action === 'install' ? '/api/external-agent/install-skill' : '/api/external-agent/uninstall-skill', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    })
-      .then(async (response) => {
-        const data = (await response.json().catch(() => null)) as {
-          ok?: boolean;
-          bundledVersion?: string | null;
-          syncedClients?: SkillSyncClient[];
-          error?: string;
-        } | null;
-        if (response.ok && data?.ok) {
-          const syncedNames = (data.syncedClients ?? []).map(skillClientName).join('、') || 'Antigravity、Codex';
-          const verTag = data.bundledVersion ? ` v${data.bundledVersion}` : '';
-          setSkillMessage({
-            ok: true,
-            message: action === 'install'
-              ? t('已同步左人剪刀基础技能{ver} 到 {clients}，新开会话即可生效', { ver: verTag, clients: syncedNames })
-              : t('已移除本地左人剪刀基础技能（zuoren-jiandao）'),
-          });
-          refreshClientStatus();
-        } else {
-          setSkillMessage({
-            ok: false,
-            message: data?.error === 'skill-bundle-missing'
-              ? t('未找到内置技能包，请使用完整版左人剪刀安装包。')
-              : t('同步失败：{detail}', { detail: data?.error ?? '未知错误' }),
-          });
-        }
-      })
-      .catch(() => {
-        setSkillMessage({ ok: false, message: t('技能同步请求失败，请确认编辑器窗口连接正常。') });
-      })
-      .finally(() => setSkillBusy(false));
-  };
-
-  const skillUpToDate = skillInfo?.status === 'up-to-date';
-  const skillOutdated = skillInfo?.status === 'outdated';
-  const skillUnavailable = skillInfo?.status === 'unavailable';
-  const skillHasAnyInstalled = Boolean(
-    skillInfo?.clients.some((entry) => entry.status === 'up-to-date' || entry.status === 'outdated'),
-  );
-  const skillPrimaryLabel = skillBusy
-    ? t('同步中…')
-    : skillUpToDate
-      ? t('重新同步')
-      : skillOutdated
-        ? t('一键更新技能')
-        : t('一键安装技能');
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={cardStyle}>
@@ -741,96 +599,6 @@ export function McpGuideContent({ showAutoApprove = true }: { showAutoApprove?: 
         {cliMessage?.message ? (
           <div style={{ color: cliMessage.ok ? theme.success : theme.danger, fontSize: 11.5 }}>
             {cliMessage.message}
-          </div>
-        ) : null}
-      </div>
-
-      <div
-        style={{
-          ...cardStyle,
-          border: skillUpToDate
-            ? '1px solid color-mix(in srgb, var(--cc-success) 32%, var(--cc-border))'
-            : skillOutdated
-              ? '1px solid color-mix(in srgb, var(--cc-gold) 40%, var(--cc-border))'
-              : `1px solid ${theme.border}`,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span
-            aria-hidden
-            style={{
-              width: 26, height: 26, borderRadius: 6, flex: '0 0 auto',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              background: theme.panel, border: `0.5px solid ${theme.borderLight}`, color: theme.accent,
-            }}
-          >
-            <Icon name="bookOpen" size={14} />
-          </span>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>{t('左人剪刀基础技能（zuoren-jiandao）')}</span>
-              <SkillStatusBadge status={skillInfo?.status} loading={statusLoading} />
-              {skillInfo?.bundledVersion && (
-                <span style={{ color: theme.textDim, fontSize: 10.5, fontFamily: 'Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace' }}>
-                  {`v${skillInfo.bundledVersion}`}
-                </span>
-              )}
-            </div>
-            <span style={{ color: theme.textMuted, fontSize: 11.5, lineHeight: 1.4 }}>
-              {t('一键同步纯软件技术手册（连接方式、zrjd 命令、坐标换算与内置组件参数）到本机 Antigravity 与 Codex；不含个人/团队私有美术规范。')}
-            </span>
-          </div>
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flex: '0 0 auto' }}>
-            {skillHasAnyInstalled && (
-              <button
-                type="button"
-                disabled={skillBusy}
-                onClick={() => handleSkillAction('uninstall')}
-                style={{
-                  padding: '6px 10px', borderRadius: 999,
-                  background: theme.panel, border: `1px solid ${theme.borderLight}`,
-                  color: theme.textMuted, fontSize: 11.5, fontWeight: 550, cursor: skillBusy ? 'default' : 'pointer',
-                }}
-              >
-                {t('移除')}
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={skillBusy || skillUnavailable}
-              onClick={() => handleSkillAction('install')}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5,
-                padding: '6px 13px', borderRadius: 999,
-                border: skillUpToDate ? `1px solid ${theme.borderLight}` : '1px solid transparent',
-                background: skillUpToDate
-                  ? theme.panel
-                  : `linear-gradient(135deg, ${theme.accent}, ${theme.accentDeep})`,
-                color: skillUpToDate ? theme.textMuted : theme.onAccent,
-                boxShadow: skillUpToDate ? 'none' : `0 2px 8px ${themeAlpha.shadow(0.25)}`,
-                fontSize: 12, fontWeight: 600,
-                cursor: skillBusy || skillUnavailable ? 'default' : 'pointer',
-                opacity: skillBusy || skillUnavailable ? 0.65 : 1,
-              }}
-            >
-              <Icon name={skillUpToDate ? 'check' : 'download'} size={skillUpToDate ? 12 : 11} />
-              {skillPrimaryLabel}
-            </button>
-          </div>
-        </div>
-        {skillInfo?.clients?.length ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, color: theme.textDim, fontSize: 11 }}>
-            {skillInfo.clients.map((entry) => (
-              <span key={entry.client} title={entry.targetPath}>
-                {`${skillClientName(entry.client)}：${skillClientStatusLabel(t, entry)}`}
-                {entry.installedVersion ? ` (v${entry.installedVersion})` : ''}
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {skillMessage?.message ? (
-          <div style={{ color: skillMessage.ok ? theme.success : theme.danger, fontSize: 11.5 }}>
-            {skillMessage.message}
           </div>
         ) : null}
       </div>

@@ -74,6 +74,7 @@ export function upstreamUpdateMessage(state: UpstreamUpdateState, desktopUpdate:
     });
   }
   if (state.phase === 'installing') return t('正在重启并安装左人剪刀…');
+  if (state.phase === 'error' && state.errorMessage) return state.errorMessage;
   if (state.phase === 'error' && state.failedOperation === 'download') return t('下载更新失败，请重试');
   if (state.phase === 'error' && state.failedOperation === 'install') return t('安装更新失败，请重试');
   return t('暂时无法检查更新，请稍后重试');

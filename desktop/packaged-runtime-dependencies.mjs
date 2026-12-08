@@ -62,7 +62,6 @@ export const REQUIRED_PACKAGED_PRODUCT_ASSETS = [
   'dist/sound-effects',
   'dist/templates',
   'cli/zrjd-cli.mjs',
-  'skills/zuoren-jiandao/SKILL.md',
 ];
 
 export function packagedProductAssetProblems(resourcesPath, required = REQUIRED_PACKAGED_PRODUCT_ASSETS) {

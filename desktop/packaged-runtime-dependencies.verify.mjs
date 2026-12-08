@@ -26,6 +26,12 @@ const config = readFileSync(new URL('../config/electron-builder.config.mjs', imp
 assert.match(config, /afterPack\(context\)/);
 assert.match(config, /verifyPackagedRuntimeDependencies\(join\(resources, 'app.asar'\)\)/);
 assert.match(config, /verifyPackagedProductAssets\(resources\)/);
+assert.ok(REQUIRED_PACKAGED_PRODUCT_ASSETS.includes('cli/zrjd-cli.mjs'), 'zrjd CLI bundle must remain packaged');
+assert.ok(
+  !REQUIRED_PACKAGED_PRODUCT_ASSETS.some((entry) => entry.startsWith('skills/')),
+  'skills docs must not be required in packaged desktop builds',
+);
+assert.doesNotMatch(config, /from:\s*'skills\/zuoren-jiandao'/);
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'packaged-assets-check-'));
 try {
   assert.ok(packagedProductAssetProblems(fixtureRoot).some((entry) => entry.endsWith('noto-sans-sc.css')));

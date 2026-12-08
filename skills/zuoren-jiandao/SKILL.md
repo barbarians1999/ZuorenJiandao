@@ -38,6 +38,6 @@ description: >-
 
 ## Skill version
 
-`0.6.13.0`
+`0.6.14.0`
 
-当左人剪刀软件版本升级或 MCP 提示基础技能过期时，请在左人剪刀软件内打开 **设置 → 外部 Agent 接入 (MCP & CLI)**，点击 **「一键更新技能」** 即可同步最新技术手册到 Antigravity 与 Codex。
+软件安装包仅内置命令行工具 `zrjd`（在左人剪刀软件内打开 **设置 → 外部 Agent 接入 (MCP & CLI)**，点击 **「一键启用 zrjd」** 即可使用）；`skills/zuoren-jiandao/` 仅作为代码库内的纯软件技术参考手册保留，不随安装包分发。

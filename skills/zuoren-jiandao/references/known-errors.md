@@ -55,14 +55,4 @@
 | `archivalBw` 不生效 | 传了 `true` | 传 `0..100` 数值（如 `100`） |
 | `builtin:tr-archival-line-wipe` 报错 | `direction` 传了 `"left-to-right"` | 只能传 `"left"` / `"right"` / `"up"` / `"down"` |
 | `update_item_props` 改卡片底色被还原 | 同时传了 `textStylePreset` 导致预设重展开 | 先设预设，再单独更新 `backgroundColor` |
-| 误建出 `C2` 无样式字幕轨 | 调 `import_srt` 时未指定 `captionTrackId: "C1"` | 显式传 `captionTrackId: "C1"` 与 `mode: "replace"` |
-
----
-
-## 7. 提示基础技能版本过期（Skill Baseline Is Newer）
-
-当 MCP 服务通知 `zuoren-jiandao` 基线版本高于当前安装版本时：
-
-1. 打开左人剪刀 **设置 → 外部 Agent 接入 (MCP & CLI)**；
-2. 在 **「左人剪刀基础技能（zuoren-jiandao）」** 卡片点击 **「一键更新技能」**；
-3. 软件会自动将最新版本同步到本机 Antigravity 与 Codex 目录，新开 AI 对话即可生效。
+| `误建出 C2 无样式字幕轨` | 调 `import_srt` 时未指定 `captionTrackId: "C1"` | 显式传 `captionTrackId: "C1"` 与 `mode: "replace"` |

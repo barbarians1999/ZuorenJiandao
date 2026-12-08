@@ -38,6 +38,7 @@ export type UpstreamUpdateState =
     currentVersion: string;
     latestVersion?: string;
     failedOperation: DesktopUpdateOperation;
+    errorMessage?: string;
   };
 
 interface ParsedVersion {
@@ -133,11 +134,12 @@ export function mapDesktopUpdateState(update: DesktopUpdateState): UpstreamUpdat
   if (update.phase === 'error') {
     return {
       phase: 'error',
-      visible: update.source === 'manual',
+      visible: update.source === 'manual' || update.failedOperation === 'download' || update.failedOperation === 'install',
       source: update.source,
       currentVersion: update.currentVersion,
       latestVersion: update.latestVersion,
       failedOperation: update.failedOperation ?? 'check',
+      ...(update.errorMessage ? { errorMessage: update.errorMessage } : {}),
     };
   }
   const versioned = {

@@ -374,7 +374,7 @@ async function boot(): Promise<void> {
       packaged: app.isPackaged,
       smoke: SMOKE,
       platform: process.platform,
-      allowPrivateUpdates: process.env.CC_ENABLE_PRIVATE_UPDATES === '1',
+      disableUpdates: process.env.CC_DISABLE_DIRECT_UPDATES === '1',
     }),
   });
   installDirectoryWatchIpc(origin);

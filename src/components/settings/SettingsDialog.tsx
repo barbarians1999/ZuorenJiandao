@@ -7,7 +7,7 @@ import { useT } from '../../i18n/locale';
 import { Icon } from '../icons';
 import {
   CURRENT_APP_VERSION, formatDisplayVersion, getUpstreamUpdateState, hasDesktopUpdateSupport,
-  requestUpstreamUpdateCheck, subscribeUpstreamUpdate,
+  openUpstreamReleasePage, requestUpstreamUpdateCheck, subscribeUpstreamUpdate,
 } from '../../ui/upstreamUpdate';
 import { resolveUpstreamUpdateAction, runUpstreamUpdateCommand, upstreamUpdateMessage } from '../../ui/upstreamUpdateAction';
 import { setAutoTranscribeIngest } from '../../transcript/provider';
@@ -63,6 +63,10 @@ function AboutSettings() {
           </button>
           {action.command !== 'none' && action.command !== 'check' && (
             <button type="button" style={buttonStyle} onClick={() => runUpstreamUpdateCommand(action.command)}>{action.label}</button>
+          )}
+          {desktopUpdate && update.phase === 'error'
+            && (update.failedOperation === 'download' || update.failedOperation === 'install') && (
+            <button type="button" style={buttonStyle} onClick={openUpstreamReleasePage}>{t('查看发布页')}</button>
           )}
         </div>
         <div role="status" style={{ marginTop: 8, color: update.phase === 'error' ? theme.danger : theme.textDim, fontSize: 13 }}>

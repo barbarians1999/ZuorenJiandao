@@ -405,33 +405,19 @@ try {
     headers: { Authorization: `Bearer ${tokenlessBootstrap.mcpToken}` },
   })).status, 204);
 
-  // Client status exposes CLI & bundled skill inspection and install/uninstall endpoints enforce loopback origin trust.
+  // Client status exposes CLI inspection and install/uninstall endpoints enforce loopback origin trust (no bundled skill payload).
   const statusResp = await requestBridge('/client-status');
   assert.equal(statusResp.status, 200);
   const statusJson = await statusResp.json() as Record<string, unknown>;
   assert.equal(statusJson.ok, true);
   assert.ok(statusJson.cli && typeof statusJson.cli === 'object');
-  const skillStatus = statusJson.skill as { skillName?: unknown; status?: unknown; clients?: unknown } | undefined;
-  assert.ok(skillStatus && typeof skillStatus === 'object');
-  assert.equal(skillStatus.skillName, 'zuoren-jiandao');
-  assert.ok(typeof skillStatus.status === 'string');
-  assert.ok(Array.isArray(skillStatus.clients));
+  assert.equal(statusJson.skill, undefined);
   assert.equal((await requestBridge('/install-cli', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
   }, { origin: 'http://evil.example' })).status, 403);
   assert.equal((await requestBridge('/uninstall-cli', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  }, { origin: 'http://evil.example' })).status, 403);
-  assert.equal((await requestBridge('/install-skill', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  }, { origin: 'http://evil.example' })).status, 403);
-  assert.equal((await requestBridge('/uninstall-skill', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',

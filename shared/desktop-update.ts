@@ -26,6 +26,7 @@ export interface DesktopUpdateState {
   readonly latestVersion?: string;
   readonly percent?: number;
   readonly failedOperation?: DesktopUpdateOperation;
+  readonly errorMessage?: string;
 }
 
 const UPDATE_PHASES = new Set<DesktopUpdatePhase>([
@@ -55,5 +56,6 @@ export function isDesktopUpdateState(value: unknown): value is DesktopUpdateStat
     && (typeof candidate.percent !== 'number' || !Number.isFinite(candidate.percent))) return false;
   if (candidate.failedOperation !== undefined
     && !['check', 'download', 'install'].includes(candidate.failedOperation)) return false;
+  if (candidate.errorMessage !== undefined && typeof candidate.errorMessage !== 'string') return false;
   return true;
 }

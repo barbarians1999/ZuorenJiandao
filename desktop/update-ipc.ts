@@ -1,14 +1,12 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
-import electronUpdater from 'electron-updater';
 import {
   DESKTOP_UPDATE_CHANNELS,
   isDesktopUpdateCheckSource,
   type DesktopUpdateState,
 } from '../shared/desktop-update.ts';
+import { GitHubDirectUpdater } from './github-updater.ts';
 import { assertTrustedDesktopSenderUrl } from './page-origin.ts';
 import { DesktopUpdateService } from './update-service.ts';
-
-const { autoUpdater } = electronUpdater;
 
 interface DesktopUpdateIpcOptions {
   readonly enabled: boolean;
@@ -24,7 +22,13 @@ export function installDesktopUpdateIpc(
   trustedOrigin: string,
   options: DesktopUpdateIpcOptions,
 ): DesktopUpdateService {
-  const service = new DesktopUpdateService(autoUpdater, {
+  const updater = new GitHubDirectUpdater({
+    currentVersion: app.getVersion(),
+    userDataPath: app.getPath('userData'),
+    execPath: process.execPath,
+    quitApp: () => app.quit(),
+  });
+  const service = new DesktopUpdateService(updater, {
     enabled: options.enabled,
     currentVersion: app.getVersion(),
   });

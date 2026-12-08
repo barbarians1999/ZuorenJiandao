@@ -317,7 +317,6 @@
     "verify:mcp": [
       "cli/zrjd.verify.ts",
       "server/external-agent/cli-install.verify.ts",
-      "server/external-agent/skill-install.verify.ts",
       "server/external-agent/client-connect.verify.ts",
       "server/external-agent/mcp-discovery.verify.ts",
       "server/external-agent/mcp-tool-exposure.verify.ts",
@@ -446,6 +445,7 @@
       "desktop/native-asr-worker-lifecycle.verify.ts"
     ],
     "verify:desktop-update": [
+      "desktop/github-updater.verify.ts",
       "desktop/update-service.verify.ts",
       "desktop/update-packaging.verify.ts",
       "scripts/package-windows.verify.mjs",
@@ -713,8 +713,7 @@
       "src/editor/mediaAssetPlacement.verify.ts"
     ],
     "verify:agent-skill": [
-      "server/external-agent/external-skill.verify.mjs",
-      "server/external-agent/skill-install.verify.ts"
+      "server/external-agent/external-skill.verify.mjs"
     ],
     "verify:production-contracts": [
       "src/editor/transitionReconcile.verify.ts",
@@ -1347,6 +1346,13 @@
       "timeoutMs": 120000
     },
     {
+      "id": "desktop/github-updater.verify.ts",
+      "file": "desktop/github-updater.verify.ts",
+      "command": "tsx desktop/github-updater.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
       "id": "desktop/update-service.verify.ts",
       "file": "desktop/update-service.verify.ts",
       "command": "tsx desktop/update-service.verify.ts",
@@ -1771,13 +1777,6 @@
       "id": "server/external-agent/external-skill.verify.mjs",
       "file": "server/external-agent/external-skill.verify.mjs",
       "command": "tsx server/external-agent/external-skill.verify.mjs",
-      "group": "logic",
-      "timeoutMs": 120000
-    },
-    {
-      "id": "server/external-agent/skill-install.verify.ts",
-      "file": "server/external-agent/skill-install.verify.ts",
-      "command": "tsx server/external-agent/skill-install.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

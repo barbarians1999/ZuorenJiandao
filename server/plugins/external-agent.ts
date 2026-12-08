@@ -22,13 +22,6 @@ import { handleMcpRequest, mcpTools } from '../external-agent/mcp.ts';
 import { exportJianyingDraft } from '../external-agent/jianying-export.ts';
 import { CONNECT_CLIENTS, connectExternalClient, inspectExternalClients, type ClientToolExposure } from '../external-agent/client-connect.ts';
 import { inspectZrjdCli, installZrjdCli, uninstallZrjdCli } from '../external-agent/cli-install.ts';
-import {
-  inspectBundledSkill,
-  installBundledSkill,
-  SKILL_SYNC_CLIENTS,
-  uninstallBundledSkill,
-  type SkillSyncClient,
-} from '../external-agent/skill-install.ts';
 import { clearMcpDiscovery, mcpDiscoveryPath, writeMcpDiscovery } from '../external-agent/mcp-discovery.ts';
 import { browseLocalMedia } from '../../desktop/agent-local-media.ts';
 import { importAgentPaths } from '../../desktop/agent-path-import.ts';
@@ -165,23 +158,6 @@ export async function handleExternalAgentBridge(
     sendBridgeJson(res, result.ok ? 200 : 500, result);
     return;
   }
-  if (write && url.pathname === '/install-skill') {
-    const body = await readBridgeJson(req);
-    const rawClients = Array.isArray(body.clients) ? body.clients : null;
-    const clients = rawClients
-      ? rawClients.filter((entry): entry is SkillSyncClient =>
-          typeof entry === 'string' && SKILL_SYNC_CLIENTS.includes(entry as SkillSyncClient))
-      : undefined;
-    const result = await installBundledSkill(clients?.length ? { clients } : {});
-    sendBridgeJson(res, result.ok ? 200 : 500, result);
-    return;
-  }
-  if (write && url.pathname === '/uninstall-skill') {
-    await readBridgeJson(req);
-    const result = await uninstallBundledSkill();
-    sendBridgeJson(res, result.ok ? 200 : 500, result);
-    return;
-  }
   if (write && url.pathname === '/release-sessions') {
     const body = (await readBridgeJson(req).catch(() => ({}))) as Record<string, unknown>;
     const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
@@ -215,10 +191,9 @@ export async function handleExternalAgentBridge(
   }
   if (req.method === 'GET' && url.pathname === '/client-status') {
     const endpoint = `${requestBaseUrl(req)}/api/external-mcp/mcp`;
-    const [clients, cli, skill] = await Promise.all([
+    const [clients, cli] = await Promise.all([
       inspectExternalClients(endpoint, externalMcpToken()),
       inspectZrjdCli(),
-      inspectBundledSkill(),
     ]);
     const profile = runtimeProfile();
     const profileId = profile.mode === 'isolated-dev' ? profile.id : undefined;
@@ -232,7 +207,6 @@ export async function handleExternalAgentBridge(
       discoveryPath,
       clients,
       cli,
-      skill,
       activeSessions: activeExternalSessionSummary(),
     });
     return;

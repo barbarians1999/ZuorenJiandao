@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AppUpdater, UpdateInfo } from 'electron-updater';
+import type { UpdateInfo } from 'electron-updater';
 import {
   DesktopUpdateService,
   supportsDirectDesktopUpdates,
+  type DesktopUpdaterBackend,
 } from './update-service';
 
 function updateInfo(version: string): UpdateInfo {
@@ -48,23 +49,18 @@ class FakeUpdater extends EventEmitter {
   }
 }
 
-for (const platform of ['win32', 'linux'] satisfies NodeJS.Platform[]) {
+for (const platform of ['darwin', 'win32', 'linux'] satisfies NodeJS.Platform[]) {
   assert.equal(
     supportsDirectDesktopUpdates({ packaged: true, smoke: false, platform }),
-    false,
-    `${platform} packaged internal builds must keep updates disabled`,
+    true,
+    `${platform} packaged builds must enable direct GitHub updates by default`,
   );
   assert.equal(
-    supportsDirectDesktopUpdates({ packaged: true, smoke: false, platform, allowPrivateUpdates: true }),
-    true,
-    `${platform} private deployments may opt in to direct updates`,
+    supportsDirectDesktopUpdates({ packaged: true, smoke: false, platform, disableUpdates: true }),
+    false,
+    `${platform} builds with disableUpdates must stay offline`,
   );
 }
-assert.equal(
-  supportsDirectDesktopUpdates({ packaged: true, smoke: false, platform: 'darwin' }),
-  false,
-  'ad-hoc signed macOS builds must use the release-page fallback',
-);
 assert.equal(
   supportsDirectDesktopUpdates({ packaged: false, smoke: false, platform: 'win32' }),
   false,
@@ -77,7 +73,7 @@ assert.equal(
 );
 
 const unsupportedUpdater = new FakeUpdater();
-const unsupported = new DesktopUpdateService(unsupportedUpdater as unknown as AppUpdater, {
+const unsupported = new DesktopUpdateService(unsupportedUpdater as unknown as DesktopUpdaterBackend, {
   enabled: false,
   currentVersion: '0.1.9',
 });
@@ -86,7 +82,7 @@ await unsupported.check('manual');
 assert.equal(unsupportedUpdater.checkCalls, 0, 'development and smoke builds must not contact update servers');
 
 const fake = new FakeUpdater();
-const service = new DesktopUpdateService(fake as unknown as AppUpdater, {
+const service = new DesktopUpdateService(fake as unknown as DesktopUpdaterBackend, {
   enabled: true,
   currentVersion: '0.1.9',
 });
@@ -115,20 +111,22 @@ await delay(0);
 assert.equal(fake.installCalls, 1);
 
 const retryFake = new FakeUpdater();
-const retryService = new DesktopUpdateService(retryFake as unknown as AppUpdater, {
+const retryService = new DesktopUpdateService(retryFake as unknown as DesktopUpdaterBackend, {
   enabled: true,
   currentVersion: '0.1.9',
 });
 await retryService.check('manual');
 retryFake.failDownload = true;
-assert.equal((await retryService.download()).failedOperation, 'download');
+const failedDownloadState = await retryService.download();
+assert.equal(failedDownloadState.failedOperation, 'download');
+assert.equal(failedDownloadState.errorMessage, 'download failed');
 retryFake.failDownload = false;
 assert.equal((await retryService.download()).phase, 'downloaded', 'a failed download must remain retryable');
 
 const currentFake = new FakeUpdater();
 currentFake.available = false;
 currentFake.nextVersion = '0.1.9';
-const currentService = new DesktopUpdateService(currentFake as unknown as AppUpdater, {
+const currentService = new DesktopUpdateService(currentFake as unknown as DesktopUpdaterBackend, {
   enabled: true,
   currentVersion: '0.1.9',
 });
