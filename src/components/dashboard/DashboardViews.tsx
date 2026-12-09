@@ -62,7 +62,7 @@ export function DashboardTitlebarContent({ model }: { model: DashboardModel }) {
   );
 }
 
-function ProjectToolbar({ projects, model }: { projects: ProjectMeta[]; model: DashboardModel }) {
+function ProjectToolbar({ projects, model, canRefresh }: { projects: ProjectMeta[]; model: DashboardModel; canRefresh: boolean }) {
   const t = useT();
   return (
     <div className="cc-dashboard-toolbar">
@@ -82,6 +82,19 @@ function ProjectToolbar({ projects, model }: { projects: ProjectMeta[]; model: D
       )}
       <span className="cc-dashboard-toolbar-actions">
         <ProjectSearch value={model.query} onChange={model.setQuery} />
+        {canRefresh && (
+          <button
+            type="button"
+            className="cc-dashboard-action"
+            onClick={() => { void model.refresh.trigger(); }}
+            disabled={model.refresh.busy}
+            style={importBtn}
+            title={t('重新同步工程列表')}
+            aria-label={model.refresh.busy ? t('正在刷新工程列表…') : t('刷新工程列表')}
+          >
+            <Icon name="refresh" size={13} /> {model.refresh.busy ? t('刷新中…') : t('刷新')}
+          </button>
+        )}
         <button className="cc-dashboard-action" onClick={() => model.setDialog('cleanup', true)} style={importBtn} title={t('清理所有工程都不引用的上传素材(测试/已删工程残留)')}><Icon name="trash" size={13} /> {t('清理素材')}</button>
         <span style={{ color: theme.textDim, fontSize: 12.5 }}>
           {model.normalizedQuery
@@ -221,7 +234,7 @@ export function DashboardContent({ props, model }: { props: DashboardProps; mode
           <button type="button" className="cc-dashboard-import-project" onClick={() => model.transfer.fileRef.current?.click()} disabled={model.transfer.busy}><Icon name="upload" size={18} />{t('导入工程')}</button>
           <input ref={model.transfer.fileRef} type="file" accept=".ccproj,.json,application/json,application/x-openchatcut-project" onChange={model.transfer.pickImport} style={{ display: 'none' }} />
         </div>
-        <ProjectToolbar projects={props.projects} model={model} />
+        <ProjectToolbar projects={props.projects} model={model} canRefresh={Boolean(props.onRefresh)} />
         <ProjectGrid props={props} model={model} />
       </div>
     </main>

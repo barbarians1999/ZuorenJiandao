@@ -1,5 +1,6 @@
 import { GLSL_TRANSITION_TYPES } from '../editor/types';
 import type { TransitionItem } from '../editor/types';
+import { isUniversalTextureFxId } from '../editor/universalTextureFx';
 
 export type SelectedPreviewKind = 'effect' | 'transition';
 export type SelectedPreviewAdapter = 'gl-effect' | 'gl-transition' | 'css-transition' | 'source-fallback';
@@ -107,6 +108,9 @@ export function staticEffectPreviewStatus(input: {
   texturable: boolean;
 }): SelectedPreviewStatus | null {
   if (input.effects.length === 0) return null;
+  if (!input.texturable && input.effects.every(({ assetId }) => isUniversalTextureFxId(assetId))) {
+    return null;
+  }
   const adapter = selectEffectPreviewAdapter({
     declared: input.effects.every(({ assetId }) => Object.prototype.hasOwnProperty.call(input.registeredEffects, assetId)),
     texturable: input.texturable,

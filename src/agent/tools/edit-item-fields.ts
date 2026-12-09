@@ -29,12 +29,17 @@ const AUDIO_ADD_KEYS: AllowedFields = {
   trackId: true,
   startFrame: true,
   fromFrame: true,
+  duckByTrack: true,
+  duckDb: true,
+  duckAttackMs: true,
+  duckReleaseMs: true,
 };
 const MOTION_GRAPHIC_ADD_KEYS: AllowedFields = {
   ...AUDIO_ADD_KEYS,
   durationInFrames: true,
   props: true,
   name: true,
+  posterizeFps: true,
 };
 const EFFECT_UPDATE_KEYS: AllowedFields = {
   type: true,
@@ -97,7 +102,8 @@ export const CLIP_LEVEL_UPDATE_KEYS = [
   'volume', 'fadeInSeconds', 'fadeOutSeconds', 'keyframes', 'clearKeyframes',
   'srcInFrame', 'sourceStartFrame', 'sourceDurationInFrames', 'assetId',
   'fromFrame', 'startFrame', 'durationInFrames', 'props', 'track', 'trackId',
-  'filters', 'transform', 'backgroundFill', 'backgroundFillStrength', 'speed', 'playbackRate',
+  'filters', 'transform', 'posterizeFps', 'backgroundFill', 'backgroundFillStrength', 'speed', 'playbackRate',
+  'duckByTrack', 'duckDb', 'duckAttackMs', 'duckReleaseMs',
   'disabled', 'pictureDisabled',
 ] as const;
 
@@ -121,11 +127,16 @@ export function hasEffectOnlyUpdateSignals(entry: Record<string, unknown>): bool
       && entry.fadeOutSeconds === undefined
       && entry.filters === undefined
       && entry.transform === undefined
+      && entry.posterizeFps === undefined
       && entry.backgroundFill === undefined
       && entry.backgroundFillStrength === undefined
       && entry.speed === undefined
       && entry.playbackRate === undefined
       && entry.clearKeyframes === undefined
+      && entry.duckByTrack === undefined
+      && entry.duckDb === undefined
+      && entry.duckAttackMs === undefined
+      && entry.duckReleaseMs === undefined
       && entry.disabled === undefined
       && entry.pictureDisabled === undefined
     );

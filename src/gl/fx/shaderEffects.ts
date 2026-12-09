@@ -29,7 +29,9 @@ import highlightsShadowsFrag from './highlights-shadows.frag?raw';
 import clarityFrag from './clarity.frag?raw';
 import hslQualifyFrag from './hsl-qualify.frag?raw';
 import vignetteFrag from './vignette.frag?raw';
+import archivalVignetteFrag from './archival-vignette.frag?raw';
 import filmGrainFrag from './film-grain.frag?raw';
+import inkRoughenFrag from './ink-roughen.frag?raw';
 import rgbSplitFrag from './rgb-split.frag?raw';
 import glitchFrag from './glitch.frag?raw';
 import bloomFrag from './bloom.frag?raw';
@@ -45,6 +47,7 @@ import lightLeakFrag from './light-leak.frag?raw';
 import sepiaFrag from './sepia.frag?raw';
 import invertFrag from './invert.frag?raw';
 import halftoneFrag from './halftone.frag?raw';
+import halftonePrintFrag from './halftone-print.frag?raw';
 import motionBlurFrag from './motion-blur.frag?raw';
 import type { FxDef } from './uniforms';
 import type { FxPass } from '../runtime';
@@ -274,12 +277,51 @@ export const FX_EFFECTS: Record<string, FxDef> = {
   },
   'builtin:fx-film-grain': {
     id: 'builtin:fx-film-grain',
-    name: '胶片颗粒',
-    desc: '动态胶片噪点质感。动画。',
+    name: '胶片颗粒 (16mm)',
+    desc: '16mm 胶片颗粒、微闪烁与暖调质感，支持实拍与纸面/文字图层。动画。',
     frag: filmGrainFrag,
     props: [
-      { key: 'amount', label: '强度', default: 0.18, min: 0, max: 0.6, step: 0.01 },
+      { key: 'amount', label: '强度', default: 0.16, min: 0, max: 0.6, step: 0.01 },
       { key: 'size', label: '颗粒大小', default: 1.2, min: 0.5, max: 4, step: 0.1 },
+      { key: 'flicker', label: '微闪烁', default: 0.06, min: 0, max: 0.3, step: 0.01 },
+      { key: 'warmth', label: '暖调感', default: 0.08, min: 0, max: 0.5, step: 0.01 },
+    ],
+  },
+  'builtin:fx-halftone-print': {
+    id: 'builtin:fx-halftone-print',
+    name: '印刷半调网点 (45°)',
+    desc: '45° 旋转印刷半调网点叠印，模拟历史报刊与老印刷品网目质感。',
+    frag: halftonePrintFrag,
+    props: [
+      { key: 'dotSize', label: '网点间距', default: 6, min: 2, max: 24, step: 1 },
+      { key: 'angle', label: '网线角度(°)', default: 45, min: 0, max: 90, step: 1 },
+      { key: 'intensity', label: '叠印强度', default: 0.45, min: 0, max: 1, step: 0.01 },
+      { key: 'contrast', label: '反差', default: 1.2, min: 0.5, max: 2.5, step: 0.05 },
+      { key: 'inkColor', label: '油墨色', kind: 'color', default: [0.1, 0.08, 0.07], uniform: 'u_inkColor' },
+    ],
+  },
+  'builtin:fx-archival-vignette': {
+    id: 'builtin:fx-archival-vignette',
+    name: '档案胶片暗角',
+    desc: '暖暗胶片四角晕染，柔和收束视线到画面主体。',
+    frag: archivalVignetteFrag,
+    props: [
+      { key: 'amount', label: '强度', default: 0.52, min: 0, max: 1, step: 0.01 },
+      { key: 'softness', label: '柔和', default: 0.55, min: 0.1, max: 1, step: 0.01 },
+      { key: 'roundness', label: '圆度', default: 1.15, min: 0.5, max: 2, step: 0.01 },
+      { key: 'tintColor', label: '晕染色调', kind: 'color', default: [0.18, 0.1, 0.05], uniform: 'u_tintColor' },
+    ],
+  },
+  'builtin:fx-ink-roughen': {
+    id: 'builtin:fx-ink-roughen',
+    name: '印章墨迹毛边',
+    desc: '轻微不规则墨迹边缘与干墨颗粒，适合印章、粗横杠与构成主义色块。',
+    frag: inkRoughenFrag,
+    props: [
+      { key: 'amount', label: '毛边幅度', default: 0.35, min: 0, max: 1, step: 0.01 },
+      { key: 'scale', label: '颗粒频率', default: 18, min: 4, max: 60, step: 1 },
+      { key: 'dryInk', label: '干墨质感', default: 0.18, min: 0, max: 0.8, step: 0.01 },
+      { key: 'seed', label: '随机种子', default: 7, min: 1, max: 99, step: 1 },
     ],
   },
   'builtin:fx-rgb-split': {
@@ -468,6 +510,9 @@ export const FX_ORDER = [
   'builtin:fx-hsl-qualify',
   'builtin:fx-vignette',
   'builtin:fx-film-grain',
+  'builtin:fx-halftone-print',
+  'builtin:fx-archival-vignette',
+  'builtin:fx-ink-roughen',
   'builtin:fx-rgb-split',
   'builtin:fx-glitch',
   'builtin:fx-bloom',

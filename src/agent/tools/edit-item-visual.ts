@@ -83,7 +83,7 @@ export function parseTransformArg(
   error?: string;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { error: 'transform must be an object {scale?,scaleX?,scaleY?,x?,y?,rotation?,opacity?,borderRadius?,crop?|flexCrop?}' };
+    return { error: 'transform must be an object {scale?,scaleX?,scaleY?,x?,y?,rotation?,perspective?,rotateX?,rotateY?,skewX?,skewY?,opacity?,borderRadius?,crop?|flexCrop?}' };
   }
   const src = raw as Record<string, unknown>;
   const out: ClipTransform = {};
@@ -115,6 +115,23 @@ export function parseTransformArg(
     const n = finiteNum(src.rotation);
     if (n === undefined) return { error: 'transform.rotation must be a finite number (degrees)' };
     out.rotation = Math.round(n * 100) / 100;
+  }
+  if (src.perspective !== undefined) {
+    const n = finiteNum(src.perspective);
+    if (n === undefined || n < 200 || n > 4000) return { error: 'transform.perspective must be 200..4000 (px, default 1000)' };
+    out.perspective = Math.round(n * 10) / 10;
+  }
+  for (const key of ['rotateX', 'rotateY'] as const) {
+    if (src[key] === undefined) continue;
+    const n = finiteNum(src[key]);
+    if (n === undefined || n < -75 || n > 75) return { error: `transform.${key} must be -75..75 (degrees)` };
+    out[key] = Math.round(n * 100) / 100;
+  }
+  for (const key of ['skewX', 'skewY'] as const) {
+    if (src[key] === undefined) continue;
+    const n = finiteNum(src[key]);
+    if (n === undefined || n < -45 || n > 45) return { error: `transform.${key} must be -45..45 (degrees)` };
+    out[key] = Math.round(n * 100) / 100;
   }
   if (src.opacity !== undefined) {
     const n = finiteNum(src.opacity);
@@ -150,7 +167,7 @@ export function parseTransformArg(
     else out.crop = parsed.crop;
   }
   if (!Object.keys(out).length && !cropClear) {
-    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/opacity/borderRadius/blendMode/parentId/parallax/crop/flexCrop' };
+    return { error: 'transform needs at least one of scale/scaleX/scaleY/x/y/rotation/perspective/rotateX/rotateY/skewX/skewY/opacity/borderRadius/blendMode/parentId/parallax/crop/flexCrop' };
   }
   return { transform: out, cropClear };
 }

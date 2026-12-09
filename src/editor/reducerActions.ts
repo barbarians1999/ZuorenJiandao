@@ -39,10 +39,12 @@ export type Action =
   | { type: 'retime'; id: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
   | { type: 'slip'; id: string; deltaInFrames: number }
   | { type: 'setVolume'; id: string; volume: number }
+  | { type: 'setItemDucking'; id: string; patch: { duckByTrack?: TrackId | null; duckDb?: number | null; duckAttackMs?: number | null; duckReleaseMs?: number | null } }
   | { type: 'togglePicture'; ids: string[] }
   | { type: 'setItemDisabled'; id: string; disabled: boolean }
   | { type: 'setFade'; id: string; fadeInFrames?: number; fadeOutFrames?: number }
   | { type: 'setTransform'; id: string; patch: ClipTransform }
+  | { type: 'setPosterizeFps'; id: string; fps: number | null }
   | { type: 'setFilters'; id: string; patch: ClipFilters }
   | { type: 'setMask'; id: string; mask: ClipMask | null }
   | { type: 'setBackgroundFill'; id: string; enabled: boolean; strength?: number }

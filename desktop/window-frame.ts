@@ -11,7 +11,7 @@ export function desktopWindowFrameOptions(
   platform: NodeJS.Platform = process.platform,
 ): DesktopWindowFrameOptions {
   if (platform === 'darwin') return { titleBarStyle: 'hiddenInset' };
-  if (platform === 'win32') return { titleBarStyle: 'hidden', titleBarOverlay: { color: '#fffdf8', symbolColor: '#28241d', height: 52 }, autoHideMenuBar: true };
+  if (platform === 'win32') return { titleBarStyle: 'hidden', autoHideMenuBar: true };
   return {};
 }
 

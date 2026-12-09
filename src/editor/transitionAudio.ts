@@ -7,8 +7,12 @@ import { hasPotentialClipAudio } from '../../shared/timeline-media-schedule.mjs'
 
 const FRAME_EPSILON = 0.01;
 
-export function sharedAudioVolume(items: TimelineItem[], muted: boolean,
-  gainAt: (track: TimelineItem['track'], frame: number) => number): number | ((frame: number) => number) {
+export function sharedAudioVolume(
+  items: TimelineItem[],
+  muted: boolean,
+  gainAt: (track: TimelineItem['track'], frame: number) => number,
+  itemGainAt?: (item: TimelineItem, frame: number) => number,
+): number | ((frame: number) => number) {
   if (muted || items.every((item) => !hasPotentialClipAudio(item))) return 0;
   const first = items[0];
   return (frame) => {
@@ -16,7 +20,8 @@ export function sharedAudioVolume(items: TimelineItem[], muted: boolean,
     const item = items.find(candidate => timelineFrame >= candidate.startFrame && timelineFrame < candidate.startFrame + candidate.durationInFrames);
     if (!item || muted || !hasPotentialClipAudio(item)) return 0;
     const localFrame = timelineFrame - item.startFrame;
-    return volumeAtFrame(item, localFrame) * gainAt(item.track, timelineFrame)
+    const resolvedGain = itemGainAt ? itemGainAt(item, timelineFrame) : gainAt(item.track, timelineFrame);
+    return volumeAtFrame(item, localFrame) * resolvedGain
       * clipFadeFactor(localFrame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames);
   };
 }

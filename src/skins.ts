@@ -64,7 +64,7 @@ export interface SkinDef {
 }
 
 export const SKIN_FAMILIES: readonly SkinFamilyDef[] = [
-  { id: 'liquid-glass', nameZh: '液态玻璃', taglineZh: '克制石墨/银白工作台 · 悬浮通透胶囊' },
+  { id: 'liquid-glass', nameZh: '液态玻璃', taglineZh: '克制石墨/银白工作台 · 统一透明磨砂胶囊' },
   { id: 'constructivism', nameZh: '构成主义', taglineZh: '零圆角几何平面 · 朱红秩序标尺' },
   { id: 'material', nameZh: 'Material', taglineZh: '鼠尾草色阶层级 · 圆润胶囊与竖杠滑块' },
   { id: 'minimalism', nameZh: '极简主义', taglineZh: '哑光低噪画布 · 极细分隔与博朗橙点' },
@@ -191,8 +191,8 @@ const MINIMALISM_LIGHT: SkinTokens = {
 };
 
 export const SKINS: readonly SkinDef[] = [
-  { id: 'liquid-glass-dark', family: 'liquid-glass', mode: 'dark', nameZh: '液态玻璃 · 夜间', taglineZh: '深石墨工作台 · 悬浮折射玻璃胶囊', tokens: LIQUID_GLASS_DARK },
-  { id: 'liquid-glass-light', family: 'liquid-glass', mode: 'light', nameZh: '液态玻璃 · 日间', taglineZh: '银白工作台 · 通透微光胶囊', tokens: LIQUID_GLASS_LIGHT },
+  { id: 'liquid-glass-dark', family: 'liquid-glass', mode: 'dark', nameZh: '液态玻璃 · 夜间', taglineZh: '深石墨工作台 · 克制透明磨砂胶囊', tokens: LIQUID_GLASS_DARK },
+  { id: 'liquid-glass-light', family: 'liquid-glass', mode: 'light', nameZh: '液态玻璃 · 日间', taglineZh: '银白工作台 · 柔和透明磨砂胶囊', tokens: LIQUID_GLASS_LIGHT },
   { id: 'constructivism-dark', family: 'constructivism', mode: 'dark', nameZh: '构成主义 · 夜间', taglineZh: '玄黑红棱暗房 · 零圆角几何平面', tokens: CONSTRUCTIVISM_DARK },
   { id: 'constructivism-light', family: 'constructivism', mode: 'light', nameZh: '构成主义 · 日间', taglineZh: '米白纸张 · 朱红秩序标尺', tokens: CONSTRUCTIVISM_LIGHT },
   { id: 'material-dark', family: 'material', mode: 'dark', nameZh: 'Material · 夜间', taglineZh: '深林鼠尾草色阶 · 圆润胶囊推子', tokens: MATERIAL_DARK },

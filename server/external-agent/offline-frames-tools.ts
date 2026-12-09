@@ -410,6 +410,16 @@ function execOfflineBrowseLibrary(args: Args): unknown {
       items.push({ id: `builtin:tr-${tr}`, category: 'transitions', name: TRANSITION_LABELS[tr] });
     }
   }
+  if (!category || category === 'effects' || category === 'fx') {
+    for (const id of [
+      'builtin:fx-film-grain',
+      'builtin:fx-halftone-print',
+      'builtin:fx-archival-vignette',
+      'builtin:fx-ink-roughen',
+    ]) {
+      items.push({ id, category: 'effects', name: id.replace('builtin:fx-', ''), description: '内置印刷与胶片质感特效（支持实拍与非实拍视觉图层）' });
+    }
+  }
   if (!category) {
     for (const preset of PAPER_BACKGROUND_PRESETS) {
       items.push({ id: `paper:${preset.id}`, category: 'papers', name: preset.label, description: '径向渐变 + 细腻纸张颗粒背景板' });

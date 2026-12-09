@@ -1,5 +1,6 @@
 import type { Tpl } from '../types';
 import { EXPLAINER_CHART_TEMPLATES } from './explainerChartTemplates';
+import { EXPLAINER_MAP_ROUTE_TEMPLATE } from './explainerMapRouteTemplate';
 import { EXPLAINER_TABLE_TEMPLATE } from './explainerTableTemplate';
 import {
   EXPLAINER_CARD_STYLE_OPTIONS,
@@ -1460,5 +1461,6 @@ export const EXPLAINER_TEMPLATES: Tpl[] = [
     code: STRIKE_REFUTE_CODE,
   },
   EXPLAINER_TABLE_TEMPLATE,
+  EXPLAINER_MAP_ROUTE_TEMPLATE,
   ...EXPLAINER_CHART_TEMPLATES,
 ];

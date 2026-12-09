@@ -1,6 +1,6 @@
 # 左人剪刀内置能力与精确参数手册
 
-本文档汇总左人剪刀（ZuorenJiandao）纯软件层面的坐标系换算、内置纸纹背景、图文/特效/遮罩/摄像机属性、原生字幕、局部模糊、转场以及 **9 款内置科普动效套件** 的参数规范与实测防踩坑要点。
+本文档汇总左人剪刀（ZuorenJiandao）纯软件层面的坐标系换算、内置纸纹背景、2.5D 透视与滤镜关键帧、抽帧降频、全图层质感特效、图文/遮罩/摄像机/音轨侧链闪避、原生字幕、局部模糊、转场以及 **10 款内置科普动效套件** 的参数规范与实测防踩坑要点。
 
 ---
 
@@ -15,7 +15,7 @@
 | `"middle-left"` | 左中参考点 `(5%, 50%)` | `x = tx - 5.0`，`y = ty - 50.0` |
 
 - **矢量图形（`type: "shape"`）**：使用 **`0..1` 归一化画布坐标**（非百分比），即 `x1 = px / 1920`，`y1 = py / 1080`；矩形与拓扑连接器使用 `x/y/width/height`。
-- **矢量图形类型（`shapeKind`）**：支持 `line`、`rect`、`arrow`，以及拓扑连接器 `converge-arrows`（多对一汇聚箭头）、`diverge-arrows`（一对多发散箭头）、`bracket-arrow`（括弧合并箭头）；拓扑连接器支持 `direction`（`"right" | "left" | "up" | "down"`）、`branchCount`（`2..6`）、`branchStyle`（`"curved" | "elbow"`），所有矢量图形均支持 `drawDurationSec`（沿路径生长动画时长）与 `drawStartSec`。
+- **矢量图形类型（`shapeKind`）**：支持 `line`、`rect`、`arrow`、`path`（自由多点路径），以及拓扑连接器 `converge-arrows`（多对一汇聚箭头）、`diverge-arrows`（一对多发散箭头）、`bracket-arrow`（括弧合并箭头）；`shapeKind: "path"` 支持 `pathPoints`（`[[x,y], ...]`，`0..1` 归一化坐标）、`pathSmooth`（平滑 Catmull-Rom 样条）、`showEndArrow` 与 `showHeadDot`（推进高亮光点）；拓扑连接器支持 `direction`（`"right" | "left" | "up" | "down"`）、`branchCount`（`2..6`）、`branchStyle`（`"curved" | "elbow"`），所有矢量图形均支持 `drawDurationSec`（沿路径生长动画时长）与 `drawStartSec`。
 - **`shape` 的 `fillOpacity`**：为 **`0..100` 百分比整数**（传入 `1` 会变成仅 1% 不透明度的空心效果；实心填充请传 `100`）。
 
 ---
@@ -42,7 +42,14 @@
 - **单边渐隐（半身立绘融合）**：`singleSideFade: 0..80`（渐隐占边长百分比，如 `28`）、`fadeSide: "top" | "bottom" | "left" | "right"`。
 - **通用图层立体描边与投影**：`layerShadowEnabled` / `layerShadowColor` / `layerShadowOpacity` / `layerShadowBlur` / `layerShadowOffsetX` / `layerShadowOffsetY`；`layerOutlineEnabled`、`layerOutlineStyle: "solid" | "torn-paper"`、`layerOutlineColor`、`layerOutlineWidth`、`layerOutlineOpacity`；混合模式 `transform.blendMode`（`normal` / `multiply` / `screen` / `overlay` 等）。
 
-### 3.2 任意遮罩与关键帧缓动
+### 3.2 2.5D 透视/斜切、滤镜关键帧、抽帧降频与遮罩
+- **2.5D 透视与斜切（`transform` 及 `keyframes`）**：支持 `perspective`（`200..4000`，默认 `1000`）、`rotateX` / `rotateY`（`-75..75` 度）与 `skewX` / `skewY`（`-45..45` 度），可随时间设关键帧；数值保持默认时自动退回 2D 零开销渲染路径。
+- **滤镜关键帧（`keyframes` / `filters`）**：支持 `brightness`（`0..2`）、`contrast`（`0..2`）、`saturate`（`0..2`）、`blur`（`0..30` px）作为 `keyframes` 属性做随时间渐变，并兼容静态 `filters`。
+- **图层抽帧降频（`posterizeFps`）**：在任意视觉片段上设置 `posterizeFps`（`1..30`，例如 `12` / `8` / `6`；传 `null` 或 `0` 关闭），仅将图层自身的位移动画/描边/动效采样步进量化为低帧率胶片顿挫感，而外层 2.5D 虚拟摄像机仍保持满帧平滑推拉。
+- **全视觉图层印刷与胶片质感特效（`builtin:fx-*`）**：
+  - `builtin:fx-film-grain` 新增 `flicker`（老电影亮度微闪）与 `warmth`（胶片暖黄偏移）参数；
+  - 新增 `builtin:fx-halftone-print`（报纸印刷网点）、`builtin:fx-archival-vignette`（暗角焦黄边框）与 `builtin:fx-ink-roughen`（油墨粗糙毛边）；
+  - 以上 4 款质感特效除作用于 `video`/`image`（WebGL 着色器）外，还支持直接挂载到 `text`/`solid`/`svg`/`gif`/`motion-graphic`/`sequence` 等非视频静态/矢量图层。
 - **遮罩 `mask`**：支持 `"rectangle"`、`"ellipse"`、`"circle"`、`"polygon"`（`points`、`cornerRadius`）与 `"image"`（`maskSrc` / `maskAssetId` / `maskChannel`），配合 `feather` 与 `invert`，以及 `maskX` / `maskY` / `maskWidth` / `maskHeight` / `maskFeather` 关键帧动画。
 - **关键帧缓动**：`expoOut`、`cubicOut`、`springOut`、`easeInOut`、`cubicIn`、`quartInOut` 或自定义贝塞尔数组 `[x1, y1, x2, y2]`。
 
@@ -55,9 +62,11 @@
   - 支持入场动画：`entrance: "baseline-up" | "stagger-up" | "word-stagger" | "highlighter"`，以及预设 `"highlighter-mark"`（配合 `highlightAnimated`、`highlightStartSec`、`highlightDurationSec`）。
   - 支持 **逐行基线红底杠自动贴合**：设置 `underlineMode: "per-line-baseline"`，自动按真实行框在每行文字正下方贴合绘制底杠（永不划穿字体），可调 `underlineColor`（默认 `#a62121`）、`underlineThickness`、`underlineOffsetPx`（默认 `5` px）、`underlineLineTimesSec`（每行依次向右划出时间戳）与 `underlineDurationSec`。
 
-### 3.4 2.5D 虚拟摄像机（`type: "camera"`）
-- 放置 `type: "camera"` 片段并指定 `cameraPreset`（`gallery-pan` / `slow-push` / `slow-pull` / `pan-left` / `pan-right` / `static`）与 `cameraScope`（`all-below` / `bound`）。
-- 子图层通过 `transform.parentId` 绑定，并设置 `transform.parallax`（`0` 固定 HUD、`0.8` 远景、`1.0` 中景、`1.2` 前景）产生景深视差。
+### 3.4 2.5D 虚拟摄像机（`type: "camera"`）与音频侧链闪避
+- **2.5D 虚拟摄像机**：放置 `type: "camera"` 片段并指定 `cameraPreset`（`gallery-pan` / `slow-push` / `slow-pull` / `pan-left` / `pan-right` / `static`）与 `cameraScope`（`all-below` / `bound`）。子图层通过 `transform.parentId` 绑定，并设置 `transform.parallax`（`0` 固定 HUD、`0.8` 远景、`1.0` 中景、`1.2` 前景）产生景深视差。
+- **轨道 / 片段音频自动闪避（Sidechain Ducking）**：
+  - 在 `edit_track` 的 `audioRouting` 或 `audio`/`video` 片段中设置 `duckByTrack`（如 `"A1"`）、`duckDepthDb`/`duckDb`（默认 `-10` dB，范围 `-60..0`）、`duckAttackMs`（默认 `120` ms，范围 `10..2000`）与 `duckReleaseMs`（默认 `350` ms，范围 `20..4000`）；
+  - 当触发轨具备词级时间戳（`transcript`）时，仅在真实发音句段与大于 `280ms` 的停顿间隙之间平滑压低与回升；无词级时间戳时按片段时段做包络渐变。
 
 ---
 
@@ -95,7 +104,7 @@
 
 ---
 
-## 5. 9 款内置参数化科普动效套件（`explainer-kits`）
+## 5. 10 款内置参数化科普动效套件（`explainer-kits`）
 
 通过 `edit_item` 添加 `type: "motion-graphic"`、`assetId: "library:motion-graphic:<组件ID>"`，并用 `update_item_props` 调整属性（居中缩放放置时传入 `posY: 50` 即可精确对齐到 `transform.x/y` 指定中心点）：
 
@@ -110,3 +119,4 @@
 | **金句逐句点亮卡片** | `zuoren-explainer-quote-card` | `quoteLines`（换行分句，行首 `*` 高亮、`~` 划掉）, `lineTimesSec`, `lineFrames`, `highlightLines`, `strikeLines`, `sourceText`, `dimOpacity`, `fontSize`, `themePreset`, `visualStyle`, `fontFamily`, `cardBgColor`, `cardBgOpacity`, `inkColor`, `accentColor` |
 | **动态划线批驳卡片** | `zuoren-explainer-strike-refute` | `claimText`, `correctionText`, `strikeStartSec`, `strikeDurationSec`, `strikeStartFrame`, `strikeDurationFrames`, `fontSize`, `themePreset`, `visualStyle`, `fontFamily`, `textColor`, `strikeColor`, `strikeThickness`, `cardBgColor`, `cardBgOpacity` |
 | **档案对照表** | `zuoren-explainer-table` | `tableTitle`, `headersText`（`\|` 分隔，前缀 `*` 高亮整列）, `rowsText`（每行一条，`\|` 分隔列，支持 `\n` 格内换行，`*` 高亮整行或重点格）, `colWeights`, `rowTimesSec`, `rowFrames`, `rowAnimDurationSec`, `fontScale`（`0.7..1.8`）, `titleFontSize`, `footnote`, `themePreset`（`crimson-archive`/`warm-paper`/`blueprint-blue`/`dark-charcoal` 等）, `visualStyle`, `fontFamily`, `posY`, `cardScale`, `cardBgOpacity`, `cardBgColor`, `inkColor`, `accentColor` |
+| **历史路线地图** | `zuoren-explainer-map-route` | `title`, `subtitle`, `mapImageSrc`, `mapBgOpacity`（`0..100`）, `showGridOverlay`, `routesText`（每行 `"点名(x%,y%) -> 点名(x%,y%) \| 起点秒 \| 时长秒 \| 颜色 \| solid/dashed"`）, `zonesText`（`"区域名(cx%,cy%,rx%,ry?) \| 起点秒 \| 颜色"`）, `curveStyle`（`smooth`/`straight`）, `strokeWidth`, `showHeadGlow`, `showWaypoints`, `fontScale`, `themePreset`, `visualStyle`, `fontFamily`, `cardBgColor`, `inkColor`, `accentColor` |

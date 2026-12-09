@@ -1,4 +1,5 @@
 import type { ClipBlendMode, TimelineItem } from './types';
+import { hasActiveUniversalTextureFx } from './universalTextureFx';
 
 export const CLIP_BLEND_MODES: ReadonlyArray<{ id: ClipBlendMode; label: string }> = [
   { id: 'normal', label: '正常' },
@@ -176,9 +177,11 @@ export function resolveLayerStyling(
   };
 }
 
-export function hasActiveLayerEffects(item: Pick<TimelineItem, 'props' | 'mask'>): boolean {
+export function hasActiveLayerEffects(
+  item: Pick<TimelineItem, 'props' | 'mask'> & Partial<Pick<TimelineItem, 'kind' | 'effects'>>,
+): boolean {
   const s = resolveLayerStyling(item);
-  return s.shadow.enabled || s.outline.enabled;
+  return s.shadow.enabled || s.outline.enabled || hasActiveUniversalTextureFx(item);
 }
 
 export function validateLayerStylingProps(props: Record<string, unknown>): string | null {

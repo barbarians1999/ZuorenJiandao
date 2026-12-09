@@ -1,6 +1,7 @@
 export { EFFECT_TOOL_SCHEMAS, EFFECT_TOOL_NAMES } from './schemas/effect-tools';
 import type { AgentContext } from '../context';
 import type { ClipEffect, ClipEffectValue, TimelineItem } from '../../editor/types';
+import { isUniversalTextureFxEligibleItem, isUniversalTextureFxId } from '../../editor/universalTextureFx';
 import { ALL_FX, serializableDefsFor } from '../../gl/fx/effects';
 const FX_EFFECTS = ALL_FX;
 const FX_IDS = Object.keys(ALL_FX);
@@ -50,16 +51,20 @@ export async function execEffectTool(name: string, args: Args, ctx: AgentContext
   if (String(args.action) === 'list') return { effects: catalog() };
 
   const state = ctx.getState();
-  const visual = state.items.filter((it) => it.kind === 'video' || it.kind === 'image');
+  const visual = state.items.filter((it) => isUniversalTextureFxEligibleItem(it));
   const it = findItem(visual, args.targetItemId);
   if (!it) {
-    return { error: `no video/image clip ${args.targetItemId ?? '(missing targetItemId)'}`, available: visual.map((x) => ({ itemId: x.id, kind: x.kind, name: x.name })) };
+    return { error: `no visual clip ${args.targetItemId ?? '(missing targetItemId)'}`, available: visual.map((x) => ({ itemId: x.id, kind: x.kind, name: x.name })) };
   }
+  const isRaster = it.kind === 'video' || it.kind === 'image';
 
   switch (String(args.action)) {
     case 'add': {
       const assetId = String(args.assetId ?? '');
       if (!(assetId in FX_EFFECTS)) return { error: `unknown effect ${assetId}`, available: FX_IDS };
+      if (!isRaster && !isUniversalTextureFxId(assetId)) {
+        return { error: `effect ${assetId} requires a video or image clip (non-raster clips support builtin:fx-film-grain, builtin:fx-halftone-print, builtin:fx-archival-vignette, builtin:fx-ink-roughen)` };
+      }
       const effect: ClipEffect = { id: `fx_${crypto.randomUUID()}`, assetId, overrides: cleanOverrides(args.propertyOverrides) };
       const nextEffects = [...(it.effects ?? []), effect];
       ctx.commands.setItemEffects(it.id, nextEffects, serializableDefsFor([effect]));

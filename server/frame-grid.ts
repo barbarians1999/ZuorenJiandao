@@ -140,7 +140,7 @@ async function stampWithDrawtext(
     '-i', input,
     '-filter_complex',
     [
-      `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg]`,
+      `color=c=black:s=${cellWidth}x${cellH}:d=1:r=1,trim=end_frame=1,format=rgb24[bg]`,
       `[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg]`,
       `[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,drawtext=text='${text}':x=8:y=8:fontsize=${fs}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4${fontOpt},format=yuvj420p`,
     ].join(';'),
@@ -166,7 +166,7 @@ async function stampWithPil(
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
     '-i', input,
     '-filter_complex',
-    `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
+    `color=c=black:s=${cellWidth}x${cellH}:d=1:r=1,trim=end_frame=1,format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
     '-pix_fmt', 'yuvj420p',
     '-frames:v', '1',
     '-update', '1',
@@ -251,7 +251,7 @@ async function prepareCell(
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
     '-i', rawPath,
     '-filter_complex',
-    `color=c=black:s=${cellWidth}x${cellH},format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
+    `color=c=black:s=${cellWidth}x${cellH}:d=1:r=1,trim=end_frame=1,format=rgb24[bg];[0:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p`,
     '-pix_fmt', 'yuvj420p',
     '-frames:v', '1',
     '-update', '1',
@@ -294,7 +294,7 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
       const blank = join(dir, `blank-${prepared.length}.jpg`);
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-f', 'lavfi', '-i', `color=c=black:s=${cellWidth}x${cellH},format=yuvj420p`,
+        '-f', 'lavfi', '-i', `color=c=black:s=${cellWidth}x${cellH}:d=1:r=1,trim=end_frame=1,format=yuvj420p`,
         '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',
@@ -305,24 +305,11 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
     }
 
     const sheet = join(dir, 'sheet.jpg');
-    for (let i = 0; i < prepared.length; i += 1) {
-      const s = join(dir, `seq-${String(i).padStart(3, '0')}.jpg`);
-      // cells already sized; normalize pixel format to yuvj420p so tile never resets mid-sequence
-      await run(ffmpegBin(), [
-        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-i', prepared[i]!,
-        '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p`,
-        '-pix_fmt', 'yuvj420p',
-        '-frames:v', '1',
-        '-update', '1',
-        '-q:v', String(quality),
-        s,
-      ]);
-    }
     if (prepared.length === 1) {
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-i', join(dir, 'seq-000.jpg'),
+        '-i', prepared[0]!,
+        '-vf', `scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p`,
         '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',
@@ -330,11 +317,23 @@ export async function tileContactSheet(cells: GridCell[], opts: TileOptions = {}
         sheet,
       ]);
     } else {
+      const inputs: string[] = [];
+      const norms: string[] = [];
+      const stackInputs: string[] = [];
+      const layoutCoords: string[] = [];
+      for (let i = 0; i < prepared.length; i += 1) {
+        inputs.push('-i', prepared[i]!);
+        norms.push(`[${i}:v]scale=w=${cellWidth}:h=${cellH}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${cellWidth}:${cellH}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24,setsar=1[c${i}]`);
+        stackInputs.push(`[c${i}]`);
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        layoutCoords.push(`${col * cellWidth}_${row * cellH}`);
+      }
+      const filterComplex = `${norms.join(';')};${stackInputs.join('')}xstack=inputs=${prepared.length}:layout=${layoutCoords.join('|')}:fill=black,format=yuvj420p`;
       await run(ffmpegBin(), [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-        '-framerate', '1',
-        '-i', join(dir, 'seq-%03d.jpg'),
-        '-vf', `tile=${cols}x${rows},format=yuvj420p`,
+        ...inputs,
+        '-filter_complex', filterComplex,
         '-pix_fmt', 'yuvj420p',
         '-frames:v', '1',
         '-update', '1',

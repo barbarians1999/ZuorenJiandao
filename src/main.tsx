@@ -7,8 +7,6 @@ import { TooltipHost } from './ui/TooltipHost';
 import { loadProjectFonts } from './fonts/googleFonts';
 import { hydratePlugins } from './plugins/store';
 import { initSkins } from './skins';
-import { initLiquidGlassEngine } from './liquidGlassEngine';
-import { initLiquidGlassMotion } from './glass';
 import { ensureLocaleDict, getLocale } from './i18n/locale';
 import './skin-themes.css';
 
@@ -17,8 +15,6 @@ const localeReady = ensureLocaleDict(getLocale());
 
 // Inject skin variables and apply persistent skin before rendering to avoid flashing the default color in the first frame.
 initSkins();
-initLiquidGlassEngine();
-initLiquidGlassMotion();
 
 // Register local font faces; TimelineComposition loads used Google faces on demand.
 loadProjectFonts();

@@ -96,6 +96,8 @@ export interface Keyframe {
 
 /** keyframable properties (PRD §4.5: Position/scale/transparency/rotation can be K frames; volume is the audio/video volume envelope) */
 export type KeyframeProp = 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY' | 'rotation' | 'opacity' | 'borderRadius'
+  | 'perspective' | 'rotateX' | 'rotateY' | 'skewX' | 'skewY'
+  | 'brightness' | 'contrast' | 'saturate' | 'blur'
   | 'maskX' | 'maskY' | 'maskWidth' | 'maskHeight' | 'maskFeather' | 'volume';
 /** per-prop sparse keyframe curves on an item (sorted by frame — reducer invariant) */
 export type ItemKeyframes = Partial<Record<KeyframeProp, Keyframe[]>>;
@@ -163,6 +165,16 @@ export interface ClipTransform {
   y?: number;
   /** rotation in degrees */
   rotation?: number;
+  /** 2.5D CSS perspective depth in px (200..4000, default 1000) */
+  perspective?: number;
+  /** 2.5D pitch tilt around X axis in degrees (-75..75) */
+  rotateX?: number;
+  /** 2.5D yaw tilt around Y axis in degrees (-75..75) */
+  rotateY?: number;
+  /** 2.5D horizontal skew in degrees (-45..45) */
+  skewX?: number;
+  /** 2.5D vertical skew in degrees (-45..45) */
+  skewY?: number;
   /** static layer opacity (0..1); keyframed opacity overrides this value */
   opacity?: number;
   /** clipped layer corner radius in composition pixels */
@@ -240,6 +252,14 @@ export interface TimelineItem extends TranscriptCarrier {
   multicamAngleId?: string;
   /** 0..1 playback volume (default 1) — audio + video */
   volume?: number;
+  /** Sidechain ducking trigger track (e.g. "A1") for smooth auto-ducking during speech. */
+  duckByTrack?: TrackId;
+  /** Sidechain ducking attenuation depth in dB (-60..0, default -10). */
+  duckDb?: number;
+  /** Sidechain attack time in ms (10..2000, default 120). */
+  duckAttackMs?: number;
+  /** Sidechain release time in ms (20..4000, default 350). */
+  duckReleaseMs?: number;
   /** The source audio has been placed on a separate timeline clip. */
   audioDetached?: boolean;
   /** source in-point (frames) for video/audio trimming or a nested sequence source window */
@@ -250,6 +270,8 @@ export interface TimelineItem extends TranscriptCarrier {
   fadeOutFrames?: number;
   /** static transform for visual clips (scale/transform: scale, position, rotate) */
   transform?: ClipTransform;
+  /** Optional layer-local posterize frame rate (e.g. 12 or 8 fps) for stepped collage motion. */
+  posterizeFps?: number;
   /** generic transform keyframes (PRD §4.5 Pen tool): per-prop curves in item-local
    * edit frames. A keyframed prop overrides its static transform value; opacity
    * multiplies onto fades. Visual clips only. */

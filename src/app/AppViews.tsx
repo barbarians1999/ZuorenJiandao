@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Dashboard } from '../components/Dashboard';
 import type { ProjectDoc } from '../editor/types';
 import { useT } from '../i18n/locale';
@@ -156,9 +156,10 @@ export function DashboardRoute({
   refresh,
 }: {
   projects: ProjectMeta[];
-  refresh: () => Promise<void>;
+  refresh: (options?: { force?: boolean }) => Promise<void>;
 }) {
   const actions = useDashboardActions(refresh);
+  const handleManualRefresh = useCallback(() => refresh({ force: true }), [refresh]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const hasProjects = projects.length > 0;
@@ -223,5 +224,5 @@ export function DashboardRoute({
       controller.abort();
     };
   }, []);
-  return <Dashboard projects={projects} {...actions} />;
+  return <Dashboard projects={projects} {...actions} onRefresh={handleManualRefresh} />;
 }

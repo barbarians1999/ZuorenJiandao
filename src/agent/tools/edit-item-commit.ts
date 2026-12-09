@@ -195,8 +195,19 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   if (plan.transform && typeof plan.transform === 'object') {
     ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
   }
+  if (typeof plan.posterizeFps === 'number') {
+    ctx.commands.setItemPosterizeFps(itemId, plan.posterizeFps);
+  }
   if (plan.mask && typeof plan.mask === 'object') {
     ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+  }
+  if ('duckByTrack' in plan || 'duckDb' in plan || 'duckAttackMs' in plan || 'duckReleaseMs' in plan) {
+    ctx.commands.setItemDucking(itemId, {
+      ...('duckByTrack' in plan ? { duckByTrack: plan.duckByTrack as string | null } : {}),
+      ...('duckDb' in plan ? { duckDb: plan.duckDb as number | null } : {}),
+      ...('duckAttackMs' in plan ? { duckAttackMs: plan.duckAttackMs as number | null } : {}),
+      ...('duckReleaseMs' in plan ? { duckReleaseMs: plan.duckReleaseMs as number | null } : {}),
+    });
   }
   const placedItem = ctx.getState().items.find((i) => i.id === itemId);
   return {
@@ -235,8 +246,19 @@ function commitTextPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): OpR
   if (plan.transform && typeof plan.transform === 'object') {
     ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
   }
+  if (typeof plan.posterizeFps === 'number') {
+    ctx.commands.setItemPosterizeFps(itemId, plan.posterizeFps);
+  }
   if (plan.mask && typeof plan.mask === 'object') {
     ctx.commands.setItemMask(itemId, plan.mask as ClipMask);
+  }
+  if ('duckByTrack' in plan || 'duckDb' in plan || 'duckAttackMs' in plan || 'duckReleaseMs' in plan) {
+    ctx.commands.setItemDucking(itemId, {
+      ...('duckByTrack' in plan ? { duckByTrack: plan.duckByTrack as string | null } : {}),
+      ...('duckDb' in plan ? { duckDb: plan.duckDb as number | null } : {}),
+      ...('duckAttackMs' in plan ? { duckAttackMs: plan.duckAttackMs as number | null } : {}),
+      ...('duckReleaseMs' in plan ? { duckReleaseMs: plan.duckReleaseMs as number | null } : {}),
+    });
   }
   const placedTrack = ctx.getState().items.find((i) => i.id === itemId)?.track ?? plan.track;
   return {
@@ -270,6 +292,9 @@ function commitSolidPlan(ctx: AgentContext, plan: OpResult, ripple: boolean): Op
   });
   if (plan.transform && typeof plan.transform === 'object') {
     ctx.commands.setItemTransform(itemId, plan.transform as ClipTransform);
+  }
+  if (typeof plan.posterizeFps === 'number') {
+    ctx.commands.setItemPosterizeFps(itemId, plan.posterizeFps);
   }
   if (plan.keyframes && typeof plan.keyframes === 'object') {
     for (const [prop, entries] of Object.entries(plan.keyframes as Record<string, Array<{ frame: number; value: number; easing?: TimelineItem['keyframes'] extends Record<string, Array<infer K>> ? K extends { easing?: infer E } ? E : never : never }>>)) {

@@ -132,6 +132,15 @@ export const PreviewPanel = memo(function PreviewPanel({
     [project, state, timelineId],
   );
   const preview = usePreviewProjectDoc(renderProject, timelineId, { playing, priorityFrame: proxyPriorityFrame });
+  const previewSourceNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const item of state.items) {
+      if (item.kind === 'video' && item.src && !names.has(item.src)) {
+        names.set(item.src, item.name);
+      }
+    }
+    return names;
+  }, [state.items]);
   const duration = preview.plan.durationInFrames;
   const [hiddenCaptionKeys, setHiddenCaptionKeys] = useState<Record<string, string | null>>({});
   const selectedPreviewTargetId = useMemo(
@@ -493,7 +502,7 @@ export const PreviewPanel = memo(function PreviewPanel({
           onAdd={onAddPreviewAsset}
         />
       )}
-      {!previewAsset && <PreviewProxyStatus proxies={preview.proxies} />}
+      {!previewAsset && <PreviewProxyStatus proxies={preview.proxies} sourceNames={previewSourceNames} />}
       <div className="cc-preview-stage-row" style={previewAsset ? { display: 'none' } : undefined}>
       <div ref={stageRef} className="cc-preview-stage"
         style={previewAsset ? { display: 'none' } : undefined}
@@ -526,7 +535,7 @@ export const PreviewPanel = memo(function PreviewPanel({
               const urls = [src, proxy.status === 'ready' ? proxy.previewSrc : ''].filter(Boolean);
               return urls.some((url) => new URL(url, window.location.href).href.split('#')[0] === failedBase);
             });
-            if (source) preview.requestFallback(source.src);
+            if (source) preview.requestFallback(source.src, 'media-error');
           }}>
             <PreviewPlaybackRateContext.Provider value={playbackRate}>
               <LiveItemTransformContext.Provider value={liveTransformStore}>

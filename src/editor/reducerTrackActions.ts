@@ -142,10 +142,20 @@ export function applyTrackAction(
         else if (audioRouting.duckDepthDb !== undefined) nextRouting.duckDepthDb = audioRouting.duckDepthDb;
         if (audioRouting.gainDb === null) delete nextRouting.gainDb;
         else if (audioRouting.gainDb !== undefined) nextRouting.gainDb = audioRouting.gainDb;
+        if (audioRouting.duckByTrack === null || audioRouting.duckByTrack === '') delete nextRouting.duckByTrack;
+        else if (audioRouting.duckByTrack !== undefined) nextRouting.duckByTrack = audioRouting.duckByTrack;
+        if (audioRouting.duckAttackMs === null) delete nextRouting.duckAttackMs;
+        else if (audioRouting.duckAttackMs !== undefined) nextRouting.duckAttackMs = audioRouting.duckAttackMs;
+        if (audioRouting.duckReleaseMs === null) delete nextRouting.duckReleaseMs;
+        else if (audioRouting.duckReleaseMs !== undefined) nextRouting.duckReleaseMs = audioRouting.duckReleaseMs;
         if (Object.keys(nextRouting).length === 0) delete next.audioRouting;
         else next.audioRouting = nextRouting;
       }
-      if (next.role !== 'follower' && next.audioRouting) delete next.audioRouting.duckDepthDb;
+      if (next.role !== 'follower' && !next.audioRouting?.duckByTrack && next.audioRouting) {
+        delete next.audioRouting.duckDepthDb;
+        delete next.audioRouting.duckAttackMs;
+        delete next.audioRouting.duckReleaseMs;
+      }
       if (isCaption) {
         delete next.hidden;
         delete next.muted;

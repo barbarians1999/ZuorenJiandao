@@ -2,7 +2,12 @@ import { useEffect, useId, type KeyboardEvent } from 'react';
 import type { PropSpec } from '../../types';
 import type { TimelineItem } from '../../editor/types';
 import { backgroundFillStrengthOf } from '../../editor/backgroundFill';
-import { KEYFRAME_PROPS, getKeyframePropertyDefinition } from '../../editor/keyframeRegistry';
+import {
+  FILTER_KEYFRAME_PROPS,
+  KEYFRAME_PROPS,
+  getKeyframePropertyDefinition,
+  isFilterKeyframeProp,
+} from '../../editor/keyframeRegistry';
 import { inspectorMixedValue } from '../../editor/inspectorBatch';
 import { useT } from '../../i18n/locale';
 import { hasFlexCrop, type FlexCropEdge } from '../../editor/flexCrop';
@@ -99,7 +104,7 @@ export function InspectorContent(props: InspectorContentProps) {
     animation: selection.every((entry) => entry.kind !== 'audio' && entry.kind !== 'mosaic' && entry.kind === item.kind),
     speed: !!panel.onItemSpeedChange && selection.every((entry) => ['audio', 'video', 'sequence'].includes(entry.kind)),
     mask: selection.every((entry) => entry.kind !== 'audio' && entry.kind !== 'mosaic'),
-    effects: selection.every((entry) => entry.kind === 'video' || entry.kind === 'image'),
+    effects: selection.every((entry) => entry.kind !== 'audio' && entry.kind !== 'mosaic'),
     mosaic: selection.length === 1 && selection[0]?.kind === 'mosaic' && !!panel.onCompositionMosaicChange,
   };
   const activeAvailable = available[activeTab];
@@ -175,7 +180,9 @@ function InspectorTabContent(props: InspectorContentProps) {
 function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps) {
   const t = useT();
   const isCamera = isVirtualCameraItem(item) && panel.selectedItems.every((entry) => isVirtualCameraItem(entry));
-  const transformProps = KEYFRAME_PROPS.filter((prop) => !prop.startsWith('mask') && prop !== 'volume'
+  const transformProps = KEYFRAME_PROPS.filter((prop) => !prop.startsWith('mask')
+    && prop !== 'volume'
+    && !isFilterKeyframeProp(prop)
     && (item.kind !== 'mosaic' || ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'opacity'].includes(prop))
     && getKeyframePropertyDefinition(prop).supports(item));
   const cropActive = item.kind !== 'mosaic' && panel.selectedItems.some((entry) => hasFlexCrop(entry.transform?.crop));
@@ -247,8 +254,10 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
           <LayerAppearanceControl
             item={item}
             blendMixed={isMixed(panel, (entry) => entry.transform?.blendMode ?? 'normal')}
+            posterizeMixed={isMixed(panel, (entry) => entry.posterizeFps ?? 0)}
             propMixed={(key) => isMixed(panel, (entry) => entry.props?.[key])}
             onTransformChange={panel.onItemTransformChange}
+            onPosterizeFpsChange={panel.onItemPosterizeFpsChange}
             onPropChange={panel.onItemPropChange}
           />
           <CameraBindingControl
@@ -264,13 +273,15 @@ function BasicTab({ panel, item, schema, playheadLocal }: InspectorContentProps)
   );
 }
 
-function VideoTab({ panel, item }: InspectorContentProps) {
+function VideoTab({ panel, item, playheadLocal }: InspectorContentProps) {
   const t = useT();
   const filters = item.filters;
+  const hasFilterKeyframes = FILTER_KEYFRAME_PROPS.some((prop) => !!item.keyframes?.[prop]?.length);
   const resetDisabled = Math.abs((filters?.brightness ?? 1) - 1) < 1e-6
     && Math.abs((filters?.contrast ?? 1) - 1) < 1e-6
     && Math.abs((filters?.saturate ?? 1) - 1) < 1e-6
-    && (filters?.blur ?? 0) === 0;
+    && (filters?.blur ?? 0) === 0
+    && !hasFilterKeyframes;
   return (
     <>
       {panel.backgroundFillAvailable && panel.onItemBackgroundFillChange && (
@@ -286,13 +297,18 @@ function VideoTab({ panel, item }: InspectorContentProps) {
           />
         </>
       )}
-      <SectionLabel onReset={() => panel.onItemFiltersChange({ brightness: 1, contrast: 1, saturate: 1, blur: 0 })} resetDisabled={resetDisabled && !isMixed(panel, (entry) => entry.filters)}>{t('滤镜')}</SectionLabel>
+      <SectionLabel onReset={() => panel.onResetItemKeyframes(FILTER_KEYFRAME_PROPS)} resetDisabled={resetDisabled && !isMixed(panel, (entry) => entry.filters) && !FILTER_KEYFRAME_PROPS.some((prop) => isMixed(panel, (entry) => entry.keyframes?.[prop]))}>{t('滤镜')}</SectionLabel>
       <FilterControl item={item} mixed={{
-        brightness: isMixed(panel, (entry) => entry.filters?.brightness ?? 1),
-        contrast: isMixed(panel, (entry) => entry.filters?.contrast ?? 1),
-        saturate: isMixed(panel, (entry) => entry.filters?.saturate ?? 1),
-        blur: isMixed(panel, (entry) => entry.filters?.blur ?? 0),
-      }} onChange={panel.onItemFiltersChange} autoGrade={panel.autoGrade} />
+        brightness: isMixed(panel, (entry) => entry.keyframes?.brightness ?? entry.filters?.brightness ?? 1),
+        contrast: isMixed(panel, (entry) => entry.keyframes?.contrast ?? entry.filters?.contrast ?? 1),
+        saturate: isMixed(panel, (entry) => entry.keyframes?.saturate ?? entry.filters?.saturate ?? 1),
+        blur: isMixed(panel, (entry) => entry.keyframes?.blur ?? entry.filters?.blur ?? 0),
+      }} onChange={panel.onItemFiltersChange} onResetKeyframes={panel.onResetItemKeyframes} kf={{
+        ...playheadLocal,
+        set: panel.onSetItemKeyframe,
+        remove: panel.onRemoveItemKeyframe,
+        seekLocal: (frame) => panel.onSeek(item.startFrame + frame),
+      }} autoGrade={panel.autoGrade} />
     </>
   );
 }
@@ -323,23 +339,28 @@ function MaskTab({ panel, item, playheadLocal }: InspectorContentProps) {
 function EffectsTab({ panel, item, playheadLocal }: InspectorContentProps) {
   const t = useT();
   if (panel.selectedItems.length !== 1) {
-    return <p className="cc-region-note">{t('特效与马赛克请只选中一个视频或图片片段。')}</p>;
+    return <p className="cc-region-note">{t('特效与马赛克请只选中一个视觉片段。')}</p>;
   }
+  const isRaster = item.kind === 'video' || item.kind === 'image';
   const effectStatus = panel.selectedPreviewStatuses?.find((status) => status.kind === 'effect' && status.targetId === item.id);
   return <>
-    <SectionLabel>{t('马赛克')}</SectionLabel>
-    {hasPrivacyMosaic(item) && <PreviewFidelityStatus protectedSource status={effectStatus} />}
-    <MosaicControl
-      item={item}
-      localFrame={playheadLocal.localFrame}
-      fit={panel.fit ?? 'contain'}
-      canvasWidth={panel.canvasWidth}
-      canvasHeight={panel.canvasHeight}
-      selectedEffectId={panel.selectedMosaicEffectId ?? null}
-      onSelectEffect={panel.onSelectMosaicEffect}
-      onChange={panel.onItemEffectsChange}
-    />
-    <SectionLabel>{t('画面特效与 LUT')}</SectionLabel>
+    {isRaster && (
+      <>
+        <SectionLabel>{t('马赛克')}</SectionLabel>
+        {hasPrivacyMosaic(item) && <PreviewFidelityStatus protectedSource status={effectStatus} />}
+        <MosaicControl
+          item={item}
+          localFrame={playheadLocal.localFrame}
+          fit={panel.fit ?? 'contain'}
+          canvasWidth={panel.canvasWidth}
+          canvasHeight={panel.canvasHeight}
+          selectedEffectId={panel.selectedMosaicEffectId ?? null}
+          onSelectEffect={panel.onSelectMosaicEffect}
+          onChange={panel.onItemEffectsChange}
+        />
+      </>
+    )}
+    <SectionLabel>{t(isRaster ? '画面特效与 LUT' : '印刷与胶片质感特效')}</SectionLabel>
     <EffectsControl
       item={item}
       excludeMosaic
@@ -430,19 +451,24 @@ function ClipFades({ panel, item }: Pick<InspectorContentProps, 'panel' | 'item'
 function LayerAppearanceControl({
   item,
   blendMixed,
+  posterizeMixed,
   propMixed,
   onTransformChange,
+  onPosterizeFpsChange,
   onPropChange,
 }: {
   item: TimelineItem;
   blendMixed: boolean;
+  posterizeMixed: boolean;
   propMixed: (key: string) => boolean;
   onTransformChange: (patch: { blendMode?: ClipBlendMode }) => void;
+  onPosterizeFpsChange?: (fps: number | null) => void;
   onPropChange: (key: string, value: unknown) => void;
 }) {
   const t = useT();
   const styling = resolveLayerStyling(item);
   const blendMode = item.transform?.blendMode ?? 'normal';
+  const posterizeFps = item.posterizeFps ?? 0;
   const applyShadowPreset = (presetId: LayerShadowPresetId) => {
     for (const [key, value] of Object.entries(LAYER_SHADOW_PRESETS[presetId].patch)) {
       onPropChange(key, value);
@@ -477,6 +503,45 @@ function LayerAppearanceControl({
             ))}
           </select>
         </label>
+        {onPosterizeFpsChange && (
+          <div className="cc-insp-row">
+            <span className="cc-insp-label">{t('抽帧步进')}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, justifyContent: 'flex-end' }}>
+              <div className="cc-insp-segmented" role="group" aria-label={t('抽帧步进')}>
+                {([
+                  [0, '默认'],
+                  [12, '12fps'],
+                  [8, '8fps'],
+                  [6, '6fps'],
+                ] as const).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={!posterizeMixed && (val === 0 ? posterizeFps === 0 : Math.abs(posterizeFps - val) < 0.01)}
+                    onClick={() => onPosterizeFpsChange(val === 0 ? null : val)}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                aria-label={t('自定义抽帧帧率')}
+                min={0}
+                max={30}
+                step={1}
+                value={posterizeMixed ? '' : posterizeFps}
+                placeholder={posterizeMixed ? '-' : '0'}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (!Number.isFinite(n) || n <= 0) onPosterizeFpsChange(null);
+                  else onPosterizeFpsChange(Math.min(30, Math.max(1, n)));
+                }}
+                style={{ width: 46, fontSize: 11, padding: '2px 4px', borderRadius: 4, border: '1px solid var(--cc-border)', background: 'var(--cc-inset)', color: 'var(--cc-text)', textAlign: 'right' }}
+              />
+            </div>
+          </div>
+        )}
         <label className="cc-switch-row">
           <span>{t('立体柔和投影')}</span>
           <input
@@ -1111,6 +1176,46 @@ function VectorShapeControl({ item, mixed, onChange }: { item: TimelineItem; mix
             <SliderRow label={t('位置 Y')} val={Math.round(shape.y * 100)} min={0} max={95} step={1} fmt={`${Math.round(shape.y * 100)}%`} onReset={() => onChange('y', VECTOR_SHAPE_DEFAULTS[shape.kind].y ?? 0.25)} resetDisabled={Math.abs(shape.y - (VECTOR_SHAPE_DEFAULTS[shape.kind].y ?? 0.25)) < 1e-3} onChange={(v) => onChange('y', v / 100)} />
             <SliderRow label={t('框宽度')} val={Math.round(shape.width * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.width * 100)}%`} onReset={() => onChange('width', VECTOR_SHAPE_DEFAULTS[shape.kind].width ?? 0.5)} resetDisabled={Math.abs(shape.width - (VECTOR_SHAPE_DEFAULTS[shape.kind].width ?? 0.5)) < 1e-3} onChange={(v) => onChange('width', v / 100)} />
             <SliderRow label={t('框高度')} val={Math.round(shape.height * 100)} min={2} max={100} step={1} fmt={`${Math.round(shape.height * 100)}%`} onReset={() => onChange('height', VECTOR_SHAPE_DEFAULTS[shape.kind].height ?? 0.5)} resetDisabled={Math.abs(shape.height - (VECTOR_SHAPE_DEFAULTS[shape.kind].height ?? 0.5)) < 1e-3} onChange={(v) => onChange('height', v / 100)} />
+          </>
+        ) : shape.kind === 'path' ? (
+          <>
+            <label className="cc-insp-row">
+              <span className="cc-insp-label">{t('路径曲线')}</span>
+              <input
+                className="cc-switch"
+                type="checkbox"
+                role="switch"
+                checked={shape.pathSmooth}
+                onChange={(e) => onChange('pathSmooth', e.target.checked)}
+              />
+            </label>
+            <label className="cc-switch-row">
+              <span>{t('终点箭头')}</span>
+              <input className="cc-switch" type="checkbox" role="switch" checked={shape.showEndArrow} onChange={(e) => onChange('showEndArrow', e.target.checked)} />
+            </label>
+            <label className="cc-switch-row">
+              <span>{t('行进光点')}</span>
+              <input className="cc-switch" type="checkbox" role="switch" checked={shape.showHeadDot} onChange={(e) => onChange('showHeadDot', e.target.checked)} />
+            </label>
+            {shape.showEndArrow && (
+              <SliderRow label={t('箭头大小')} val={shape.arrowHeadSize} min={6} max={48} step={1} fmt={`${shape.arrowHeadSize}px`} onReset={() => onChange('arrowHeadSize', 18)} resetDisabled={shape.arrowHeadSize === 18} onChange={(v) => onChange('arrowHeadSize', v)} />
+            )}
+            <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
+              <span className="cc-insp-label">{t('路径节点 (每行 x,y 归一化 0..1)')}</span>
+              <textarea
+                rows={4}
+                value={shape.pathPoints.map(([px, py]) => `${Number(px.toFixed(3))}, ${Number(py.toFixed(3))}`).join('\n')}
+                onChange={(e) => {
+                  const parsed = e.target.value
+                    .split(/\n/)
+                    .map((line) => line.split(/[,，\s]+/).map(Number))
+                    .filter((pair) => pair.length >= 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]))
+                    .map(([px, py]) => [Math.max(0, Math.min(1, px!)), Math.max(0, Math.min(1, py!))] as [number, number]);
+                  if (parsed.length >= 2) onChange('pathPoints', parsed);
+                }}
+                style={{ width: '100%', fontFamily: 'monospace', fontSize: 11, padding: '4px 6px', borderRadius: 4, border: '1px solid var(--cc-border)', background: 'var(--cc-inset)', color: 'var(--cc-text)' }}
+              />
+            </label>
           </>
         ) : (
           <>

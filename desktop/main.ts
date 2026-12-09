@@ -272,6 +272,10 @@ function registerDesktopHandlers(trustedOrigin: string): void {
       applyResponsiveWindowScale(win);
     }
   }));
+  ipcMain.handle('openchatcut:window-maximized', trustedDesktopHandler(trustedOrigin, (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return Boolean(win && !win.isDestroyed() && win.isMaximized());
+  }));
   const lastTitlebarAppearance = new WeakMap<BrowserWindow, { color: string; symbolColor: string; height: number }>();
   ipcMain.handle('openchatcut:titlebar-appearance', trustedDesktopHandler(trustedOrigin, (event, value: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -283,7 +287,11 @@ function registerDesktopHandlers(trustedOrigin: string): void {
       return;
     }
     lastTitlebarAppearance.set(win, appearance);
-    win.setTitleBarOverlay(appearance);
+    try {
+      win.setTitleBarOverlay(appearance);
+    } catch {
+      /* Custom renderer window controls are active when titleBarOverlay is omitted. */
+    }
   }));
   // Zoom accelerators (issue #85): step the saved UI scale and re-apply.
   ipcMain.handle('openchatcut:zoom-step', trustedDesktopHandler(trustedOrigin, async (event, step: unknown) => {
@@ -365,7 +373,9 @@ async function boot(): Promise<void> {
     packaged: app.isPackaged,
     smoke: SMOKE,
   });
-  const origin = devOrigin ?? (await startEmbeddedServer(DIST_DIR)).origin;
+  const shouldPublishDiscovery = !SMOKE && !RUNTIME_SELF_TEST && HEADLESS_CLI.mode !== 'render-frames';
+  const embedded = devOrigin ? null : await startEmbeddedServer(DIST_DIR, { publishDiscovery: shouldPublishDiscovery });
+  const origin = devOrigin ?? embedded!.origin;
   registerDesktopHandlers(origin);
   installProjectStoreIpc(origin);
   installEditorAuthIpc(origin);
@@ -416,7 +426,10 @@ async function boot(): Promise<void> {
     modelCachePath(app.getPath('home')),
     hardware,
   );
-  app.once('will-quit', () => desktopInference.dispose());
+  app.once('will-quit', () => {
+    desktopInference.dispose();
+    embedded?.server.close();
+  });
   console.log(`[desktop] ${devOrigin ? 'live source' : 'embedded server'} at ${origin}`);
 
   if (HEADLESS_CLI.mode === 'render-frames') {
@@ -462,6 +475,11 @@ async function boot(): Promise<void> {
   });
   applyDesktopWindowFrame(win);
   installResponsiveWindowScale(win);
+  const notifyMaximized = () => {
+    if (!win.isDestroyed()) win.webContents.send('openchatcut:window-maximized-changed', win.isMaximized());
+  };
+  win.on('maximize', notifyMaximized);
+  win.on('unmaximize', notifyMaximized);
   const uninstallRendererRecovery = installWindowsRendererRecovery(win);
   mainWindow = win;
   if (!SMOKE) installMainWindowCloseBehavior(win, join(DIST_DIR, 'zuoren-jiandao-icon.png'), origin);

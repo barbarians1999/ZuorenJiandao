@@ -24,6 +24,18 @@ export interface WriteMcpDiscoveryOptions extends McpTokenLocation {
   readonly origin: string;
   readonly version?: string;
   readonly pid?: number;
+  readonly force?: boolean;
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    return code === 'EPERM';
+  }
 }
 
 function resolvePackageVersion(): string {
@@ -61,11 +73,22 @@ export function mcpDiscoveryPath({ home = homedir(), profileId }: McpTokenLocati
 export function writeMcpDiscovery(options: WriteMcpDiscoveryOptions): { path: string; written: boolean } {
   const path = mcpDiscoveryPath(options);
   const cleanOrigin = options.origin.replace(/\/+$/, '');
+  const targetPid = options.pid ?? process.pid;
+  const existing = readMcpDiscovery(options);
+  if (
+    !options.force
+    && existing
+    && existing.pid !== targetPid
+    && existing.origin !== cleanOrigin
+    && isProcessAlive(existing.pid)
+  ) {
+    return { path, written: false };
+  }
   const cliRuntime = resolveCliRuntime();
   const record: McpDiscoveryRecord = {
     app: 'ZuorenJiandao',
     version: options.version?.trim() || resolvePackageVersion(),
-    pid: options.pid ?? process.pid,
+    pid: targetPid,
     origin: cleanOrigin,
     mcpEndpoint: `${cleanOrigin}/api/external-mcp/mcp`,
     transport: 'streamable-http',
@@ -106,11 +129,15 @@ export function readMcpDiscovery(location: McpTokenLocation = {}): McpDiscoveryR
   }
 }
 
-/** Remove discovery.json on server shutdown only when its recorded PID matches this process. */
-export function clearMcpDiscovery(options: McpTokenLocation & { readonly pid?: number } = {}): boolean {
+/** Remove discovery.json on server shutdown only when its recorded PID and origin match this server. */
+export function clearMcpDiscovery(options: McpTokenLocation & { readonly pid?: number; readonly origin?: string } = {}): boolean {
   const expectedPid = options.pid ?? process.pid;
   const existing = readMcpDiscovery(options);
   if (!existing || existing.pid !== expectedPid) return false;
+  if (options.origin) {
+    const cleanOrigin = options.origin.replace(/\/+$/, '');
+    if (existing.origin !== cleanOrigin) return false;
+  }
   try {
     unlinkSync(mcpDiscoveryPath(options));
     return true;

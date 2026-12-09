@@ -8,6 +8,10 @@ import { allVisibleAssetsSelected, toggleVisibleAssetSelection } from './mediaSe
 import { toggleMediaView } from './mediaView';
 import { assetCanTranscribe } from '../transcript/transcribe-jobs';
 import { isTimelineMediaAssetKind } from '../editor/mediaTypes';
+import { isPreviewable } from './clipPreview';
+import { forcePreviewProxy } from './previewMedia';
+import { showAppToast } from '../ui/appToast';
+import { t } from '../i18n/locale';
 
 interface FolderMenuContext {
   folder?: MediaFolder;
@@ -92,6 +96,11 @@ function MediaFolderMenu({ folder: context }: Pick<MediaPoolMenusProps, 'folder'
 function MediaAssetMenu({ asset: context }: Pick<MediaPoolMenusProps, 'asset'>) {
   const asset = context.asset;
   const timelineAssets = context.assets.filter((item) => isTimelineMediaAssetKind(item.kind));
+  const proxyVideoSrcs = [...new Set(
+    context.assets
+      .filter((item) => item.kind === 'video' && isPreviewable(item.src))
+      .map((item) => item.src!),
+  )];
   const close = () => context.close(true);
   const remove = () => {
     if (!context.assets.length || !context.canRemove) return;
@@ -115,6 +124,11 @@ function MediaAssetMenu({ asset: context }: Pick<MediaPoolMenusProps, 'asset'>) 
     onRemove={remove}
     onMove={(folderId) => { if (context.assetIds.length) context.move(context.assetIds, folderId); close(); }}
     onAddTimeline={timelineAssets.length ? () => { if (context.addToTimeline) context.addToTimeline(timelineAssets); else timelineAssets.forEach(context.addAsset); close(); } : undefined}
+    onForceProxy={proxyVideoSrcs.length && !context.missing ? () => {
+      void forcePreviewProxy(proxyVideoSrcs);
+      showAppToast(t('已加入后台代理队列'));
+      close();
+    } : undefined}
     onTranscribe={context.assets.some((item) => assetCanTranscribe(item.kind, item.transcribeStatus))
       ? () => { context.transcribe(context.assets); close(); }
       : undefined}

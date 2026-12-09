@@ -78,7 +78,7 @@ export function voiceIsolationMix(strength) {
   };
 }
 
-export function mergeFrameRanges(ranges, boundStart = 0, boundEnd = Infinity) {
+export function mergeFrameRanges(ranges, boundStart = 0, boundEnd = Infinity, mergeGapFrames = 0) {
   const clipped = [];
   for (const [a, b] of ranges) {
     const s = Math.max(boundStart, a);
@@ -91,7 +91,7 @@ export function mergeFrameRanges(ranges, boundStart = 0, boundEnd = Infinity) {
   for (let i = 1; i < clipped.length; i += 1) {
     const cur = clipped[i];
     const last = merged[merged.length - 1];
-    if (cur[0] <= last[1]) last[1] = Math.max(last[1], cur[1]);
+    if (cur[0] <= last[1] + mergeGapFrames) last[1] = Math.max(last[1], cur[1]);
     else merged.push(cur);
   }
   return merged;
@@ -337,6 +337,73 @@ export function compileAudioSchedule(state, {
   );
   const fps = Number.isFinite(state?.fps) && state.fps > 0 ? state.fps : 30;
   const anchorRanges = effectiveRouting.anchorRanges;
+  const speechCache = new Map();
+  const speechIntervalsForTrack = (trackId) => {
+    if (!trackId || !effectiveRouting.isTrackAudible(trackId)) return [];
+    let cached = speechCache.get(trackId);
+    if (cached) return cached;
+    const mergeGapFrames = (280 / 1000) * fps;
+    const raw = [];
+    const poolItems = state?.items?.length ? state.items : resolvedAudioItems;
+    for (const srcItem of poolItems) {
+      if (srcItem?.track !== trackId || !srcItem.src || srcItem.pictureDisabled === true) continue;
+      const clipStart = Number(srcItem.startFrame ?? 0);
+      const clipEnd = clipStart + Math.max(0, Number(srcItem.durationInFrames ?? 0));
+      if (clipEnd <= clipStart) continue;
+      const words = srcItem.transcriptStale !== true && Array.isArray(srcItem.transcript)
+        ? srcItem.transcript
+        : Array.isArray(srcItem.transcript?.words) ? srcItem.transcript.words : null;
+      if (words && words.length > 0) {
+        const rate = normalizePlaybackRate(srcItem.playbackRate);
+        const srcIn = normalizeSrcInFrame(srcItem.srcInFrame);
+        let added = false;
+        for (const word of words) {
+          if (word?.deleted) continue;
+          const startFrameWord = Number.isFinite(word?.startFrame)
+            ? Number(word.startFrame)
+            : Number.isFinite(word?.start) ? (Number(word.start) / 1000) * fps : NaN;
+          const endFrameWord = Number.isFinite(word?.endFrame)
+            ? Number(word.endFrame)
+            : Number.isFinite(word?.end) ? (Number(word.end) / 1000) * fps : NaN;
+          if (!Number.isFinite(startFrameWord) || !Number.isFinite(endFrameWord)) continue;
+          const ws = Math.max(clipStart, clipStart + (startFrameWord - srcIn) / rate);
+          const we = Math.min(clipEnd, clipStart + (endFrameWord - srcIn) / rate);
+          if (we > ws) {
+            raw.push([ws, we]);
+            added = true;
+          }
+        }
+        if (!added) raw.push([clipStart, clipEnd]);
+      } else {
+        raw.push([clipStart, clipEnd]);
+      }
+    }
+    cached = mergeFrameRanges(raw, rangeStart, rangeEnd, mergeGapFrames);
+    speechCache.set(trackId, cached);
+    return cached;
+  };
+  const speechIntervalsForAnchors = () => {
+    const mergeGapFrames = (280 / 1000) * fps;
+    const raw = [];
+    for (const tid of effectiveRouting.trackIdsInOrder) {
+      if (state?.tracks?.[tid]?.role === 'anchor') {
+        raw.push(...speechIntervalsForTrack(tid));
+      }
+    }
+    return mergeFrameRanges(raw, rangeStart, rangeEnd, mergeGapFrames);
+  };
+  const resolveTriggerTrackId = (ref) => {
+    if (!ref || typeof ref !== 'string') return null;
+    if (effectiveRouting.trackIdsInOrder.includes(ref)) return ref;
+    const norm = ref.trim().toUpperCase();
+    for (const tid of effectiveRouting.trackIdsInOrder) {
+      const alias = effectiveRouting.audioTrackIds.includes(tid)
+        ? `A${effectiveRouting.audioTrackIds.indexOf(tid) + 1}`
+        : tid.toUpperCase();
+      if (alias === norm || String(state?.tracks?.[tid]?.name ?? '').trim().toUpperCase() === norm) return tid;
+    }
+    return null;
+  };
   const audioSegments = [];
 
   const pushSegment = (
@@ -354,9 +421,65 @@ export function compileAudioSchedule(state, {
     if (overlapEnd <= overlapStart) return;
     let duckIntervals = null;
     let duckFactor = 1;
-    if (anchorRanges.length > 0 && state?.tracks?.[item.track]?.role === 'follower') {
+    let duckAttackSec = 0;
+    let duckReleaseSec = 0;
+    const trackRoutingCfg = state?.tracks?.[item.track]?.audioRouting;
+    if (item.duckByTrack) {
+      const triggerId = resolveTriggerTrackId(item.duckByTrack);
+      const triggerIntervals = item.duckByTrack === 'anchor'
+        ? speechIntervalsForAnchors()
+        : (triggerId ? speechIntervalsForTrack(triggerId) : []);
+      const db = clamp(Number(item.duckDb ?? -10), -60, 0);
+      duckFactor = clamp(10 ** (db / 20), 0, 2);
+      duckAttackSec = clamp(Number(item.duckAttackMs ?? 120), 10, 2000) / 1000;
+      duckReleaseSec = clamp(Number(item.duckReleaseMs ?? 350), 20, 4000) / 1000;
+      if (triggerIntervals.length && duckFactor !== 1) {
+        const intervals = [];
+        const padBeforeFrames = (duckAttackSec * 0.5) * fps;
+        const padAfterFrames = duckReleaseSec * fps;
+        for (const [a, b] of triggerIntervals) {
+          if (b + padAfterFrames <= overlapStart || a - padBeforeFrames >= overlapEnd) continue;
+          intervals.push([(a - overlapStart) / fps, (b - overlapStart) / fps]);
+        }
+        if (intervals.length) duckIntervals = intervals;
+      }
+    } else if (trackRoutingCfg?.duckByTrack) {
+      const triggerId = resolveTriggerTrackId(trackRoutingCfg.duckByTrack);
+      const triggerIntervals = trackRoutingCfg.duckByTrack === 'anchor'
+        ? speechIntervalsForAnchors()
+        : (triggerId ? speechIntervalsForTrack(triggerId) : []);
+      const db = clamp(Number(trackRoutingCfg.duckDepthDb ?? -10), -60, 0);
+      duckFactor = clamp(10 ** (db / 20), 0, 2);
+      duckAttackSec = clamp(Number(trackRoutingCfg.duckAttackMs ?? 120), 10, 2000) / 1000;
+      duckReleaseSec = clamp(Number(trackRoutingCfg.duckReleaseMs ?? 350), 20, 4000) / 1000;
+      if (triggerIntervals.length && duckFactor !== 1) {
+        const intervals = [];
+        const padBeforeFrames = (duckAttackSec * 0.5) * fps;
+        const padAfterFrames = duckReleaseSec * fps;
+        for (const [a, b] of triggerIntervals) {
+          if (b + padAfterFrames <= overlapStart || a - padBeforeFrames >= overlapEnd) continue;
+          intervals.push([(a - overlapStart) / fps, (b - overlapStart) / fps]);
+        }
+        if (intervals.length) duckIntervals = intervals;
+      }
+    } else if (state?.tracks?.[item.track]?.role === 'follower') {
+      const hasEnvelope = trackRoutingCfg?.duckAttackMs !== undefined || trackRoutingCfg?.duckReleaseMs !== undefined;
       duckFactor = effectiveRouting.duckFactorForTrack(item.track);
-      if (duckFactor !== 1) {
+      if (hasEnvelope) {
+        duckAttackSec = clamp(Number(trackRoutingCfg?.duckAttackMs ?? 120), 10, 2000) / 1000;
+        duckReleaseSec = clamp(Number(trackRoutingCfg?.duckReleaseMs ?? 350), 20, 4000) / 1000;
+        const triggerIntervals = speechIntervalsForAnchors();
+        if (triggerIntervals.length && duckFactor !== 1) {
+          const intervals = [];
+          const padBeforeFrames = (duckAttackSec * 0.5) * fps;
+          const padAfterFrames = duckReleaseSec * fps;
+          for (const [a, b] of triggerIntervals) {
+            if (b + padAfterFrames <= overlapStart || a - padBeforeFrames >= overlapEnd) continue;
+            intervals.push([(a - overlapStart) / fps, (b - overlapStart) / fps]);
+          }
+          if (intervals.length) duckIntervals = intervals;
+        }
+      } else if (anchorRanges.length > 0 && duckFactor !== 1) {
         const intervals = [];
         for (const [a, b] of anchorRanges) {
           const is = Math.max(overlapStart, a);
@@ -399,7 +522,12 @@ export function compileAudioSchedule(state, {
         fadeOutFrames: Math.max(0, Number(item.fadeOutFrames ?? 0)),
         gain,
         fromVideo: item.kind === 'video',
-        ...(duckIntervals ? { duckIntervals, duckFactor } : {}),
+        ...(duckIntervals ? {
+          duckIntervals,
+          duckFactor,
+          ...(duckAttackSec > 0 ? { duckAttackSec } : {}),
+          ...(duckReleaseSec > 0 ? { duckReleaseSec } : {}),
+        } : {}),
         ...(crossfades?.length ? { crossfades } : {}),
         ...(volKeyframes?.length >= 2 ? { volumeKeyframes: volKeyframes } : {}),
       });

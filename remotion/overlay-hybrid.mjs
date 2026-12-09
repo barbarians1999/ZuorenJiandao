@@ -3235,10 +3235,30 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
         }
       }
       if (seg.duckIntervals?.length && seg.duckFactor !== 1) {
-        for (let di = 0; di < seg.duckIntervals.length; di += 12) {
-          const slice = seg.duckIntervals.slice(di, di + 12);
-          const cond = slice.map(([a, b]) => `between(t,${a.toFixed(6)},${b.toFixed(6)})`).join('+');
-          chain.push(`volume='if(gt(${cond},0),${seg.duckFactor.toFixed(6)},1)':eval=frame`);
+        const att = Number(seg.duckAttackSec ?? 0);
+        const rel = Number(seg.duckReleaseSec ?? 0);
+        if (att > 0 || rel > 0) {
+          const safeAtt = Math.max(0.01, att || 0.12);
+          const safeRel = Math.max(0.01, rel || 0.35);
+          const halfA = safeAtt * 0.5;
+          for (let di = 0; di < seg.duckIntervals.length; di += 8) {
+            const slice = seg.duckIntervals.slice(di, di + 8);
+            const terms = slice.map(([a, b]) => {
+              const a0 = (a - halfA).toFixed(6);
+              const a1 = (a + halfA).toFixed(6);
+              const b0 = b.toFixed(6);
+              const b1 = (b + safeRel).toFixed(6);
+              return `min(1,max(0,if(lt(t,${a1}),(t-${a0})/${safeAtt.toFixed(6)},if(lte(t,${b0}),1,(${b1}-t)/${safeRel.toFixed(6)}))))`;
+            });
+            const envExpr = terms.reduce((acc, term) => (acc ? `max(${acc},${term})` : term), '');
+            chain.push(`volume='pow(${seg.duckFactor.toFixed(6)},${envExpr})':eval=frame`);
+          }
+        } else {
+          for (let di = 0; di < seg.duckIntervals.length; di += 12) {
+            const slice = seg.duckIntervals.slice(di, di + 12);
+            const cond = slice.map(([a, b]) => `between(t,${a.toFixed(6)},${b.toFixed(6)})`).join('+');
+            chain.push(`volume='if(gt(${cond},0),${seg.duckFactor.toFixed(6)},1)':eval=frame`);
+          }
         }
       }
       if (seg.crossfades?.length) {

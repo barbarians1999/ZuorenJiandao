@@ -520,10 +520,12 @@ export function buildCommands(
         return result;
       },
       setItemVolume: (id, volume) => dispatch({ type: 'setVolume', id, volume }),
+      setItemDucking: (id, patch) => dispatch({ type: 'setItemDucking', id, patch }),
       toggleSelectedPicture: (ids) => dispatch({ type: 'togglePicture', ids }),
       setItemDisabled: (id, disabled) => dispatch({ type: 'setItemDisabled', id, disabled }),
       setItemFade: (id, fade) => dispatch({ type: 'setFade', id, ...fade }),
       setItemTransform: (id, patch) => dispatch({ type: 'setTransform', id, patch }),
+      setItemPosterizeFps: (id, fps) => dispatch({ type: 'setPosterizeFps', id, fps }),
       setItemFilters: (id, patch) => dispatch({ type: 'setFilters', id, patch }),
       setItemMask: (id, mask) => dispatch({ type: 'setMask', id, mask }),
       setItemBackgroundFill: (id, enabled, strength) => dispatch({ type: 'setBackgroundFill', id, enabled, strength }),

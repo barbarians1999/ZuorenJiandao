@@ -9,6 +9,7 @@ import { LayerEffectsSurface } from './LayerEffectsSurface';
 import { hasActiveLayerEffects } from './layerStyling';
 import { CameraRigBlendHandledContext } from './CameraRiggedSurface';
 import { useLiveTransformedItem } from './LiveItemTransformContext';
+import { quantizeLocalFrame } from './posterizeTime';
 
 export function ClipWrapper({ item: rawItem, frameOffset = 0, hiddenByCaptions = false, children }: {
   item: TimelineItem;
@@ -17,8 +18,9 @@ export function ClipWrapper({ item: rawItem, frameOffset = 0, hiddenByCaptions =
   children: (borderRadius: number) => ReactNode;
 }) {
   const item = useLiveTransformedItem(rawItem);
-  const frame = useCurrentFrame() + frameOffset;
-  const { width, height } = useVideoConfig();
+  const rawFrame = useCurrentFrame() + frameOffset;
+  const { width, height, fps } = useVideoConfig();
+  const frame = quantizeLocalFrame(rawFrame, fps, item.posterizeFps);
   const appearance = appearanceAt(item, frame, hiddenByCaptions, { width, height });
   let foreground = children(appearance.borderRadius);
   if (item.zoom) {

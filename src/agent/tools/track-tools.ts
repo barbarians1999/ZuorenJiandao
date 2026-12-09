@@ -1,6 +1,6 @@
 export { TRACK_TOOL_SCHEMAS, TRACK_TOOL_NAMES } from './schemas/track-tools';
 import type { AgentContext } from '../context';
-import { captionsOnTrack, resolveTrackId, timelineTrackIds, trackAlias, trackKind, type TimelineState, type TrackId, type TrackKind, type TrackRole, type TrackUpdate } from '../../editor/types';
+import { captionsOnTrack, resolveTrackId, timelineTrackIds, trackAlias, trackKind, type TimelineState, type TrackFlags, type TrackId, type TrackKind, type TrackRole, type TrackUpdate } from '../../editor/types';
 
 type Args = Record<string, unknown>;
 
@@ -51,6 +51,58 @@ async function waitForTracks(ctx: AgentContext, ids: TrackId[]): Promise<Timelin
   return ctx.getState();
 }
 
+function clampRoutingNum(raw: unknown, lo: number, hi: number): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(lo, Math.min(hi, raw)) : undefined;
+}
+
+function parseTrackAudioRouting(state: TimelineState, data: Args): { routing?: TrackUpdate['audioRouting']; error?: string } {
+  const rawRouting = data.audioRouting && typeof data.audioRouting === 'object' && !Array.isArray(data.audioRouting)
+    ? (data.audioRouting as Args)
+    : undefined;
+  const merged: Args = {
+    ...(rawRouting ?? {}),
+    ...(data.duckByTrack !== undefined ? { duckByTrack: data.duckByTrack } : {}),
+    ...(data.duckDepthDb !== undefined ? { duckDepthDb: data.duckDepthDb } : {}),
+    ...(data.duckDb !== undefined ? { duckDb: data.duckDb } : {}),
+    ...(data.duckAttackMs !== undefined ? { duckAttackMs: data.duckAttackMs } : {}),
+    ...(data.duckReleaseMs !== undefined ? { duckReleaseMs: data.duckReleaseMs } : {}),
+    ...(data.gainDb !== undefined ? { gainDb: data.gainDb } : {}),
+  };
+  if (!Object.keys(merged).length) return {};
+  const out: NonNullable<TrackUpdate['audioRouting']> = {};
+  const depthRaw = merged.duckDepthDb !== undefined ? merged.duckDepthDb : merged.duckDb;
+  if (depthRaw === null) out.duckDepthDb = null;
+  else {
+    const d = clampRoutingNum(depthRaw, -60, 0);
+    if (d !== undefined) out.duckDepthDb = d;
+  }
+  if (merged.gainDb === null) out.gainDb = null;
+  else {
+    const g = clampRoutingNum(merged.gainDb, -60, 12);
+    if (g !== undefined) out.gainDb = g;
+  }
+  if (merged.duckByTrack === null || merged.duckByTrack === '') {
+    out.duckByTrack = null;
+  } else if (typeof merged.duckByTrack === 'string') {
+    const target = resolveTrackId(state, merged.duckByTrack);
+    if (!target) return { error: `audioRouting.duckByTrack track not found: ${merged.duckByTrack}` };
+    out.duckByTrack = target;
+  } else if (merged.duckByTrack !== undefined) {
+    return { error: 'audioRouting.duckByTrack must be a track id/alias (e.g. "A1") or null' };
+  }
+  if (merged.duckAttackMs === null) out.duckAttackMs = null;
+  else {
+    const a = clampRoutingNum(merged.duckAttackMs, 10, 2000);
+    if (a !== undefined) out.duckAttackMs = Math.round(a);
+  }
+  if (merged.duckReleaseMs === null) out.duckReleaseMs = null;
+  else {
+    const r = clampRoutingNum(merged.duckReleaseMs, 20, 4000);
+    if (r !== undefined) out.duckReleaseMs = Math.round(r);
+  }
+  return { routing: Object.keys(out).length ? out : undefined };
+}
+
 export async function execTrackTool(name: string, args: Args, ctx: AgentContext): Promise<unknown> {
   if (name !== 'edit_track') return { error: `unknown tool ${name}` };
   const state = ctx.getState();
@@ -76,21 +128,22 @@ export async function execTrackTool(name: string, args: Args, ctx: AgentContext)
       if (kind !== 'video' && kind !== 'audio' && kind !== 'caption') return { error: 'create requires json.trackType = video, audio, or caption' };
       const count = Math.max(1, Math.min(32, Math.round(Number(data.count) || 1)));
       const role = data.role === 'anchor' || data.role === 'follower' ? data.role as TrackRole : undefined;
-      const routing = data.audioRouting as Args | undefined;
-      const duckDepthDb = typeof routing?.duckDepthDb === 'number'
-        ? Math.max(-60, Math.min(0, Number(routing.duckDepthDb))) : undefined;
-      const gainDb = typeof routing?.gainDb === 'number'
-        ? Math.max(-60, Math.min(12, Number(routing.gainDb))) : undefined;
+      const parsedRouting = parseTrackAudioRouting(state, data);
+      if (parsedRouting.error) return { error: parsedRouting.error };
+      const createRouting: TrackUpdate['audioRouting'] | undefined = parsedRouting.routing ? {
+        ...(typeof parsedRouting.routing.duckDepthDb === 'number' ? { duckDepthDb: parsedRouting.routing.duckDepthDb } : {}),
+        ...(typeof parsedRouting.routing.gainDb === 'number' ? { gainDb: parsedRouting.routing.gainDb } : {}),
+        ...(typeof parsedRouting.routing.duckByTrack === 'string' ? { duckByTrack: parsedRouting.routing.duckByTrack } : {}),
+        ...(typeof parsedRouting.routing.duckAttackMs === 'number' ? { duckAttackMs: parsedRouting.routing.duckAttackMs } : {}),
+        ...(typeof parsedRouting.routing.duckReleaseMs === 'number' ? { duckReleaseMs: parsedRouting.routing.duckReleaseMs } : {}),
+      } : undefined;
       const created: TrackId[] = [];
       for (let index = 0; index < count; index++) {
         created.push(ctx.commands.createTrack(kind, {
           name: typeof data.name === 'string' ? data.name : undefined,
           role,
           order: typeof data.order === 'number' ? Math.round(data.order) + index : undefined,
-          audioRouting: duckDepthDb === undefined && gainDb === undefined ? undefined : {
-            ...(duckDepthDb !== undefined ? { duckDepthDb } : {}),
-            ...(gainDb !== undefined ? { gainDb } : {}),
-          },
+          audioRouting: createRouting && Object.keys(createRouting).length ? createRouting as TrackFlags['audioRouting'] : undefined,
         }));
       }
       const after = await waitForTracks(ctx, created);
@@ -121,17 +174,9 @@ export async function execTrackTool(name: string, args: Args, ctx: AgentContext)
       if (typeof data.locked === 'boolean') patch.locked = data.locked;
       if (typeof data.name === 'string') patch.name = data.name.trim();
       if (data.role === null || data.role === 'anchor' || data.role === 'follower') patch.role = data.role as TrackRole | null;
-      const routing = data.audioRouting as Args | undefined;
-      if (routing) {
-        const routingPatch: NonNullable<TrackUpdate['audioRouting']> = {};
-        if (routing.duckDepthDb === null || typeof routing.duckDepthDb === 'number') {
-          routingPatch.duckDepthDb = routing.duckDepthDb === null ? null : Math.max(-60, Math.min(0, Number(routing.duckDepthDb)));
-        }
-        if (routing.gainDb === null || typeof routing.gainDb === 'number') {
-          routingPatch.gainDb = routing.gainDb === null ? null : Math.max(-60, Math.min(12, Number(routing.gainDb)));
-        }
-        if (Object.keys(routingPatch).length) patch.audioRouting = routingPatch;
-      }
+      const parsedRouting = parseTrackAudioRouting(state, data);
+      if (parsedRouting.error) return { error: parsedRouting.error };
+      if (parsedRouting.routing) patch.audioRouting = parsedRouting.routing;
       if (!Object.keys(patch).length) return { error: 'update json must include order, hidden, muted, soloed, locked, name, role, or audioRouting' };
       ctx.commands.updateTrack(id, patch);
       const after = ctx.getState();

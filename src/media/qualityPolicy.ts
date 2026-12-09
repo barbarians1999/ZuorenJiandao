@@ -21,8 +21,8 @@ export interface QualityPolicy {
   readonly defaultBitrateMode: VideoBitrateMode;
 }
 
-/** How the preview player resolves media. auto follows QualityMode. */
-export type PreviewSourceMode = 'auto' | 'original' | 'proxy';
+/** How the preview player resolves media: 'proxy' = smooth smart proxy (default), 'original' = master only. */
+export type PreviewSourceMode = 'proxy' | 'original';
 
 const STORAGE_KEY = 'cc.qualityMode.v1';
 const PREVIEW_SOURCE_KEY = 'cc.previewSource.v1';
@@ -42,11 +42,10 @@ function readInitial(): QualityMode {
 function readPreviewSourceInitial(): PreviewSourceMode {
   try {
     const raw = localStorage.getItem(PREVIEW_SOURCE_KEY);
-    if (raw === 'auto' || raw === 'original' || raw === 'proxy') return raw;
+    if (raw === 'original') return 'original';
   } catch { /* private mode */ }
-  // Default to auto: heavy/long-GOP/high-bitrate sources get fast-seek proxies under balanced mode,
-  // while clean sources stay untouched and Master mode or explicit user choices remain respected.
-  return 'auto';
+  // Migrate legacy 'auto' and default seamlessly to smart smooth proxy mode.
+  return 'proxy';
 }
 
 function emit(): void {
@@ -70,13 +69,16 @@ export function getPreviewSourceMode(): PreviewSourceMode {
   return previewSource;
 }
 
-export function setPreviewSourceMode(mode: PreviewSourceMode): void {
-  if (mode === previewSource) return;
-  previewSource = mode;
+export function setPreviewSourceMode(mode: PreviewSourceMode | 'auto'): void {
+  const normalized: PreviewSourceMode = mode === 'original' ? 'original' : 'proxy';
+  const changed = normalized !== previewSource;
+  previewSource = normalized;
   try {
-    localStorage.setItem(PREVIEW_SOURCE_KEY, mode);
+    if (localStorage.getItem(PREVIEW_SOURCE_KEY) !== normalized) {
+      localStorage.setItem(PREVIEW_SOURCE_KEY, normalized);
+    }
   } catch { /* ignore */ }
-  emit();
+  if (changed) emit();
 }
 
 export function subscribeQualityMode(listener: () => void): () => void {
@@ -132,23 +134,20 @@ export function defaultBitrateModeForQuality(mode: QualityMode = current): Video
 
 /**
  * Whether preview should resolve to master src (not proxy).
- * Explicit previewSourceMode overrides QualityMode defaults.
+ * In the unified 2-mode selector, only explicit 'original' forces master-only playback;
+ * 'proxy' (and migrated 'auto') use smart background proxies for heavy clips.
  */
 export function shouldPreferMasterPreview(
-  mode: QualityMode = current,
-  source: PreviewSourceMode = previewSource,
+  _mode: QualityMode = current,
+  source: PreviewSourceMode | 'auto' = previewSource,
 ): boolean {
-  if (source === 'original') return true;
-  if (source === 'proxy') return false;
-  return qualityPolicy(mode).previewPreferMaster;
+  return source === 'original';
 }
 
-/** Eagerly fetch proxies only when preview is allowed/expected to use them. */
+/** Eagerly manage background async proxies unless user explicitly chose original-only preview. */
 export function shouldAutoRequestPreviewProxy(
-  mode: QualityMode = current,
-  source: PreviewSourceMode = previewSource,
+  _mode: QualityMode = current,
+  source: PreviewSourceMode | 'auto' = previewSource,
 ): boolean {
-  if (source === 'original') return false;
-  if (source === 'proxy') return true;
-  return !qualityPolicy(mode).previewPreferMaster;
+  return source !== 'original';
 }

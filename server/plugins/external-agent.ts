@@ -214,26 +214,33 @@ export async function handleExternalAgentBridge(
   await routeExternalAgentBridge(req, res, url, operations);
 }
 
-export function externalAgentPlugin(): Plugin {
+export function externalAgentPlugin(options: { publishDiscovery?: boolean } = {}): Plugin {
   return {
     name: 'openchatcut-external-agent',
     configureServer(server) {
       const profile = runtimeProfile();
       const profileId = profile.mode === 'isolated-dev' ? profile.id : undefined;
       const httpServer = server.httpServer;
+      let publishedOrigin: string | null = null;
       const publishDiscovery = () => {
+        if (options.publishDiscovery === false) return;
         const configured = configuredEditorOrigin();
         const addr = httpServer?.address();
         const origin = configured
           ?? (addr && typeof addr === 'object'
             ? `http://${addr.address === '0.0.0.0' || addr.address === '::' || addr.address === '::1' ? '127.0.0.1' : addr.address}:${addr.port}`
             : null);
-        if (origin) writeMcpDiscovery({ origin, profileId });
+        if (origin) {
+          const result = writeMcpDiscovery({ origin, profileId });
+          if (result.written) publishedOrigin = origin;
+        }
       };
       if (httpServer) {
         if (httpServer.listening) publishDiscovery();
         else httpServer.once('listening', publishDiscovery);
-        httpServer.once('close', () => { clearMcpDiscovery({ profileId }); });
+        httpServer.once('close', () => {
+          if (publishedOrigin) clearMcpDiscovery({ profileId, origin: publishedOrigin });
+        });
       }
       server.middlewares.use('/api/external-agent', (req, res) => {
         void handleExternalAgentBridge(req, res).catch((error) => {

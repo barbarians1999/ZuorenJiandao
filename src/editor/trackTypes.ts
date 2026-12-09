@@ -28,11 +28,23 @@ export interface TrackFlags {
   collapsed?: boolean;
   /** anchor speech triggers ducking; follower music ducks under anchors */
   role?: TrackRole;
-  audioRouting?: { duckDepthDb?: number; gainDb?: number };
+  audioRouting?: {
+    duckDepthDb?: number;
+    gainDb?: number;
+    duckByTrack?: TrackId;
+    duckAttackMs?: number;
+    duckReleaseMs?: number;
+  };
 }
 
 export type TrackUpdate = Partial<Omit<TrackFlags, 'kind' | 'role' | 'audioRouting' | 'captions'>> & {
   order?: number;
   role?: TrackRole | null;
-  audioRouting?: { duckDepthDb?: number | null; gainDb?: number | null };
+  audioRouting?: {
+    duckDepthDb?: number | null;
+    gainDb?: number | null;
+    duckByTrack?: TrackId | null;
+    duckAttackMs?: number | null;
+    duckReleaseMs?: number | null;
+  };
 };

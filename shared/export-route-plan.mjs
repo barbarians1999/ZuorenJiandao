@@ -660,6 +660,8 @@ export function resolveStaticCompositionMosaic(item, width, height) {
     ty = Number(tr.y ?? 0);
     trOpacity = Number(tr.opacity ?? 1);
     if (Number(tr.rotation ?? 0) !== 0 || Number(tr.borderRadius ?? 0) !== 0
+      || Number(tr.rotateX ?? 0) !== 0 || Number(tr.rotateY ?? 0) !== 0
+      || Number(tr.skewX ?? 0) !== 0 || Number(tr.skewY ?? 0) !== 0
       || !Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0
       || !Number.isFinite(tx) || !Number.isFinite(ty)
       || !Number.isFinite(trOpacity) || trOpacity < 0 || trOpacity > 1
@@ -710,6 +712,14 @@ export function resolveBaseTransform(transform, canvasW, canvasH) {
   if (!transform || typeof transform !== 'object') return null;
   if (transform.blendMode && transform.blendMode !== 'normal') {
     return { unsupported: 'blend-mode' };
+  }
+  if (
+    Math.abs(Number(transform.rotateX ?? 0)) > 1e-4
+    || Math.abs(Number(transform.rotateY ?? 0)) > 1e-4
+    || Math.abs(Number(transform.skewX ?? 0)) > 1e-4
+    || Math.abs(Number(transform.skewY ?? 0)) > 1e-4
+  ) {
+    return { unsupported: 'transform-3d' };
   }
   const rotation = Number(transform.rotation ?? 0);
   const borderRadius = Math.max(0, Number(transform.borderRadius ?? 0));
@@ -1210,8 +1220,15 @@ function resolveSpriteEligibility(item, width, height) {
   if ((item.kind === 'image' || item.kind === 'svg') && (typeof item.src !== 'string' || !item.src)) return null;
   if (!integer(item.startFrame, 0) || !integer(item.durationInFrames, 1)) return null;
   if ((item.effects?.length ?? 0) > 0 || hasOwnKeys(item.mask) || item.backgroundFill) return null;
+  if (Number(item.posterizeFps ?? 0) > 0) return null;
   if (item.transform?.blendMode && item.transform.blendMode !== 'normal') return null;
   if (item.transform?.parentId) return null;
+  if (
+    Math.abs(Number(item.transform?.rotateX ?? 0)) > 1e-4
+    || Math.abs(Number(item.transform?.rotateY ?? 0)) > 1e-4
+    || Math.abs(Number(item.transform?.skewX ?? 0)) > 1e-4
+    || Math.abs(Number(item.transform?.skewY ?? 0)) > 1e-4
+  ) return null;
   if (item.props?.layerShadowEnabled === true || item.props?.layerOutlineEnabled === true || item.props?.cameraRig === true) return null;
   const filters = resolveBaseFilters(item.filters);
   if (filters?.unsupported) return null;

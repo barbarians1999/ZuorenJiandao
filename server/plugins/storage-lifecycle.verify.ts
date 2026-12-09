@@ -4,11 +4,17 @@ import {
   type MultipartGcLimits,
   type MultipartSessionInfo,
 } from './upload-multipart.ts';
+import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
+  classifyPreviewDerivative,
   previewCachePath,
   previewFingerprint,
   isPreviewDerivative,
+  selectPoolEvictions,
   selectPreviewEvictions,
+  touchPreviewAccess,
   type PreviewCacheEntry,
 } from './media-preview.ts';
 
@@ -81,7 +87,47 @@ for (const name of [
   'fixture.strip-v2-seg-64000-80000-8.jpg.spec.json',
 ]) {
   assert.equal(isPreviewDerivative(name), true, `${name} participates in preview cache accounting`);
+  assert.equal(classifyPreviewDerivative(name), 'timeline');
   assert.deepEqual(selectPreviewEvictions([
     { path: name, bytes: 80, lastAccessedAt: cacheNow - 300_001 },
   ], 50, new Set(), cacheNow), [name], `${name} is eligible under byte budget pressure`);
 }
+
+assert.equal(classifyPreviewDerivative('a.mp4.preview-v3-1-1.proxy-540-v1.mp4'), 'proxy');
+assert.equal(classifyPreviewDerivative('a.mp4.preview-v3-1-1.proxy-720-v2.mp4.uuid.tmp.mp4'), 'orphan-tmp');
+assert.equal(isPreviewDerivative('a.mp4.preview-v3-1-1.proxy-720-v2.mp4.uuid.tmp.mp4'), false);
+
+// Active project prefix protection + 30-day TTL eviction
+const dayMs = 86_400_000;
+assert.deepEqual(
+  selectPoolEvictions([
+    { path: '/cache/active.mp4.preview-v3-1-1.proxy-720-v2.mp4', bytes: 1_000_000, lastAccessedAt: cacheNow - 60 * dayMs },
+    { path: '/cache/expired.mp4.preview-v3-1-1.proxy-720-v2.mp4', bytes: 100, lastAccessedAt: cacheNow - 31 * dayMs },
+    { path: '/cache/recent.mp4.preview-v3-1-1.proxy-720-v2.mp4', bytes: 100, lastAccessedAt: cacheNow - 2 * dayMs },
+  ], {
+    maxBytes: 10_000_000,
+    ttlMs: 30 * dayMs,
+    protectedPrefixes: new Set(['active.mp4.']),
+    now: cacheNow,
+  }),
+  ['/cache/expired.mp4.preview-v3-1-1.proxy-720-v2.mp4'],
+  'active project proxies stay protected even past TTL while expired non-active proxies are evicted',
+);
+
+// touchPreviewAccess updates atime while preserving mtime
+const touchDir = await mkdtemp(join(tmpdir(), 'zuoren-touch-'));
+try {
+  const sample = join(touchDir, 'sample.proxy-720-v2.mp4');
+  await writeFile(sample, 'ok');
+  const fixedMtime = new Date(Date.now() - 10 * dayMs);
+  await utimes(sample, fixedMtime, fixedMtime);
+  const beforeStat = await stat(sample);
+  touchPreviewAccess(sample);
+  await new Promise((r) => setTimeout(r, 80));
+  const afterStat = await stat(sample);
+  assert.equal(Math.floor(afterStat.mtimeMs), Math.floor(beforeStat.mtimeMs), 'touchPreviewAccess must never alter mtime');
+  assert.ok(afterStat.atimeMs > beforeStat.atimeMs, 'touchPreviewAccess updates atime');
+} finally {
+  await rm(touchDir, { recursive: true, force: true });
+}
+console.log('storage-lifecycle.verify: multipart GC, split-pool cache, TTL, active protection, and atime-only touch passed');

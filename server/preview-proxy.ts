@@ -4,7 +4,8 @@ import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import { ffmpegThreadCount, spawnMediaProcess } from './media-process.ts';
-import { h264EncoderFallbackReason, h264EncodingArgs, h264FilterChain, h264GlobalArgs, resolveH264Encoder, resolveHwDecodeArgs, type H264Encoder } from './media-acceleration.ts';
+import { h264EncoderFallbackReason, h264EncodingArgs, h264FilterChain, h264GlobalArgs, resolveH264Encoder, resolveHwDecodeArgs, shouldFallbackH264Encoder, type H264Encoder } from './media-acceleration.ts';
+import { getPreviewProxyResolution, normalizePreviewProxyResolution, type PreviewProxyResolution } from './preview-proxy-config.ts';
 
 const PROBE_TIMEOUT_MS = 60_000;
 const PROXY_TIMEOUT_MS = 30 * 60_000;
@@ -16,10 +17,56 @@ const PROXY_PEAK_BITRATE = 4_000_000;
 const PROXY_SCALE = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 const MAX_CAPTURE_CHARS = 512 * 1024;
 const DIRECT_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1']);
+const COPYABLE_MP4_AUDIO_CODECS = new Set(['aac', 'mp3']);
 const ALPHA_PIX_FMT = /^(?:yuva|rgba|bgra|argb|abgr|gbrap|ya\d|ayuv|pal8)/i;
 export const PREVIEW_PROXY_KIND = 'proxy-720-v2';
+export const PREVIEW_PROXY_540_KIND = 'proxy-540-v1';
 export const PREVIEW_ALPHA_PROXY_KIND = 'proxy-720-alpha-v3';
+export const PREVIEW_ALPHA_PROXY_540_KIND = 'proxy-540-alpha-v1';
 export const PREVIEW_PROBE_KIND = 'probe-v1';
+
+export function previewProxyKindFor(
+  resolution: PreviewProxyResolution = '720p',
+  preserveAlpha = false,
+): string {
+  if (preserveAlpha) {
+    return resolution === '540p' ? PREVIEW_ALPHA_PROXY_540_KIND : PREVIEW_ALPHA_PROXY_KIND;
+  }
+  return resolution === '540p' ? PREVIEW_PROXY_540_KIND : PREVIEW_PROXY_KIND;
+}
+
+export interface PreviewProxySpec {
+  readonly resolution: PreviewProxyResolution;
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly targetBitrate: number;
+  readonly peakBitrate: number;
+  readonly softwareCrf: number;
+  readonly scaleFilter: string;
+}
+
+export function previewProxySpec(resolution: PreviewProxyResolution = '720p'): PreviewProxySpec {
+  if (resolution === '540p') {
+    return {
+      resolution: '540p',
+      maxWidth: 960,
+      maxHeight: 540,
+      targetBitrate: 1_500_000,
+      peakBitrate: 2_500_000,
+      softwareCrf: 27,
+      scaleFilter: "scale='min(960,iw)':'min(540,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear",
+    };
+  }
+  return {
+    resolution: '720p',
+    maxWidth: 1280,
+    maxHeight: 720,
+    targetBitrate: PROXY_TARGET_BITRATE,
+    peakBitrate: PROXY_PEAK_BITRATE,
+    softwareCrf: 25,
+    scaleFilter: `${PROXY_SCALE}:flags=fast_bilinear`,
+  };
+}
 
 export interface PreviewSourceProbe {
   durationMs: number;
@@ -35,6 +82,7 @@ export interface PreviewSourceProbe {
   pixFmt?: string;
   hasAlpha?: boolean;
   hasAudio?: boolean;
+  audioCodec?: string;
 }
 
 export interface PreviewProcessOutput { stdout: string; stderr: string }
@@ -50,24 +98,57 @@ function appendBounded(value: string, chunk: Buffer): string {
   return next.length <= MAX_CAPTURE_CHARS ? next : next.slice(-MAX_CAPTURE_CHARS / 2);
 }
 
+export function friendlyProxyError(raw: string): string {
+  const message = raw || '';
+  if (/ENOSPC|no space left|disk full/i.test(message)) return '硬盘空间不足，无法生成代理';
+  if (/ENOENT|no such file|media not found/i.test(message)) return '找不到原视频文件，可能已被移动或删除';
+  if (/timed out/i.test(message)) return '转码耗时过长已超时，可点击重试';
+  if (/Invalid data|moov atom|corrupt|could not find codec|Decoder .* not found|Invalid argument/i.test(message)) {
+    return '原视频编码或封装异常，无法解码，可尝试直接播原片';
+  }
+  if (/permission denied|EACCES|EPERM/i.test(message)) return '没有文件访问权限，请检查素材位置';
+  return '转码失败，可点击重试或直接播原片';
+}
+
+export function isTransientProxyError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /abort|cancelled|canceled|timed out|EBUSY|EAGAIN|EMFILE|SIGKILL|SIGTERM/i.test(message);
+}
+
 export function runPreviewProcess(
   command: string,
   args: string[],
   signal: AbortSignal,
   timeoutMs: number,
+  onStdoutLine?: (line: string) => void,
 ): Promise<PreviewProcessOutput> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(abortError()); return; }
     const child = spawnMediaProcess(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
+    let lineBuf = '';
     let timedOut = false;
     const abort = () => child.kill('SIGKILL');
     process.once('exit', abort);
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
-    child.stdout?.on('data', (chunk: Buffer) => { stdout = appendBounded(stdout, chunk); });
+    child.stdout?.on('data', (chunk: Buffer) => {
+      const text = String(chunk);
+      if (onStdoutLine) {
+        lineBuf += text;
+        const lines = lineBuf.split(/\r?\n/);
+        lineBuf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line) onStdoutLine(line);
+        }
+      } else {
+        stdout = appendBounded(stdout, chunk);
+      }
+    });
     child.stderr?.on('data', (chunk: Buffer) => { stderr = appendBounded(stderr, chunk); });
     child.on('error', (error) => {
       clearTimeout(timer);
@@ -79,6 +160,7 @@ export function runPreviewProcess(
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       process.removeListener('exit', abort);
+      if (onStdoutLine && lineBuf) onStdoutLine(lineBuf);
       if (signal.aborted) reject(abortError());
       else if (timedOut) reject(new Error(`${command} timed out`));
       else if (code === 0) resolve({ stdout, stderr });
@@ -139,7 +221,9 @@ export async function probePreviewSource(file: string, signal: AbortSignal): Pro
     packets?: Array<{ stream_index?: number; flags?: string; pts_time?: string; dts_time?: string }>;
   };
   const stream = parsed.streams?.find((candidate) => candidate.codec_type === 'video') ?? parsed.streams?.[0];
-  const hasAudio = Boolean(parsed.streams?.some((candidate) => candidate.codec_type === 'audio'));
+  const audioStream = parsed.streams?.find((candidate) => candidate.codec_type === 'audio');
+  const hasAudio = Boolean(audioStream);
+  const audioCodec = audioStream?.codec_name?.toLowerCase();
   const videoIndex = stream?.index ?? 0;
   const keyframeFrames = (parsed.packets ?? [])
     .filter((packet) => packet.stream_index === videoIndex && typeof packet.flags === 'string' && packet.flags.includes('K'))
@@ -161,6 +245,7 @@ export async function probePreviewSource(file: string, signal: AbortSignal): Pro
     pixFmt: stream?.pix_fmt?.toLowerCase() ?? '',
     hasAlpha: hasAlphaChannel(stream?.pix_fmt, stream?.tags),
     hasAudio,
+    ...(audioCodec ? { audioCodec } : {}),
   };
 }
 
@@ -190,90 +275,181 @@ export function previewProxyReason(probe: PreviewSourceProbe, force: boolean): s
   return null;
 }
 
+export interface PreviewProxyEncodeOptions {
+  resolution?: PreviewProxyResolution;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  audioCodec?: string;
+  progressPipe?: boolean;
+}
+
 export function previewProxyEncodeArgs(
   file: string,
   output: string,
   encoder: H264Encoder = 'libx264',
   frameRate = 30,
   decodeArgs: readonly string[] = [],
+  options: PreviewProxyEncodeOptions = {},
 ): string[] {
   const threads = String(Math.min(4, ffmpegThreadCount(), Math.max(2, Math.floor(availableParallelism() / 2))));
+  const spec = previewProxySpec(options.resolution ?? '720p');
   const software = encoder === 'libx264';
   const encoding = software
-    ? ['-c:v', encoder, '-preset', 'ultrafast', '-tune', 'fastdecode', '-crf', '25', '-pix_fmt', 'yuv420p',
-      '-maxrate', String(PROXY_PEAK_BITRATE), '-bufsize', String(PROXY_PEAK_BITRATE)]
-    : h264EncodingArgs({ encoder, targetBitrate: PROXY_TARGET_BITRATE,
-      maxBitrate: PROXY_PEAK_BITRATE, bufferSize: PROXY_PEAK_BITRATE });
+    ? ['-c:v', encoder, '-preset', 'ultrafast', '-tune', 'fastdecode', '-crf', String(spec.softwareCrf), '-pix_fmt', 'yuv420p',
+      '-maxrate', String(spec.peakBitrate), '-bufsize', String(spec.peakBitrate)]
+    : h264EncodingArgs({ encoder, targetBitrate: spec.targetBitrate,
+      maxBitrate: spec.peakBitrate, bufferSize: spec.peakBitrate });
   const profile = encoder === 'h264_amf' || encoder === 'h264_vaapi' ? 'constrained_baseline' : 'baseline';
+  const needsScale = !(
+    options.sourceWidth && options.sourceHeight
+    && options.sourceWidth <= spec.maxWidth
+    && options.sourceHeight <= spec.maxHeight
+  );
+  const filterChain = h264FilterChain(encoder, needsScale ? [spec.scaleFilter] : []);
+  const audioArgs = options.audioCodec && COPYABLE_MP4_AUDIO_CODECS.has(options.audioCodec.toLowerCase())
+    ? ['-c:a', 'copy']
+    : ['-c:a', 'aac', '-b:a', '128k'];
   return [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-    ...h264GlobalArgs(encoder), '-filter_threads', '1', '-threads', threads, ...decodeArgs, '-i', file,
+    ...h264GlobalArgs(encoder), '-filter_threads', threads, '-threads', threads, ...decodeArgs, '-i', file,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
-    '-vf', h264FilterChain(encoder, [PROXY_SCALE]), ...encoding,
+    ...(filterChain ? ['-vf', filterChain] : []),
+    ...encoding,
+    ...(encoder === 'h264_amf' ? ['-quality', 'speed'] : []),
     '-threads', threads, '-profile:v', profile, '-bf', '0',
-    // Some hardware encoders ignore force_key_frames. Their GOP length is in frames.
-    ...(software ? [] : ['-g', String(Math.max(1, Math.floor(frameRate / 2)))]),
-    ...(encoder === 'h264_amf' ? ['-gops_per_idr', '1'] : []),
-    '-force_key_frames', 'expr:gte(t,n_forced*0.5)', '-movflags', '+faststart',
-    '-c:a', 'aac', '-b:a', '128k', output,
+    // Hardware encoders enforce keyframe cadence via GOP length; software libx264 uses force_key_frames.
+    ...(software ? ['-force_key_frames', 'expr:gte(t,n_forced*0.5)'] : ['-g', String(Math.max(1, Math.floor(frameRate / 2)))]),
+    '-movflags', '+faststart',
+    ...(options.progressPipe ? ['-progress', 'pipe:1', '-nostats'] : []),
+    ...audioArgs, output,
   ];
 }
 
 const disqualifiedAutoHardwareEncoders = new Set<H264Encoder>();
+const verifiedHardwareEncoders = new Set<H264Encoder>();
 
 export function previewAlphaProxyEncodeArgs(
   file: string,
   output: string,
   frameRate = 30,
   sourceCodec = '',
+  resolution: PreviewProxyResolution = '720p',
+  progressPipe = false,
 ): string[] {
   const threads = String(Math.min(4, ffmpegThreadCount(), Math.max(1, Math.floor(availableParallelism() / 4))));
   const keyframeInterval = String(Math.max(1, Math.floor(frameRate / 2)));
   const inputDecoder = sourceCodec === 'vp9' ? ['-c:v', 'libvpx-vp9'] : sourceCodec === 'vp8' ? ['-c:v', 'libvpx'] : [];
+  const spec = previewProxySpec(resolution);
   return [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-    '-filter_threads', '1', '-threads', threads, ...inputDecoder, '-i', file,
+    '-filter_threads', threads, '-threads', threads, ...inputDecoder, '-i', file,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
-    '-vf', PROXY_SCALE,
+    '-vf', spec.scaleFilter,
     '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p',
     '-metadata:s:v:0', 'alpha_mode=1', '-auto-alt-ref', '0',
     '-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1',
     '-tile-columns', '2', '-frame-parallel', '1',
     '-crf', '32', '-b:v', '0', '-g', keyframeInterval,
     '-threads', threads,
+    ...(progressPipe ? ['-progress', 'pipe:1', '-nostats'] : []),
     '-c:a', 'libopus', '-b:a', '96k', output,
   ];
 }
 
+function createProgressLineHandler(
+  durationMs: number | undefined,
+  onProgress?: (progress: number) => void,
+): ((line: string) => void) | undefined {
+  if (!onProgress || !durationMs || durationMs <= 0) return undefined;
+  let lastPct = -1;
+  let lastEmitAt = 0;
+  return (line: string) => {
+    const match = line.match(/^out_time_us=(\d+)$/);
+    if (!match) return;
+    const outTimeUs = Number(match[1]);
+    if (!Number.isFinite(outTimeUs) || outTimeUs < 0) return;
+    const pct = Math.min(99, Math.max(0, Math.round(outTimeUs / (durationMs * 10))));
+    const now = Date.now();
+    if (pct > lastPct && (pct - lastPct >= 2 || now - lastEmitAt >= 250)) {
+      lastPct = pct;
+      lastEmitAt = now;
+      onProgress(pct);
+    }
+  };
+}
+
 export async function buildPreviewProxy(file: string, output: string, signal: AbortSignal, {
   preferred, frameRate = 30, preserveAlpha = false, sourceCodec = '',
-}: { preferred?: H264Encoder; frameRate?: number; preserveAlpha?: boolean; sourceCodec?: string } = {}): Promise<void> {
+  resolution = '720p', sourceWidth, sourceHeight, audioCodec, durationMs, onProgress,
+}: {
+  preferred?: H264Encoder;
+  frameRate?: number;
+  preserveAlpha?: boolean;
+  sourceCodec?: string;
+  resolution?: PreviewProxyResolution;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  audioCodec?: string;
+  durationMs?: number;
+  onProgress?: (progress: number) => void;
+} = {}): Promise<void> {
   if (signal.aborted) throw abortError();
   const ffmpeg = ffmpegBin();
+  const progressHandler = createProgressLineHandler(durationMs, onProgress);
+  const progressPipe = Boolean(progressHandler);
   if (preserveAlpha) {
-    await runPreviewProcess(ffmpeg, previewAlphaProxyEncodeArgs(file, output, frameRate, sourceCodec), signal, PROXY_TIMEOUT_MS);
+    await runPreviewProcess(
+      ffmpeg,
+      previewAlphaProxyEncodeArgs(file, output, frameRate, sourceCodec, resolution, progressPipe),
+      signal,
+      PROXY_TIMEOUT_MS,
+      progressHandler,
+    );
     return;
   }
   const resolvedCandidate = preferred ?? await resolveH264Encoder(ffmpeg);
   const encoder = !preferred && disqualifiedAutoHardwareEncoders.has(resolvedCandidate) ? 'libx264' : resolvedCandidate;
-  const decodeArgs = encoder === 'libx264' ? [] : await resolveHwDecodeArgs(ffmpeg, encoder);
+  // On AMD AMF with <=1080p H.264, CPU decode avoids GPU->CPU->GPU roundtrip for CPU scaling
+  // and keeps the hardware video decoder free for live preview playback.
+  const skipHwDecodeForAmf = encoder === 'h264_amf'
+    && sourceCodec === 'h264'
+    && Math.max(sourceWidth ?? 0, sourceHeight ?? 0) <= 1920;
+  const decodeArgs = encoder === 'libx264' || skipHwDecodeForAmf ? [] : await resolveHwDecodeArgs(ffmpeg, encoder);
   const deadline = Date.now() + PROXY_TIMEOUT_MS;
+  const encodeOptions: PreviewProxyEncodeOptions = {
+    resolution, sourceWidth, sourceHeight, audioCodec, progressPipe,
+  };
   try {
-    await runPreviewProcess(ffmpeg, previewProxyEncodeArgs(file, output, encoder, frameRate, decodeArgs), signal, PROXY_TIMEOUT_MS);
-    if (encoder !== 'libx264') {
+    await runPreviewProcess(
+      ffmpeg,
+      previewProxyEncodeArgs(file, output, encoder, frameRate, decodeArgs, encodeOptions),
+      signal,
+      PROXY_TIMEOUT_MS,
+      progressHandler,
+    );
+    if (encoder !== 'libx264' && !verifiedHardwareEncoders.has(encoder)) {
       const probe = await probePreviewSource(output, signal);
       const maxGap = 0.5 + 1 / frameRate + 0.001;
       const singleGopShortClip = probe.durationMs > 0 && probe.durationMs <= 600 && probe.maxKeyframeGapSeconds === null;
       if (probe.hasBFrames || (!singleGopShortClip && (probe.maxKeyframeGapSeconds === null || probe.maxKeyframeGapSeconds > maxGap))) {
         throw new Error('Hardware preview proxy has incompatible keyframe spacing or B-frames');
       }
+      verifiedHardwareEncoders.add(encoder);
     }
   } catch (error) {
     if (encoder === 'libx264' || signal.aborted || Date.now() >= deadline) throw error;
-    if (!preferred) disqualifiedAutoHardwareEncoders.add(encoder);
+    const isGlobalEncoderFailure = shouldFallbackH264Encoder(encoder, error)
+      || /incompatible keyframe spacing/i.test(error instanceof Error ? error.message : String(error ?? ''));
+    if (!preferred && isGlobalEncoderFailure) disqualifiedAutoHardwareEncoders.add(encoder);
     console.warn(`[preview-proxy] ${h264EncoderFallbackReason(encoder, error)}; falling back to libx264`);
     await unlink(output).catch(() => {});
-    await runPreviewProcess(ffmpeg, previewProxyEncodeArgs(file, output), signal, Math.max(1, deadline - Date.now()));
+    await runPreviewProcess(
+      ffmpeg,
+      previewProxyEncodeArgs(file, output, 'libx264', frameRate, [], encodeOptions),
+      signal,
+      Math.max(1, deadline - Date.now()),
+      progressHandler,
+    );
   }
 }
 
@@ -302,16 +478,16 @@ interface PreviewProxyDependencies {
   logError: (message: string) => void;
 }
 
-type ProxyPayload = {
+export type ProxyPayload = {
   source: Pick<PreviewSourceProbe, 'durationMs' | 'width' | 'height' | 'codec' | 'longGop'> & { src: string; hasAlpha: boolean; hasAudio?: boolean };
   proxy:
     | { status: 'not-needed'; reason: string }
     | { status: 'deferred'; reason: string }
     | { status: 'ready'; reason: string; previewSrc: string }
-    | { status: 'failed'; reason: string; error: string };
+    | { status: 'failed'; reason: string; error: string; friendlyError?: string };
 };
 
-function sourcePayload(src: string, probe: PreviewSourceProbe): ProxyPayload['source'] {
+export function sourcePayload(src: string, probe: PreviewSourceProbe): ProxyPayload['source'] {
   return {
     src,
     durationMs: probe.durationMs,
@@ -324,16 +500,24 @@ function sourcePayload(src: string, probe: PreviewSourceProbe): ProxyPayload['so
   };
 }
 
-async function previousFailure(path: string): Promise<{ reason: string; error: string } | null> {
+export async function previousFailure(path: string): Promise<{ reason: string; error: string; friendlyError?: string } | null> {
   if (!existsSync(path)) return null;
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as { reason: string; error: string };
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as { reason?: string; error?: string; friendlyError?: string };
+    if (typeof parsed?.reason === 'string' && typeof parsed?.error === 'string') {
+      return {
+        reason: parsed.reason,
+        error: parsed.error,
+        friendlyError: parsed.friendlyError ?? friendlyProxyError(parsed.error),
+      };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-async function readCachedProbe(path: string): Promise<PreviewSourceProbe | null> {
+export async function readCachedProbe(path: string): Promise<PreviewSourceProbe | null> {
   if (!existsSync(path)) return null;
   try {
     const parsed = JSON.parse(await readFile(path, 'utf8')) as Partial<PreviewSourceProbe>;
@@ -350,6 +534,18 @@ async function readCachedProbe(path: string): Promise<PreviewSourceProbe | null>
     // Re-probe if cache file is unreadable
   }
   return null;
+}
+
+export async function buildProxyFileUrl(
+  src: string,
+  proxyPath: string,
+  preserveAlpha: boolean,
+  resolution: PreviewProxyResolution,
+): Promise<string> {
+  const formatParam = preserveAlpha ? '&format=webm' : '';
+  const resParam = resolution !== '720p' ? `&res=${resolution}` : '';
+  const mtimeMs = (await stat(proxyPath)).mtimeMs;
+  return `/api/preview-proxy-file?src=${encodeURIComponent(src)}${formatParam}${resParam}&revision=${Math.floor(mtimeMs)}`;
 }
 
 async function resolveProbeWithCache(
@@ -379,6 +575,7 @@ async function createProxyPayloadFromProbe(
   src: string,
   force: boolean,
   probeOnly: boolean,
+  resolution: PreviewProxyResolution,
   paths: {
     standardProxy: string;
     standardStatus: string;
@@ -399,13 +596,11 @@ async function createProxyPayloadFromProbe(
   const preserveAlpha = Boolean(probe.hasAlpha);
   const proxyPath = preserveAlpha ? paths.alphaProxy : paths.standardProxy;
   const statusPath = preserveAlpha ? paths.alphaStatus : paths.standardStatus;
-  const formatParam = preserveAlpha ? '&format=webm' : '';
-  const previewSource = async () => (
-    `/api/preview-proxy-file?src=${encodeURIComponent(src)}${formatParam}&revision=${Math.floor((await stat(proxyPath)).mtimeMs * 1000)}`
-  );
   // A rebuilt file at the same URL can reuse a poisoned browser/decoder cache.
   // The revision changes only when this derivative is actually replaced.
-  if (existsSync(proxyPath)) return { source, proxy: { status: 'ready', reason, previewSrc: await previewSource() } };
+  if (existsSync(proxyPath)) {
+    return { source, proxy: { status: 'ready', reason, previewSrc: await buildProxyFileUrl(src, proxyPath, preserveAlpha, resolution) } };
+  }
   const failed = await previousFailure(statusPath);
   if (failed) return { source, proxy: { status: 'failed', ...failed } };
   if (probeOnly && !force) {
@@ -416,15 +611,23 @@ async function createProxyPayloadFromProbe(
       frameRate: probe.frameRate,
       preserveAlpha,
       sourceCodec: probe.codec,
+      resolution,
+      sourceWidth: probe.width,
+      sourceHeight: probe.height,
+      audioCodec: probe.audioCodec,
+      durationMs: probe.durationMs,
     }));
     await unlink(statusPath).catch(() => {});
-    return { source, proxy: { status: 'ready', reason, previewSrc: await previewSource() } };
+    return { source, proxy: { status: 'ready', reason, previewSrc: await buildProxyFileUrl(src, proxyPath, preserveAlpha, resolution) } };
   } catch (error) {
     if (signal.aborted) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    await deps.atomicBuild(statusPath, (tmp) => writeFile(tmp, JSON.stringify({ reason, error: message })));
+    const friendlyError = friendlyProxyError(message);
+    if (!isTransientProxyError(error, signal)) {
+      await deps.atomicBuild(statusPath, (tmp) => writeFile(tmp, JSON.stringify({ reason, error: message, friendlyError })));
+    }
     deps.logError(`[preview-proxy] ${message}`);
-    return { source, proxy: { status: 'failed', reason, error: message } };
+    return { source, proxy: { status: 'failed', reason, error: message, friendlyError } };
   }
 }
 
@@ -441,12 +644,16 @@ export async function handlePreviewProxy(
     const retry = url.searchParams.get('retry') === '1';
     const force = url.searchParams.get('force') === '1' || retry;
     const probeOnly = !force && url.searchParams.get('probeOnly') === '1';
+    const rawRes = url.searchParams.get('res');
+    const resolution = rawRes ? normalizePreviewProxyResolution(rawRes) : getPreviewProxyResolution();
+    const standardKind = previewProxyKindFor(resolution, false);
+    const alphaKind = previewProxyKindFor(resolution, true);
     const paths = {
       probe: deps.cachePath(hit.name, hit.source, PREVIEW_PROBE_KIND, 'json'),
-      standardProxy: deps.cachePath(hit.name, hit.source, PREVIEW_PROXY_KIND, 'mp4'),
-      standardStatus: deps.cachePath(hit.name, hit.source, `${PREVIEW_PROXY_KIND}-status`, 'json'),
-      alphaProxy: deps.cachePath(hit.name, hit.source, PREVIEW_ALPHA_PROXY_KIND, 'webm'),
-      alphaStatus: deps.cachePath(hit.name, hit.source, `${PREVIEW_ALPHA_PROXY_KIND}-status`, 'json'),
+      standardProxy: deps.cachePath(hit.name, hit.source, standardKind, 'mp4'),
+      standardStatus: deps.cachePath(hit.name, hit.source, `${standardKind}-status`, 'json'),
+      alphaProxy: deps.cachePath(hit.name, hit.source, alphaKind, 'webm'),
+      alphaStatus: deps.cachePath(hit.name, hit.source, `${alphaKind}-status`, 'json'),
     };
     if (retry) {
       // Only this source's derivative artifacts, never the master media.
@@ -472,8 +679,7 @@ export async function handlePreviewProxy(
     const proxyPath = preserveAlpha ? paths.alphaProxy : paths.standardProxy;
     const statusPath = preserveAlpha ? paths.alphaStatus : paths.standardStatus;
     if (existsSync(proxyPath)) {
-      const formatParam = preserveAlpha ? '&format=webm' : '';
-      const previewSrc = `/api/preview-proxy-file?src=${encodeURIComponent(src)}${formatParam}&revision=${Math.floor((await stat(proxyPath)).mtimeMs * 1000)}`;
+      const previewSrc = await buildProxyFileUrl(src, proxyPath, preserveAlpha, resolution);
       if (!res.destroyed) deps.sendJson(res, 200, { source, proxy: { status: 'ready', reason, previewSrc } });
       return;
     }
@@ -489,7 +695,7 @@ export async function handlePreviewProxy(
     // Long proxy builds keep their bounded queue lease when the view disconnects.
     const transcodeKey = force ? `${paths.standardProxy}#force` : paths.standardProxy;
     const payload = await deps.runDerivative(req, res, transcodeKey, (signal) => (
-      createProxyPayloadFromProbe(probe, hit, src, force, false, paths, deps, signal)
+      createProxyPayloadFromProbe(probe, hit, src, force, false, resolution, paths, deps, signal)
     ), paths.standardProxy, true, force ? 'high' : 'normal');
     if (!res.destroyed) deps.sendJson(res, 200, payload);
   } catch (error) {
@@ -507,9 +713,14 @@ export async function handlePreviewProxyFile(
     if (!hit) return;
     const url = new URL(req.url ?? '/', 'http://localhost');
     const isAlphaWebm = url.searchParams.get('format') === 'webm';
-    const proxyPath = isAlphaWebm
-      ? deps.cachePath(hit.name, hit.source, PREVIEW_ALPHA_PROXY_KIND, 'webm')
-      : deps.cachePath(hit.name, hit.source, PREVIEW_PROXY_KIND, 'mp4');
+    const rawRes = url.searchParams.get('res');
+    const resolution = rawRes ? normalizePreviewProxyResolution(rawRes) : '720p';
+    const proxyPath = deps.cachePath(
+      hit.name,
+      hit.source,
+      previewProxyKindFor(resolution, isAlphaWebm),
+      isAlphaWebm ? 'webm' : 'mp4',
+    );
     if (!existsSync(proxyPath)) {
       deps.sendJson(res, 404, { error: 'preview proxy is not ready' });
       return;

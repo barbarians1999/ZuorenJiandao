@@ -54,11 +54,32 @@ try {
   assert.equal(clearMcpDiscovery({ home, pid: 9999 }), false, 'mismatched PID must not clear discovery file');
   assert.ok(readMcpDiscovery({ home }), 'discovery file stays intact for live PID');
 
-  assert.equal(clearMcpDiscovery({ home, pid: 4242 }), true, 'matching PID clears discovery file');
+  assert.equal(clearMcpDiscovery({ home, pid: 4242, origin: 'http://127.0.0.1:5999' }), false, 'mismatched origin must not clear discovery file');
+  assert.ok(readMcpDiscovery({ home }), 'discovery file stays intact on origin mismatch');
+
+  assert.equal(clearMcpDiscovery({ home, pid: 4242, origin: 'http://127.0.0.1:5199' }), true, 'matching PID + origin clears discovery file');
   assert.equal(readMcpDiscovery({ home }), null);
   assert.equal(clearMcpDiscovery({ home, pid: 4242 }), false);
 
-  console.log('✓ mcp-discovery: atomic write, profile isolation, no secret leak, PID-safe cleanup');
+  const liveRes = writeMcpDiscovery({
+    home,
+    origin: 'http://127.0.0.1:5199',
+    version: '0.7.0',
+    pid: process.pid,
+  });
+  assert.equal(liveRes.written, true);
+  const blockedRes = writeMcpDiscovery({
+    home,
+    origin: 'http://127.0.0.1:5999',
+    version: '0.7.0',
+    pid: process.pid + 99999,
+  });
+  assert.equal(blockedRes.written, false, 'secondary instance must not overwrite live primary discovery.json');
+  assert.equal(readMcpDiscovery({ home })?.origin, 'http://127.0.0.1:5199');
+  assert.equal(readMcpDiscovery({ home })?.pid, process.pid);
+  assert.equal(clearMcpDiscovery({ home, pid: process.pid, origin: 'http://127.0.0.1:5199' }), true);
+
+  console.log('✓ mcp-discovery: atomic write, live-primary guard, origin-safe cleanup');
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

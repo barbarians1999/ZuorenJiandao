@@ -60,6 +60,8 @@ export interface ScheduledAudioSegment {
   fromVideo: boolean;
   duckIntervals?: Array<[number, number]>;
   duckFactor?: number;
+  duckAttackSec?: number;
+  duckReleaseSec?: number;
   crossfades?: Array<{ direction: 'in' | 'out'; startFrame: number; durationFrames: number }>;
   volumeKeyframes?: Array<{ frame: number; value: number }>;
 }
@@ -97,7 +99,7 @@ export function computeAudioSampleWindow(
   sampleRate?: number,
 ): AudioSampleWindow;
 export function voiceIsolationMix(strength: unknown): { dry: number; wet: number };
-export function mergeFrameRanges(ranges: ReadonlyArray<readonly [number, number]>, boundStart?: number, boundEnd?: number): Array<[number, number]>;
+export function mergeFrameRanges(ranges: ReadonlyArray<readonly [number, number]>, boundStart?: number, boundEnd?: number, mergeGapFrames?: number): Array<[number, number]>;
 export function trackKindForSchedule(state: unknown, id: string): 'video' | 'audio' | 'caption';
 export function isVisualOverlayItemVisible(state: unknown, item: unknown): boolean;
 export function hasPotentialClipAudio(item: unknown): boolean;

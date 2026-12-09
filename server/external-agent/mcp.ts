@@ -68,7 +68,7 @@ import {
 } from './mcp-result.ts';
 export { toMcpContent, toStructuredContent } from './mcp-result.ts';
 
-export const ZUOREN_SKILL_BASELINE = '0.6.14.0';
+export const ZUOREN_SKILL_BASELINE = '0.7.1.0';
 export const OPENCHATCUT_SKILL_BASELINE = ZUOREN_SKILL_BASELINE;
 export const MCP_SESSION_IDLE_LIMIT_MS = 60 * 60 * 1000;
 export const MCP_SESSION_COUNT_LIMIT = 64;

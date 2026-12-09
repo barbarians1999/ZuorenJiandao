@@ -282,8 +282,8 @@ button, input, select { font: inherit; }
   user-select:none;
 }
 .cc-window-titlebar--windows {
-  /* Window-controls-overlay exposes its real safe area even at custom UI zoom; runtime variable tracks shrink/scale zoom. */
-  padding-right:max(var(--cc-win-titlebar-safe-right, 168px), calc(100% - env(titlebar-area-width, 100%) + 18px)) !important;
+  position:relative;
+  padding-right:132px !important;
   app-region:drag;
   user-select:none;
 }
@@ -299,6 +299,26 @@ button, input, select { font: inherit; }
   transform:translateY(-50%);
   app-region:no-drag;
 }
+.cc-window-controls--windows {
+  left:auto; right:12px; gap:4px; height:32px;
+  padding-left:10px;
+  border-left:1px solid var(--cc-border);
+}
+.cc-window-control-win {
+  appearance:none; width:32px; height:32px; min-width:32px; padding:0;
+  border:1px solid transparent; border-radius:999px; background:transparent;
+  color:var(--cc-text-muted); display:inline-grid; place-items:center;
+  cursor:pointer; transition:background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.cc-window-control-win:not(.cc-window-control-win--close):hover { background:var(--cc-hover); color:var(--cc-text-strong); }
+.cc-window-control-win--close:hover {
+  background:color-mix(in srgb, var(--cc-danger) 16%, transparent);
+  border-color:color-mix(in srgb, var(--cc-danger) 30%, transparent);
+  color:var(--cc-danger);
+}
+.cc-window-control-win--close:active { background:color-mix(in srgb, var(--cc-danger) 26%, transparent); color:var(--cc-danger); }
+.cc-window-control-win:focus-visible { outline:2px solid var(--cc-accent); outline-offset:2px; }
+html.cc-window-inactive .cc-window-controls--windows { opacity:0.45; }
 .cc-window-control {
   appearance:none; position:relative; width:20px; height:20px; min-width:20px; padding:4px;
   box-sizing:border-box; flex:0 0 20px; align-self:center; margin:0;
@@ -1142,11 +1162,11 @@ html[data-cc-tooltip-host="ready"] .cc-tip::after { display:none !important; }
 .cc-timeline-tool-separator { width:var(--cc-timeline-control-gap); flex:0 0 var(--cc-timeline-control-gap); }
 .cc-timeline-mode-label { height:22px; display:inline-flex; align-items:center; padding:0 6px; border:0.5px solid var(--cc-border); border-radius:4px; color:var(--cc-text-dim); font-size:10px; white-space:nowrap; }
 .cc-timeline-mode-label.is-blade,.cc-timeline-mode-label.is-pen { color:var(--cc-accent); border-color:color-mix(in srgb, var(--cc-accent) 48%, var(--cc-border)); }
-.cc-track-create { position:relative; width:auto; height:24px; flex:0 0 auto; }
+.cc-track-create { position:relative; width:auto; height:auto; display:inline-flex; align-items:center; flex:0 0 auto; }
 .cc-track-create > summary { width:auto; min-width:24px; height:24px; padding:0 8px; display:inline-flex; align-items:center; justify-content:center; gap:4px; border-radius:4px; color:var(--cc-text-muted); font-size:12px; white-space:nowrap; cursor:pointer; list-style:none; }
 .cc-track-create > summary::-webkit-details-marker { display:none; }
 .cc-track-create > summary:hover,.cc-track-create[open] > summary { background:var(--cc-hover); color:var(--cc-text); }
-.cc-track-create-menu { position:absolute; top:30px; left:0; z-index:95; width:184px; padding:5px; border:0.5px solid var(--cc-border); border-radius:6px; background:var(--cc-panel-alt); box-shadow:0 8px 24px rgba(var(--cc-shadow-rgb), 0.67); }
+.cc-track-create-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:95; width:184px; padding:5px; border:0.5px solid var(--cc-border); border-radius:6px; background:var(--cc-panel-alt); box-shadow:0 8px 24px rgba(var(--cc-shadow-rgb), 0.67); }
 .cc-track-create-title { padding:3px 7px 6px; color:var(--cc-text-dim); font-size:10px; }
 .cc-track-create-menu button { width:100%; min-height:30px; display:flex; align-items:center; gap:8px; padding:4px 7px; border:0; border-radius:4px; background:transparent; color:var(--cc-text); font-size:12px; text-align:left; cursor:pointer; }
 .cc-track-create-menu button:hover:not(:disabled) { background:var(--cc-hover); }

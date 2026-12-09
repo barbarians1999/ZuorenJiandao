@@ -13,6 +13,12 @@ import {
   subscribePreviewSourceMeta,
   getPreviewSourceMetaVersion,
   previewProxyState,
+  reportPreviewPlaybackFailure,
+  forcePreviewProxy,
+  retryPreviewProxies,
+  setBackgroundProxyPaused,
+  getProxySessionSummary,
+  resetClientPreviewProxyCache,
 } from './previewMedia';
 import { resetPlaybackActivityForTests, setPlaybackBusy } from './playbackActivity';
 import { setPreviewSourceMode } from './qualityPolicy';
@@ -201,5 +207,59 @@ await pausedAutoPromise;
 assert.equal(deferredUrls.length, 2, 'queued auto-proxy resumes automatically when playback becomes idle');
 assert.doesNotMatch(deferredUrls[1]!, /probeOnly=1/);
 resetPlaybackActivityForTests();
+
+// Transient decode stall on a ready proxy must NOT mark it permanently failed.
+const readyClip = '/media/uploads/ready-clip.mp4';
+globalThis.fetch = async () => Response.json({
+  source: { src: readyClip, durationMs: 10_000, width: 1920, height: 1080, codec: 'h264', longGop: false },
+  proxy: { status: 'ready', reason: 'high-hd-bitrate', previewSrc: '/api/preview-proxy-file?src=ready-clip' },
+});
+await requestPreviewProxy(readyClip);
+reportPreviewPlaybackFailure(readyClip, 'video-decode-stalled');
+assert.equal(previewProxyState(readyClip).status, 'ready', 'transient stall preserves healthy ready proxy');
+reportPreviewPlaybackFailure(readyClip, 'zero-video-dimensions');
+assert.equal(previewProxyState(readyClip).status, 'failed', 'real decode failure marks ready proxy failed for recovery');
+
+// Async control helpers (force, pause, retry) update session summary and proxy state cleanly
+const asyncClip = '/media/uploads/async-clip.mp4';
+const controlPayloads: Array<Record<string, unknown>> = [];
+globalThis.fetch = async (_input, init) => {
+  const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+  controlPayloads.push(body);
+  const paused = body.action === 'pause';
+  return Response.json({
+    paused,
+    playbackPaused: false,
+    userPaused: paused,
+    resolution: '720p',
+    summary: {
+      total: 1, queued: paused ? 1 : 0, probing: 0, running: paused ? 0 : 1,
+      ready: 0, failed: 0, skipped: 0,
+      paused, playbackPaused: false, userPaused: paused, resolution: '720p',
+      activeSrc: paused ? null : asyncClip, activeProgress: paused ? null : 35,
+    },
+    items: [{
+      src: asyncClip,
+      proxy: paused
+        ? { status: 'queued', reason: 'forced-by-user' }
+        : { status: 'running', reason: 'forced-by-user', progress: 35 },
+      forced: true,
+    }],
+  });
+};
+setPreviewSourceMode('proxy');
+await forcePreviewProxy(asyncClip);
+assert.equal(controlPayloads[0]?.action, 'force');
+assert.equal(getProxySessionSummary().activeProgress, 35);
+const asyncState = previewProxyState(asyncClip);
+assert.equal(asyncState.status, 'loading');
+if (asyncState.status === 'loading') assert.equal(asyncState.progress, 35);
+
+await setBackgroundProxyPaused(true);
+assert.equal(getProxySessionSummary().userPaused, true);
+await retryPreviewProxies([asyncClip]);
+assert.equal(controlPayloads.at(-1)?.action, 'retry');
+resetClientPreviewProxyCache();
+assert.equal(getProxySessionSummary().total, 0);
 
 console.log('previewMedia.verify: ok');

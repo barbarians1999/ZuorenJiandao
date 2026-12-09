@@ -10,9 +10,13 @@ import {
   handlePreviewProxyFile,
   hasAlphaChannel,
   PREVIEW_ALPHA_PROXY_KIND,
+  PREVIEW_PROXY_540_KIND,
   PREVIEW_PROXY_KIND,
+  friendlyProxyError,
+  isTransientProxyError,
   previewAlphaProxyEncodeArgs,
   previewProxyEncodeArgs,
+  previewProxyKindFor,
   previewProxyReason,
   probePreviewSource,
   type PreviewSourceProbe,
@@ -147,12 +151,31 @@ try {
   const codecThreadCaps = encodeArgs.flatMap((arg, index) => arg === '-threads' ? [Number(encodeArgs[index + 1])] : []);
   assert.equal(codecThreadCaps.length, 2, 'cap the decoder and both software/hardware encode routes independently');
   assert(codecThreadCaps.every(cap => cap >= 1 && cap <= 4));
-  const amf = previewProxyEncodeArgs(original, 'amf.mp4', 'h264_amf', 25);
+  const amf = previewProxyEncodeArgs(original, 'amf.mp4', 'h264_amf', 25, [], { resolution: '540p', audioCodec: 'aac' });
   assert(amf.includes('h264_amf') && amf.includes('nv12') && amf.includes('-maxrate'));
   assert.equal(amf[amf.indexOf('-profile:v') + 1], 'constrained_baseline');
   assert.equal(amf[amf.indexOf('-g') + 1], '12', 'hardware GOP follows the source frame rate');
+  assert.equal(amf[amf.indexOf('-quality') + 1], 'speed', 'AMD AMF enables speed quality mode');
+  assert.deepEqual(amf.slice(amf.indexOf('-c:a'), amf.indexOf('-c:a') + 2), ['-c:a', 'copy'], 'AAC audio stream copies without re-encode');
   assert.deepEqual(amf.slice(amf.indexOf('-bf'), amf.indexOf('-bf') + 2), ['-bf', '0']);
   assert(!amf.includes('ultrafast'), 'do not send software-only options to a hardware encoder');
+  assert.equal(previewProxyKindFor('720p', false), PREVIEW_PROXY_KIND);
+  assert.equal(previewProxyKindFor('540p', false), PREVIEW_PROXY_540_KIND);
+  assert.equal(isTransientProxyError(new Error('ffmpeg timed out')), true);
+  assert.equal(isTransientProxyError(new Error('Invalid data found when processing input')), false);
+  assert.match(friendlyProxyError('ENOSPC: no space left on device'), /硬盘空间不足/);
+  const noScaleArgs = previewProxyEncodeArgs(original, 'noscale.mp4', 'libx264', 30, [], {
+    resolution: '720p', sourceWidth: 1280, sourceHeight: 720,
+  });
+  assert.equal(noScaleArgs.includes('-vf'), false, 'skip scale filter when source already fits target resolution');
+  const progressEvents: number[] = [];
+  const progressOut = join(directory, 'progress.mp4');
+  await buildPreviewProxy(original, progressOut, new AbortController().signal, {
+    preferred: 'libx264',
+    durationMs: 300,
+    onProgress: (pct) => { progressEvents.push(pct); },
+  });
+  assert((await readFile(progressOut)).length > 0, 'progress-enabled proxy build produces valid output');
   const unavailable = process.platform === 'darwin' ? 'h264_amf' : 'h264_videotoolbox';
   const fallbackOutput = join(directory, 'fallback.mp4');
   await buildPreviewProxy(original, fallbackOutput, new AbortController().signal, { preferred: unavailable });

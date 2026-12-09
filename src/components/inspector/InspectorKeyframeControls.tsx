@@ -1,7 +1,12 @@
 import { useState, type CSSProperties, type PropsWithChildren } from 'react';
 import type { ClipTransform, Keyframe, KeyframeEasing, KeyframeProp, TimelineItem } from '../../editor/types';
 import { sampleKeyframes } from '../../editor/keyframes';
-import { KEYFRAME_PROPS, getKeyframePropertyDefinition } from '../../editor/keyframeRegistry';
+import {
+  KEYFRAME_PROPS,
+  getKeyframePropertyDefinition,
+  is3dTransformKeyframeProp,
+  isFilterKeyframeProp,
+} from '../../editor/keyframeRegistry';
 import { useT } from '../../i18n/locale';
 import { isMacPlatform } from '../../shortcuts/match';
 import { Icon } from '../icons';
@@ -246,19 +251,55 @@ export function TransformControl({
   const rows = KEYFRAME_PROPS
     .map(getKeyframePropertyDefinition)
     // Volume is not part of the transform stack — VolumeControl has its own keyframe track
-    // Mask channels have their own geometry section and must not be duplicated here.
-    .filter((definition) => !definition.id.startsWith('mask') && definition.id !== 'volume' && definition.supports(item));
-  const hasSpatialMultiKeyframes = ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation'].some(
+    // Mask channels and filters have their own sections and must not be duplicated here.
+    .filter((definition) => !definition.id.startsWith('mask')
+      && definition.id !== 'volume'
+      && !isFilterKeyframeProp(definition.id)
+      && definition.supports(item));
+  const coreRows = rows.filter((definition) => !is3dTransformKeyframeProp(definition.id));
+  const perspectiveRows = rows.filter((definition) => is3dTransformKeyframeProp(definition.id));
+  const has3dActive = perspectiveRows.some((definition) => (
+    !!item.keyframes?.[definition.id]?.length
+    || Math.abs(definition.getBaseValue(item) - definition.defaultValue) >= 1e-4
+  ));
+  const spatialPropIds = ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'rotateX', 'rotateY', 'skewX', 'skewY'] as const;
+  const hasSpatialMultiKeyframes = spatialPropIds.some(
     (prop) => (item.keyframes?.[prop as KeyframeProp]?.length ?? 0) >= 2,
   );
   const applySmoothStopToAll = () => {
-    for (const prop of ['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation'] as const) {
+    for (const prop of spatialPropIds) {
       const list = item.keyframes?.[prop];
       if (!list || list.length < 2) continue;
       for (let i = 0; i + 1 < list.length; i += 1) {
         kf.set(prop, list[i]!.frame, list[i]!.value, 'expoOut');
       }
     }
+  };
+  const renderKfSliderRow = (r: ReturnType<typeof getKeyframePropertyDefinition>) => {
+    const kfs = item.keyframes?.[r.id];
+    const value = kfs?.length ? sampleKeyframes(kfs, kf.localFrame) : r.getBaseValue(item);
+    const [min, max] = r.editorRange;
+    return (
+      <div key={r.id} className="cc-insp-control-line">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SliderRow label={t(r.label)} val={value} min={min} max={max} step={r.step} fmt={r.format(value)}
+            inputScale={r.id === 'scale' || r.id === 'scaleX' || r.id === 'scaleY' || r.id === 'opacity' ? 100 : 1}
+            mixed={mixed?.(r.id)}
+            disabled={!!kfs?.length && !kf.inRange}
+            disabledReason={t('把播放头移进这个片段才能改这里的关键帧')}
+            onReset={() => onReset([r.id])}
+            resetDisabled={!mixed?.(r.id) && !kfs?.length && Math.abs(r.getBaseValue(item) - r.defaultValue) < 1e-6}
+            onChange={(next) => {
+              const patch = r.toTransformPatch?.(next);
+              if (!kfs?.length && patch) onChange(patch);
+              else if (kf.inRange) kf.set(r.id, kf.localFrame, next);
+            }} />
+        </div>
+        <KfCell kfs={kfs} localFrame={kf.localFrame} inRange={kf.inRange} punchValue={value}
+          onSet={(frame, next, easing) => kf.set(r.id, frame, next, easing)}
+          onRemove={(frame) => kf.remove(r.id, frame)} onSeekLocal={kf.seekLocal} />
+      </div>
+    );
   };
   return (
     <div className="cc-insp-stack">
@@ -269,32 +310,15 @@ export function TransformControl({
           </button>
         </div>
       )}
-      {rows.map((r) => {
-        const kfs = item.keyframes?.[r.id];
-        const value = kfs?.length ? sampleKeyframes(kfs, kf.localFrame) : r.getBaseValue(item);
-        const [min, max] = r.editorRange;
-        return (
-          <div key={r.id} className="cc-insp-control-line">
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <SliderRow label={t(r.label)} val={value} min={min} max={max} step={r.step} fmt={r.format(value)}
-                inputScale={r.id === 'scale' || r.id === 'scaleX' || r.id === 'scaleY' || r.id === 'opacity' ? 100 : 1}
-                mixed={mixed?.(r.id)}
-                disabled={!!kfs?.length && !kf.inRange}
-                disabledReason={t('把播放头移进这个片段才能改这里的关键帧')}
-                onReset={() => onReset([r.id])}
-                resetDisabled={!mixed?.(r.id) && !kfs?.length && Math.abs(r.getBaseValue(item) - r.defaultValue) < 1e-6}
-                onChange={(next) => {
-                  const patch = r.toTransformPatch?.(next);
-                  if (!kfs?.length && patch) onChange(patch);
-                  else if (kf.inRange) kf.set(r.id, kf.localFrame, next);
-                }} />
-            </div>
-            <KfCell kfs={kfs} localFrame={kf.localFrame} inRange={kf.inRange} punchValue={value}
-              onSet={(frame, next, easing) => kf.set(r.id, frame, next, easing)}
-              onRemove={(frame) => kf.remove(r.id, frame)} onSeekLocal={kf.seekLocal} />
+      {coreRows.map(renderKfSliderRow)}
+      {perspectiveRows.length > 0 && (
+        <details className="cc-inspector-advanced" open={has3dActive || undefined}>
+          <summary style={{ fontSize: 12 }}>{t('2.5D 透视与斜切')}</summary>
+          <div className="cc-insp-stack" style={{ marginTop: 6 }}>
+            {perspectiveRows.map(renderKfSliderRow)}
           </div>
-        );
-      })}
+        </details>
+      )}
       {allowCrop && CROP_ROWS.map((row) => {
         const axis = flexCropAxisSize(row.edge, canvasWidth, canvasHeight);
         const valuePx = flexCropFractionToPx(crop[row.edge], axis);

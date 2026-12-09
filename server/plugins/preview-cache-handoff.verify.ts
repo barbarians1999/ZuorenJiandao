@@ -150,7 +150,37 @@ try {
   for (const path of peakPaths) await assert.rejects(stat(path), { code: 'ENOENT' }, `${path} is removed with source derivatives`);
   assert.equal((await fetch(origin + ready.proxy.previewSrc)).status, 404);
   assert.equal((await stat(join(uploadDir(), 'fixture.mp4'))).isFile(), true, 'master preserved');
-  console.log('preview-cache-handoff: real ready -> GET -> cached ready -> ranged GET passed above byte budget');
+
+  // Verify preview-cache stats & cleanup routes including orphan .tmp removal
+  const orphanTmp = join(uploadDir(), '.preview', 'orphan.mp4.preview-v3-1-1.proxy-720-v2.mp4.dead.tmp.mp4');
+  await writeFile(orphanTmp, '1234567890');
+  const statsRes = await fetch(`${origin}/api/preview-cache/stats`);
+  assert.equal(statsRes.status, 200);
+  const statsJson = await statsRes.json() as { orphanTmp: { count: number; bytes: number } };
+  assert.equal(statsJson.orphanTmp.count, 1);
+  assert.equal(statsJson.orphanTmp.bytes, 10);
+  const cleanupRes = await fetch(`${origin}/api/preview-cache/cleanup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope: 'orphan-tmp' }),
+  });
+  assert.equal(cleanupRes.status, 200);
+  const cleanupJson = await cleanupRes.json() as { removed: number; freedBytes: number };
+  assert.equal(cleanupJson.removed, 1);
+  assert.equal(cleanupJson.freedBytes, 10);
+  await assert.rejects(stat(orphanTmp), { code: 'ENOENT' });
+
+  // Verify async sync/status routes work cleanly behind /api/preview-proxy/* before /api/preview-proxy
+  const syncRes = await fetch(`${origin}/api/preview-proxy/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sources: ['/media/uploads/fixture.mp4'], mode: 'original' }),
+  });
+  assert.equal(syncRes.status, 200);
+  const syncJson = await syncRes.json() as { items: Array<{ src: string }> };
+  assert.equal(syncJson.items[0]?.src, '/media/uploads/fixture.mp4');
+
+  console.log('preview-cache-handoff: real ready -> GET -> cached ready -> ranged GET + cache stats/cleanup/sync passed');
 } finally {
   fs.readdir = originalReaddir;
   syncBuiltinESMExports();

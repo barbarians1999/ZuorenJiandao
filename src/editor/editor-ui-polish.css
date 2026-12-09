@@ -683,7 +683,7 @@
 }
 
 .cc-editor-shell .cc-topbar.cc-window-titlebar--windows {
-  padding-right: max(var(--cc-win-titlebar-safe-right, 168px), calc(100% - env(titlebar-area-width, 100%) + 18px)) !important;
+  padding-right: 132px !important;
 }
 
 .cc-editor-shell .cc-topbar.cc-window-titlebar--mac {

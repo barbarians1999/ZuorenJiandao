@@ -124,10 +124,12 @@ export interface EditorCommands {
   setItemTiming: (id: string, timing: { startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }) => void;
   slipItem: (id: string, deltaInFrames: number) => SlipResult;
   setItemVolume: (id: string, volume: number) => void;
+  setItemDucking: (id: string, patch: { duckByTrack?: TrackId | null; duckDb?: number | null; duckAttackMs?: number | null; duckReleaseMs?: number | null }) => void;
   toggleSelectedPicture: (ids: string[]) => void;
   setItemDisabled: (id: string, disabled: boolean) => void;
   setItemFade: (id: string, fade: { fadeInFrames?: number; fadeOutFrames?: number }) => void;
   setItemTransform: (id: string, patch: ClipTransform) => void;
+  setItemPosterizeFps: (id: string, fps: number | null) => void;
   setItemFilters: (id: string, patch: ClipFilters) => void;
   setItemMask: (id: string, mask: ClipMask | null) => void;
   setItemBackgroundFill: (id: string, enabled: boolean, strength?: number) => void;

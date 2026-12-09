@@ -1,7 +1,9 @@
 // Checks the pure parts of the liquid-glass motion layer (springs and selectors).
 // `npx.cmd tsx src/glass/glass.verify.ts`
 import assert from 'node:assert/strict';
-import { GLASS_CONTROL_SELECTOR, GLASS_RANGE_SELECTOR, GLASS_SWITCH_SELECTOR, GLASS_TABS_SELECTOR } from './glassControls';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { GLASS_CONTROL_SELECTOR, GLASS_RANGE_SELECTOR, GLASS_SWITCH_SELECTOR, GLASS_TABS_SELECTOR, switchTrackColor } from './glassControls';
 import { clamp, lerp, springEasing, stepSpring, type Spring } from './springs';
 
 // A critically damped spring settles exactly on target and never overshoots.
@@ -49,5 +51,13 @@ assert.ok(GLASS_CONTROL_SELECTOR.includes(GLASS_SWITCH_SELECTOR));
 for (const forbidden of ['.cc-timeline-clip', '.cc-timeline-tabs', '.cc-preview', 'video', 'canvas']) {
   assert.ok(!GLASS_CONTROL_SELECTOR.includes(forbidden), `glass controls must not target ${forbidden}`);
 }
+
+// Switch track colour: neutral gray when OFF (0), solid accent when ON (1).
+assert.equal(switchTrackColor('242,242,247', [59, 158, 255, 1], 0), 'rgba(242, 242, 247, 0.24)');
+assert.equal(switchTrackColor('242,242,247', [59, 158, 255, 1], 1), 'rgba(59, 158, 255, 1)');
+
+// Regression guard: only GlassEngine.uploadBackdrop may clear backDirty after GPU upload.
+const controlsSource = readFileSync(resolve(import.meta.dirname, 'glassControls.ts'), 'utf8');
+assert.ok(!controlsSource.includes('backDirty = false'), 'glassControls.ts must never clear backDirty before GlassEngine uploads the texture');
 
 process.stdout.write('glass.verify: ok\n');

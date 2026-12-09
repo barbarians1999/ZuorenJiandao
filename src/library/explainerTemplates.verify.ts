@@ -16,7 +16,7 @@ import {
   saveProject,
 } from '../persist/projectStore';
 
-assert.equal(EXPLAINER_TEMPLATES.length, 9);
+assert.equal(EXPLAINER_TEMPLATES.length, 10);
 assert.equal(new Set(TEMPLATES.map((template) => template.id)).size, TEMPLATES.length);
 
 const EXPECTED_IDS = [
@@ -26,6 +26,7 @@ const EXPECTED_IDS = [
   'zuoren-explainer-quote-card',
   'zuoren-explainer-strike-refute',
   'zuoren-explainer-table',
+  'zuoren-explainer-map-route',
   'zuoren-explainer-bar-chart',
   'zuoren-explainer-line-chart',
   'zuoren-explainer-pie-chart',
@@ -411,6 +412,22 @@ function renderTemplateHtml(
   const counterHtmlScaled = renderTemplateHtml('zuoren-explainer-data-counter', 120, { fontScale: 1.25, titleFontSize: 54 });
   assert.ok(counterHtmlScaled.includes('font-size:54px'), 'data-counter honors titleFontSize');
   assert.ok(counterHtmlScaled.includes('font-size:120px'), 'data-counter scales hero number with fontScale 1.25');
+
+  const mapEarly = renderTemplateHtml('zuoren-explainer-map-route', 5, {
+    title: '一五计划工业路线',
+    routesText: '北京(55,40) -> 鞍山(75,28) | 0.5 | 1.5 | #a62121 | solid',
+    zonesText: '东北工业区(75,28,10,8) | 2.0 | #a62121',
+  });
+  assert.ok(mapEarly.includes('一五计划工业路线'), 'map-route renders title');
+  assert.ok(!mapEarly.includes('东北工业区'), 'map-route hides zone before startSec');
+
+  const mapLate = renderTemplateHtml('zuoren-explainer-map-route', 90, {
+    title: '一五计划工业路线',
+    routesText: '北京(55,40) -> 鞍山(75,28) | 0.5 | 1.5 | #a62121 | solid',
+    zonesText: '东北工业区(75,28,10,8) | 2.0 | #a62121',
+  });
+  assert.ok(mapLate.includes('北京') && mapLate.includes('鞍山') && mapLate.includes('东北工业区'), 'map-route reveals waypoints and highlighted zones after arrival');
+  assert.ok(mapLate.includes('<path'), 'map-route renders SVG route path');
 }
 
 console.log('explainerTemplates.verify: all 8 explainer kits compile in sandbox, themes/styles/fonts, data-counter/strike-refute stability, bar/line/pie charts, scan-focus layout, enlarged defaults, undo/redo, save and reopen OK');

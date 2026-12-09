@@ -26,6 +26,8 @@ interface AssetMenuPortalProps {
   onRemove: () => void;
   onMove: (folderId?: string) => void;
   onAddTimeline?: () => void;
+  /** Force background smooth proxy generation for selected video assets. */
+  onForceProxy?: () => void;
   /** Transcribe the menu's asset selection (enabled when any is transcribable). */
   onTranscribe?: () => void;
   /** Open the transcript viewer for the menu's anchor asset. */
@@ -183,6 +185,7 @@ function AssetMenuActions(props: AssetMenuPortalProps & { asset: MediaAsset }) {
   return (
     <>
       {!props.missing && <AssetExportButton asset={asset} fps={props.fps} onError={props.onError} onComplete={props.onClose} />}
+      {props.onForceProxy && <button type="button" onClick={props.onForceProxy}>{t('生成流畅代理')}</button>}
       {props.onTranscribe && <button type="button" onClick={props.onTranscribe}>{asset.transcribeStatus === 'failed' ? t('重新转写') : t('转写')}</button>}
       {props.onViewTranscript && <button type="button" onClick={props.onViewTranscript}>{t('查看文字稿')}</button>}
       <button type="button" onClick={props.onFavorite}>{asset.favorite ? t('取消收藏') : t('收藏')}</button>

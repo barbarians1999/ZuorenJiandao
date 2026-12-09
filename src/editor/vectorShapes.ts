@@ -4,6 +4,7 @@ export type VectorShapeKind =
   | 'line'
   | 'rect'
   | 'arrow'
+  | 'path'
   | 'converge-arrows'
   | 'diverge-arrows'
   | 'bracket-arrow';
@@ -34,6 +35,10 @@ export interface ResolvedVectorShape {
   direction: VectorFlowDirection;
   branchCount: number;
   branchStyle: VectorBranchStyle;
+  pathPoints: Array<[number, number]>;
+  pathSmooth: boolean;
+  showEndArrow: boolean;
+  showHeadDot: boolean;
   drawDurationSec: number;
   drawStartSec: number;
 }
@@ -42,6 +47,7 @@ export const VECTOR_SHAPE_KINDS: ReadonlyArray<{ id: VectorShapeKind; label: str
   { id: 'line', label: '精细直线' },
   { id: 'rect', label: '矩形边框' },
   { id: 'arrow', label: '指向箭头' },
+  { id: 'path', label: '自定义路径' },
   { id: 'converge-arrows', label: '汇聚箭头' },
   { id: 'diverge-arrows', label: '发散箭头' },
   { id: 'bracket-arrow', label: '括弧合并' },
@@ -55,6 +61,7 @@ export function isVectorShapeKind(value: unknown): value is VectorShapeKind {
   return value === 'line'
     || value === 'rect'
     || value === 'arrow'
+    || value === 'path'
     || value === 'converge-arrows'
     || value === 'diverge-arrows'
     || value === 'bracket-arrow';
@@ -100,6 +107,19 @@ export const VECTOR_SHAPE_DEFAULTS: Record<VectorShapeKind, Partial<ResolvedVect
     bidirectional: false,
     opacity: 100,
     drawDurationSec: 0,
+    drawStartSec: 0,
+  },
+  path: {
+    pathPoints: [[0.18, 0.65], [0.42, 0.42], [0.65, 0.52], [0.84, 0.28]],
+    pathSmooth: true,
+    showEndArrow: true,
+    showHeadDot: true,
+    color: '#c83228',
+    strokeWidth: 5,
+    dashPattern: 'solid',
+    arrowHeadSize: 18,
+    opacity: 100,
+    drawDurationSec: 1.4,
     drawStartSec: 0,
   },
   'converge-arrows': {
@@ -174,6 +194,10 @@ export const VECTOR_SHAPE_PROP_KEYS = [
   'direction',
   'branchCount',
   'branchStyle',
+  'pathPoints',
+  'pathSmooth',
+  'showEndArrow',
+  'showHeadDot',
   'drawDurationSec',
   'drawStartSec',
 ] as const;
@@ -198,6 +222,26 @@ function parseDirection(raw: unknown, fallback: VectorFlowDirection): VectorFlow
 
 function parseBranchStyle(raw: unknown, fallback: VectorBranchStyle): VectorBranchStyle {
   return raw === 'curved' || raw === 'elbow' ? raw : fallback;
+}
+
+const DEFAULT_PATH_POINTS: Array<[number, number]> = [
+  [0.18, 0.65],
+  [0.42, 0.42],
+  [0.65, 0.52],
+  [0.84, 0.28],
+];
+
+function parsePathPoints(raw: unknown, fallback: Array<[number, number]> = DEFAULT_PATH_POINTS): Array<[number, number]> {
+  if (!Array.isArray(raw) || raw.length < 2) return fallback;
+  const pts: Array<[number, number]> = [];
+  for (const entry of raw.slice(0, 64)) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const x = Number(entry[0]);
+    const y = Number(entry[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    pts.push([Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]);
+  }
+  return pts.length >= 2 ? pts : fallback;
 }
 
 export function resolveVectorShape(props: Record<string, unknown> = {}): ResolvedVectorShape | null {
@@ -228,6 +272,10 @@ export function resolveVectorShape(props: Record<string, unknown> = {}): Resolve
     direction: parseDirection(props.direction, defaults.direction ?? 'right'),
     branchCount: Math.round(clamp(props.branchCount, defaults.branchCount ?? 3, 2, 6)),
     branchStyle: parseBranchStyle(props.branchStyle, defaults.branchStyle ?? 'curved'),
+    pathPoints: parsePathPoints(props.pathPoints, defaults.pathPoints ?? DEFAULT_PATH_POINTS),
+    pathSmooth: props.pathSmooth !== false,
+    showEndArrow: props.showEndArrow !== false,
+    showHeadDot: props.showHeadDot !== false,
     drawDurationSec: clamp(props.drawDurationSec, defaults.drawDurationSec ?? 0, 0, 15),
     drawStartSec: clamp(props.drawStartSec, defaults.drawStartSec ?? 0, 0, 60),
   };
@@ -370,6 +418,84 @@ export function buildTopologyGeometry(
   };
 }
 
+export interface CustomPathGeometry {
+  d: string;
+  totalLen: number;
+  sampleAt: (t: number) => { x: number; y: number; angleDeg: number };
+}
+
+/** Build smooth Catmull-Rom or straight polyline SVG path + arc-length sampler for shapeKind="path". */
+export function buildCustomPathGeometry(
+  points: ReadonlyArray<readonly [number, number]>,
+  canvasW: number,
+  canvasH: number,
+  smooth = true,
+): CustomPathGeometry {
+  const pts = (points.length >= 2 ? points : DEFAULT_PATH_POINTS).map(([nx, ny]) => ({
+    x: nx * canvasW,
+    y: ny * canvasH,
+  }));
+  const dense: Array<{ x: number; y: number }> = [{ ...pts[0]! }];
+  let d = `M ${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)}`;
+  if (!smooth) {
+    for (let i = 1; i < pts.length; i += 1) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      d += ` L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+      for (let s = 1; s <= 16; s += 1) {
+        const t = s / 16;
+        dense.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+  } else {
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const p0 = pts[Math.max(0, i - 1)]!;
+      const p1 = pts[i]!;
+      const p2 = pts[i + 1]!;
+      const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = p1.y + (p2.y - p0.y) / 6;
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = p2.y - (p3.y - p1.y) / 6;
+      d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      for (let s = 1; s <= 24; s += 1) {
+        const t = s / 24;
+        const u = 1 - t;
+        dense.push({
+          x: u * u * u * p1.x + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * p2.x,
+          y: u * u * u * p1.y + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * p2.y,
+        });
+      }
+    }
+  }
+  const cumLen = [0];
+  let totalLen = 0;
+  for (let i = 1; i < dense.length; i += 1) {
+    totalLen += Math.hypot(dense[i]!.x - dense[i - 1]!.x, dense[i]!.y - dense[i - 1]!.y);
+    cumLen.push(totalLen);
+  }
+  const safeTotal = Math.max(1, totalLen);
+  return {
+    d,
+    totalLen: safeTotal,
+    sampleAt: (rawT: number) => {
+      const target = Math.max(0, Math.min(1, rawT)) * safeTotal;
+      let idx = 1;
+      while (idx < cumLen.length - 1 && cumLen[idx]! < target) idx += 1;
+      const prevL = cumLen[idx - 1] ?? 0;
+      const nextL = cumLen[idx] ?? safeTotal;
+      const localT = Math.max(0, Math.min(1, (target - prevL) / Math.max(1e-4, nextL - prevL)));
+      const a = dense[idx - 1] ?? dense[0]!;
+      const b = dense[idx] ?? a;
+      return {
+        x: a.x + (b.x - a.x) * localT,
+        y: a.y + (b.y - a.y) * localT,
+        angleDeg: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI,
+      };
+    },
+  };
+}
+
 export function vectorShapeBounds(
   shape: ResolvedVectorShape,
   canvasW: number,
@@ -377,6 +503,21 @@ export function vectorShapeBounds(
   minHitPx = 24,
 ): { x: number; y: number; width: number; height: number } {
   if (canvasW <= 0 || canvasH <= 0) return { x: 0, y: 0, width: 0, height: 0 };
+  if (shape.kind === 'path') {
+    const pad = Math.max(minHitPx / 2, shape.strokeWidth / 2 + shape.arrowHeadSize * 0.6 + 6);
+    const xs = shape.pathPoints.map(([nx]) => nx * canvasW);
+    const ys = shape.pathPoints.map(([, ny]) => ny * canvasH);
+    const minX = Math.min(...xs) - pad;
+    const minY = Math.min(...ys) - pad;
+    const maxX = Math.max(...xs) + pad;
+    const maxY = Math.max(...ys) + pad;
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(minHitPx, maxX - minX),
+      height: Math.max(minHitPx, maxY - minY),
+    };
+  }
   if (shape.kind === 'rect' || isTopologyVectorShape(shape.kind)) {
     const rawW = shape.width * canvasW;
     const rawH = shape.height * canvasH;
@@ -406,7 +547,7 @@ export function vectorShapeBounds(
 
 export function validateVectorShapeProps(props: Record<string, unknown>): string | null {
   if (!isVectorShapeKind(props.shapeKind)) {
-    return `shapeKind must be "line", "rect", "arrow", "converge-arrows", "diverge-arrows", or "bracket-arrow" (got ${String(props.shapeKind)})`;
+    return `shapeKind must be "line", "rect", "arrow", "path", "converge-arrows", "diverge-arrows", or "bracket-arrow" (got ${String(props.shapeKind)})`;
   }
   for (const key of Object.keys(props)) {
     if (!ALLOWED_VECTOR_SHAPE_KEYS.has(key)) {
@@ -459,6 +600,22 @@ export function validateVectorShapeProps(props: Record<string, unknown>): string
   for (const numKey of ['opacity', 'cornerRadius', 'fillOpacity', 'arrowHeadSize'] as const) {
     if (props[numKey] !== undefined && (typeof props[numKey] !== 'number' || !Number.isFinite(props[numKey]))) {
       return `shape prop "${numKey}" must be a finite number`;
+    }
+  }
+  if (props.pathPoints !== undefined) {
+    if (!Array.isArray(props.pathPoints) || props.pathPoints.length < 2 || props.pathPoints.length > 64) {
+      return 'shape pathPoints must be an array of 2..64 normalized [x, y] pairs in 0..1';
+    }
+    for (const pt of props.pathPoints) {
+      if (!Array.isArray(pt) || pt.length !== 2 || typeof pt[0] !== 'number' || typeof pt[1] !== 'number'
+        || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) || pt[0] < 0 || pt[0] > 1 || pt[1] < 0 || pt[1] > 1) {
+        return 'each pathPoints entry must be [x, y] with finite normalized numbers in 0..1';
+      }
+    }
+  }
+  for (const boolKey of ['pathSmooth', 'showEndArrow', 'showHeadDot'] as const) {
+    if (props[boolKey] !== undefined && typeof props[boolKey] !== 'boolean') {
+      return `shape prop "${boolKey}" must be a boolean`;
     }
   }
   return null;

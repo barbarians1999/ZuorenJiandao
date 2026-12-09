@@ -321,6 +321,16 @@ export async function listProjects(opts?: { includeDeleted?: boolean }): Promise
   }
 }
 
+/** Force-read the latest project list directly from the shared store
+ *  (bypassing in-memory caches) for explicit user-triggered list refresh. */
+export async function reloadProjects(opts?: { includeDeleted?: boolean }): Promise<ProjectMeta[]> {
+  await projectIndexCoordinator.flush();
+  const raw = await kvSyncRemoteEntry<unknown>(INDEX_KEY);
+  const all = Array.isArray(raw) ? (raw as ProjectMeta[]).filter((m) => m && typeof m.id === 'string') : [];
+  const filtered = opts?.includeDeleted ? all : all.filter((m) => !m.deletedAt);
+  return filtered.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 /** Whether this shared store has ever contained a project, even if the user deleted all of them. */
 export async function hasProjectHistory(): Promise<boolean> {
   try {

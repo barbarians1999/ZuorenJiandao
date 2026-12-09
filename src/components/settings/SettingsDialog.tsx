@@ -11,10 +11,12 @@ import {
 } from '../../ui/upstreamUpdate';
 import { resolveUpstreamUpdateAction, runUpstreamUpdateCommand, upstreamUpdateMessage } from '../../ui/upstreamUpdateAction';
 import { setAutoTranscribeIngest } from '../../transcript/provider';
+import { resetClientPreviewProxyCache } from '../../media/previewMedia';
 import { useExternalAutoApprove } from '../../agent/external-auto-approve';
 import { loadMcpGuideDialog } from './mcpGuideLoader';
 import { LocalCaptionSettings } from './LocalCaptionSettings';
 import { LocalModelPackPane } from './LocalModelPackPane';
+import { PreviewCacheSettingsCard } from './PreviewCacheSettingsCard';
 import { SemanticModelPackPane } from './SemanticModelPackPane';
 
 const inputStyle: CSSProperties = {
@@ -86,6 +88,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [cacheStatsRefresh, setCacheStatsRefresh] = useState(0);
   const dirty = Object.keys(values).length > 0;
   const close = () => {
     if (dirty && !window.confirm(t('有未保存改动，确定关闭？'))) return;
@@ -124,6 +127,12 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
         else localStorage.removeItem('cc.asrModel');
       }
       if (Object.hasOwn(values, 'AUTO_TRANSCRIBE_INGEST')) setAutoTranscribeIngest(values.AUTO_TRANSCRIBE_INGEST === 'off' ? 'off' : 'local');
+      if (Object.hasOwn(values, 'PREVIEW_PROXY_RESOLUTION')) resetClientPreviewProxyCache();
+      if (Object.hasOwn(values, 'PREVIEW_PROXY_RESOLUTION')
+        || Object.hasOwn(values, 'PREVIEW_PROXY_MAX_GB')
+        || Object.hasOwn(values, 'PREVIEW_PROXY_TTL_DAYS')) {
+        setCacheStatsRefresh((value) => value + 1);
+      }
       await window.openChatCutDesktop?.windowAction('apply-ui-scale');
       setValues({}); setMessage(t(next.restartRequired ? '已保存，重启后生效' : '已保存'));
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -195,6 +204,15 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
               </label>
             )}
             <label style={{ display: 'grid', gap: 6 }}><span>{t('导入后自动转写')}</span><select className="cc-settings-input" value={value('AUTO_TRANSCRIBE_INGEST') || 'local'} onChange={(event) => stage('AUTO_TRANSCRIBE_INGEST', event.target.value)} style={inputStyle}><option value="local">{t('仅使用本地字幕识别')}</option><option value="off">{t('关闭')}</option></select></label>
+            <PreviewCacheSettingsCard
+              resolution={value('PREVIEW_PROXY_RESOLUTION') || '720p'}
+              maxGb={value('PREVIEW_PROXY_MAX_GB') || '10'}
+              ttlDays={value('PREVIEW_PROXY_TTL_DAYS') || '30'}
+              onChange={stage}
+              refreshToken={cacheStatsRefresh}
+              inputStyle={inputStyle}
+              buttonStyle={buttonStyle}
+            />
           </div>}
           {page === '本地工具' && <div style={{ display: 'grid', gap: 22 }}>
             <LocalCaptionSettings selectedModel={value('LOCAL_ASR_MODEL')} onSelect={(model) => stage('LOCAL_ASR_MODEL', model)} />

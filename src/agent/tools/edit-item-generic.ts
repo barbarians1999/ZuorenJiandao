@@ -128,7 +128,10 @@ function normalizeEasing(easing: unknown): unknown {
   return typeof easing === 'string' ? CSS_EASING_ALIASES[easing] ?? easing : easing;
 }
 
-const LIFTED_VISUAL_TRANSFORM_KEYS = new Set(['opacity', 'borderRadius', 'blendMode', 'parallax']);
+const LIFTED_VISUAL_TRANSFORM_KEYS = new Set([
+  'opacity', 'borderRadius', 'blendMode', 'parallax',
+  'perspective', 'rotateX', 'rotateY', 'skewX', 'skewY',
+]);
 
 /**
  * Lift common transform keys (opacity/borderRadius/blendMode/parallax) mistakenly
@@ -178,6 +181,11 @@ const GENERIC_UPDATE_KEYS: Record<string, true> = {
   keyframes: true,
   filters: true,
   transform: true,
+  posterizeFps: true,
+  duckByTrack: true,
+  duckDb: true,
+  duckAttackMs: true,
+  duckReleaseMs: true,
   mask: true,
   blendMode: true,
   parentId: true,
@@ -201,6 +209,11 @@ const GENERIC_ADD_KEYS: Record<string, true> = {
   durationInFrames: true,
   props: true,
   transform: true,
+  posterizeFps: true,
+  duckByTrack: true,
+  duckDb: true,
+  duckAttackMs: true,
+  duckReleaseMs: true,
   mask: true,
   blendMode: true,
   parentId: true,
@@ -223,6 +236,11 @@ const AUTHORED_ADD_KEYS: Record<string, true> = {
   name: true,
   props: true,
   transform: true,
+  posterizeFps: true,
+  duckByTrack: true,
+  duckDb: true,
+  duckAttackMs: true,
+  duckReleaseMs: true,
   mask: true,
   blendMode: true,
   parentId: true,
@@ -483,6 +501,62 @@ export function validateGenericUpdate(
     if (parsedMask.error) return { error: parsedMask.error };
     plan.mask = parsedMask.mask;
   }
+  if (entry.posterizeFps !== undefined) {
+    if (it.kind === 'audio') return { error: 'posterizeFps is not supported on audio clips' };
+    if (entry.posterizeFps === null || entry.posterizeFps === 0) {
+      plan.posterizeFps = null;
+    } else {
+      const pf = finiteNum(entry.posterizeFps);
+      if (pf === undefined || pf < 1 || pf > 30) {
+        return { error: 'posterizeFps must be null/0 (disabled) or a finite number in 1..30 (fps)' };
+      }
+      plan.posterizeFps = Math.round(pf * 100) / 100;
+    }
+  }
+  if (entry.duckByTrack !== undefined || entry.duckDb !== undefined || entry.duckAttackMs !== undefined || entry.duckReleaseMs !== undefined) {
+    if (it.kind !== 'audio' && it.kind !== 'video') {
+      return { error: `duckByTrack/duckDb/duckAttackMs/duckReleaseMs only applies to audio/video clips (got ${it.kind})` };
+    }
+    if (entry.duckByTrack !== undefined) {
+      if (entry.duckByTrack === null || entry.duckByTrack === '') {
+        plan.duckByTrack = null;
+      } else if (typeof entry.duckByTrack === 'string') {
+        const triggerTrack = resolveTrackId(state, entry.duckByTrack);
+        if (!triggerTrack) return { error: `duckByTrack track not found: ${entry.duckByTrack}` };
+        if (triggerTrack === it.track) return { error: 'duckByTrack cannot reference the clip own track' };
+        plan.duckByTrack = triggerTrack;
+      } else {
+        return { error: 'duckByTrack must be a track id/alias (e.g. "A1") or null' };
+      }
+    }
+    if (entry.duckDb !== undefined) {
+      if (entry.duckDb === null) {
+        plan.duckDb = null;
+      } else {
+        const db = finiteNum(entry.duckDb);
+        if (db === undefined) return { error: 'duckDb must be null or a finite number in -60..0' };
+        plan.duckDb = clampNum(db, -60, 0);
+      }
+    }
+    if (entry.duckAttackMs !== undefined) {
+      if (entry.duckAttackMs === null) {
+        plan.duckAttackMs = null;
+      } else {
+        const a = finiteNum(entry.duckAttackMs);
+        if (a === undefined) return { error: 'duckAttackMs must be null or a finite number in 10..2000' };
+        plan.duckAttackMs = Math.round(clampNum(a, 10, 2000));
+      }
+    }
+    if (entry.duckReleaseMs !== undefined) {
+      if (entry.duckReleaseMs === null) {
+        plan.duckReleaseMs = null;
+      } else {
+        const r = finiteNum(entry.duckReleaseMs);
+        if (r === undefined) return { error: 'duckReleaseMs must be null or a finite number in 20..4000' };
+        plan.duckReleaseMs = Math.round(clampNum(r, 20, 4000));
+      }
+    }
+  }
   const backgroundFill = validateBackgroundFillUpdate(
     state,
     it,
@@ -528,8 +602,9 @@ export function validateGenericUpdate(
 
   const FIELDS = [
     'track', 'startFrame', 'durationInFrames', 'srcInFrame', 'props', 'volume',
-    'fadeInFrames', 'fadeOutFrames', 'keyframes', 'filters', 'transform', 'mask',
-    'backgroundFill', 'backgroundFillStrength', 'speed', 'clearKeyframes', 'pictureDisabled',
+    'fadeInFrames', 'fadeOutFrames', 'keyframes', 'filters', 'transform', 'posterizeFps', 'mask',
+    'backgroundFill', 'backgroundFillStrength', 'speed', 'duckByTrack', 'duckDb', 'duckAttackMs', 'duckReleaseMs',
+    'clearKeyframes', 'pictureDisabled',
   ];
   if (!FIELDS.some((k) => k in plan)) {
     return {
@@ -672,10 +747,18 @@ export function validateAuthoredAdd(
     if (parsedMask.error) return { error: parsedMask.error };
     if (parsedMask.mask) addMask = parsedMask.mask;
   }
+  let addPosterizeFps: number | undefined;
+  if (entry.posterizeFps !== undefined && entry.posterizeFps !== null && entry.posterizeFps !== 0) {
+    const pf = finiteNum(entry.posterizeFps);
+    if (pf === undefined || pf < 1 || pf > 30) {
+      return { error: 'posterizeFps must be null/0 (disabled) or a finite number in 1..30 (fps)' };
+    }
+    addPosterizeFps = Math.round(pf * 100) / 100;
+  }
   if (type === 'shape') {
     const rawKind = entry.shapeKind ?? rawProps.shapeKind ?? 'line';
     if (!isVectorShapeKind(rawKind)) {
-      return { error: `shapeKind must be "line", "rect", "arrow", "converge-arrows", "diverge-arrows", or "bracket-arrow" (got ${String(rawKind)})` };
+      return { error: `shapeKind must be "line", "rect", "arrow", "path", "converge-arrows", "diverge-arrows", or "bracket-arrow" (got ${String(rawKind)})` };
     }
     const shapeKind: VectorShapeKind = rawKind;
     const flatShape: Record<string, unknown> = { shapeKind };
@@ -701,6 +784,7 @@ export function validateAuthoredAdd(
       props,
       name: name ?? defaultLabel,
       ...(addTransform ? { transform: addTransform } : {}),
+      ...(addPosterizeFps !== undefined ? { posterizeFps: addPosterizeFps } : {}),
       ...(addMask ? { mask: addMask } : {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
       ...(durationInFrames !== undefined && durationInFrames > 0
@@ -792,6 +876,7 @@ export function validateAuthoredAdd(
       color,
       props,
       ...(addTransform ? { transform: addTransform } : {}),
+      ...(addPosterizeFps !== undefined ? { posterizeFps: addPosterizeFps } : {}),
       ...(addMask ? { mask: addMask } : {}),
       ...(name ? { name } : preset ? { name: preset.label } : {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
@@ -836,6 +921,7 @@ export function validateAuthoredAdd(
     align,
     ...(Object.keys(normalizedProps).length ? { props: normalizedProps } : {}),
     ...(addTransform ? { transform: addTransform } : {}),
+    ...(addPosterizeFps !== undefined ? { posterizeFps: addPosterizeFps } : {}),
     ...(addMask ? { mask: addMask } : {}),
     ...(name ? { name } : {}),
     ...(fontSize !== undefined && fontSize > 0 ? { fontSize } : {}),
@@ -931,6 +1017,45 @@ export function validateGenericAdd(
     if (parsedMask.error) return { error: parsedMask.error };
     if (parsedMask.mask) addMask = parsedMask.mask;
   }
+  let addPosterizeFps: number | undefined;
+  if (entry.posterizeFps !== undefined && entry.posterizeFps !== null && entry.posterizeFps !== 0) {
+    if (type === 'audio') return { error: 'posterizeFps is not supported on audio clips' };
+    const pf = finiteNum(entry.posterizeFps);
+    if (pf === undefined || pf < 1 || pf > 30) {
+      return { error: 'posterizeFps must be null/0 (disabled) or a finite number in 1..30 (fps)' };
+    }
+    addPosterizeFps = Math.round(pf * 100) / 100;
+  }
+  let addDucking: Record<string, unknown> | undefined;
+  if (entry.duckByTrack !== undefined || entry.duckDb !== undefined || entry.duckAttackMs !== undefined || entry.duckReleaseMs !== undefined) {
+    if (type !== 'audio' && type !== 'video') {
+      return { error: `duckByTrack/duckDb/duckAttackMs/duckReleaseMs only applies to audio/video clips (got ${type})` };
+    }
+    addDucking = {};
+    if (typeof entry.duckByTrack === 'string' && entry.duckByTrack.trim()) {
+      const triggerTrack = resolveTrackId(state, entry.duckByTrack);
+      if (!triggerTrack) return { error: `duckByTrack track not found: ${entry.duckByTrack}` };
+      if (triggerTrack === track) return { error: 'duckByTrack cannot reference the clip own track' };
+      addDucking.duckByTrack = triggerTrack;
+    } else if (entry.duckByTrack !== undefined && entry.duckByTrack !== null && entry.duckByTrack !== '') {
+      return { error: 'duckByTrack must be a track id/alias (e.g. "A1") or null' };
+    }
+    if (entry.duckDb !== undefined && entry.duckDb !== null) {
+      const db = finiteNum(entry.duckDb);
+      if (db === undefined) return { error: 'duckDb must be a finite number in -60..0' };
+      addDucking.duckDb = clampNum(db, -60, 0);
+    }
+    if (entry.duckAttackMs !== undefined && entry.duckAttackMs !== null) {
+      const a = finiteNum(entry.duckAttackMs);
+      if (a === undefined) return { error: 'duckAttackMs must be a finite number in 10..2000' };
+      addDucking.duckAttackMs = Math.round(clampNum(a, 10, 2000));
+    }
+    if (entry.duckReleaseMs !== undefined && entry.duckReleaseMs !== null) {
+      const r = finiteNum(entry.duckReleaseMs);
+      if (r === undefined) return { error: 'duckReleaseMs must be a finite number in 20..4000' };
+      addDucking.duckReleaseMs = Math.round(clampNum(r, 20, 4000));
+    }
+  }
   if (sourceWindow) {
     return {
       ok: true,
@@ -942,7 +1067,9 @@ export function validateGenericAdd(
       ...sourceWindow,
       ...(props ? { props } : {}),
       ...(addTransform ? { transform: addTransform } : {}),
+      ...(addPosterizeFps !== undefined ? { posterizeFps: addPosterizeFps } : {}),
       ...(addMask ? { mask: addMask } : {}),
+      ...(addDucking ?? {}),
       ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
     };
   }
@@ -955,7 +1082,9 @@ export function validateGenericAdd(
     ...(trackResolution.strictTrack ? { strictTrack: true } : {}),
     ...(props ? { props } : {}),
     ...(addTransform ? { transform: addTransform } : {}),
+    ...(addPosterizeFps !== undefined ? { posterizeFps: addPosterizeFps } : {}),
     ...(addMask ? { mask: addMask } : {}),
+    ...(addDucking ?? {}),
     ...(startFrame !== undefined ? { startFrame: Math.max(0, Math.round(startFrame)) } : {}),
     ...(durationInFrames !== undefined && durationInFrames > 0 ? { durationInFrames: Math.round(durationInFrames) } : {}),
   };

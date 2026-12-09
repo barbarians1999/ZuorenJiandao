@@ -65,8 +65,10 @@ export interface InspectorPanelProps {
   onCollapsedChange: (collapsed: boolean) => void;
   onItemPropChange: (key: string, value: unknown) => void;
   onItemVolumeChange: (volume: number) => void;
+  onItemDuckingChange?: (patch: { duckByTrack?: string | null; duckDb?: number | null; duckAttackMs?: number | null; duckReleaseMs?: number | null }) => void;
   onItemFadeChange: (fade: FadePatch) => void;
   onItemTransformChange: (patch: ClipTransform) => void;
+  onItemPosterizeFpsChange?: (fps: number | null) => void;
   onItemCropChange: (edge: FlexCropEdge, value: number) => void;
   onItemFiltersChange: (patch: ClipFilters) => void;
   onItemMaskChange: (mask: ClipMask | null) => void;
@@ -88,6 +90,7 @@ export interface InspectorPanelProps {
   onItemSlip?: (deltaInFrames: number) => SlipResult;
   onNormalizeLoudness?: () => void | Promise<void>;
   audioTracks?: readonly { id: string; label: string; config: TrackFlags }[];
+  allAudioTriggerTracks?: readonly { id: string; label: string }[];
   onAudioTrackChange?: (id: string, patch: TrackUpdate) => void;
   animationPreview?: AnimationAuditionPreview;
   onIsolateVoice?: (action: 'apply' | 'clear', strength?: number) => void | Promise<void>;

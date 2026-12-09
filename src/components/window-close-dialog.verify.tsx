@@ -85,4 +85,20 @@ assert.match(
   'timeline toolbar must stack above ruler, playhead, and sticky track headers',
 );
 
+const indexCss = readFileSync(new URL('../index.css', import.meta.url), 'utf8');
+assert.doesNotMatch(
+  indexCss,
+  /\.cc-track-create\s*\{[^}]*height:\s*24px;/,
+  '.cc-track-create container must not clamp height to 24px and clip 32px summary pill',
+);
+assert.match(
+  skinCss,
+  /html\[data-cc-skin-family='liquid-glass'\]\s+\.cc-editor-shell\s+\.cc-timeline-tool-group\s+:is\([^)]*\.cc-track-create\s*>\s*summary[^)]*\.cc-timeline-speed-trigger[^)]*\.cc-mic-group[^)]*\)\s*\{[^}]*height:\s*32px\s*!important;[^}]*border-radius:\s*999px\s*!important;/s,
+  'liquid-glass timeline toolbar controls must share 32px height and full pill radius',
+);
+
+const mainSource = readFileSync(new URL('../main.tsx', import.meta.url), 'utf8');
+assert.doesNotMatch(mainSource, /initLiquidGlassEngine\(/, 'main.tsx must not mount skeuomorphic liquid glass engine');
+assert.doesNotMatch(mainSource, /initLiquidGlassMotion\(/, 'main.tsx must not mount jelly glass motion engine');
+
 console.log('window-close-dialog verification passed');

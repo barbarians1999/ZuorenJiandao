@@ -201,6 +201,9 @@ export const KEY_NAMES = [
   DESKTOP_CLOSE_BEHAVIOR_KEY,
   "UI_LOCALE",
   "OPENCHATCUT_SKILLS_DIR",
+  "PREVIEW_PROXY_RESOLUTION",
+  "PREVIEW_PROXY_MAX_GB",
+  "PREVIEW_PROXY_TTL_DAYS",
 ] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 const SETTABLE = new Set<string>(KEY_NAMES);
@@ -271,6 +274,9 @@ export const NON_SECRET_NAMES: ReadonlySet<string> = new Set([
   "R2_PRESIGN", // Browser pre-signed direct transmission ('' default = enabled, '0' = server-side write-through only)
   "MEDIA_DIR", // Asset saving directory (local path, '' = default public/media/uploads) - configuration is not credentials
   "OPENCHATCUT_SKILLS_DIR", // User skill files directory ('' = ~/.openchatcut/skills) - configuration is not credentials
+  "PREVIEW_PROXY_RESOLUTION", // Smooth preview proxy resolution ('720p' | '540p') - configuration is not credentials
+  "PREVIEW_PROXY_MAX_GB", // Smooth preview proxy cache quota in GiB (default 10) - configuration is not credentials
+  "PREVIEW_PROXY_TTL_DAYS", // Auto-expire idle preview proxies after N days (0 disables, default 30) - configuration is not credentials
   ...LLM_PROVIDER_PRESETS.flatMap((preset) => {
     const names = llmProviderConfigNames(preset.id);
     return [names.baseUrl, names.model];
@@ -284,6 +290,21 @@ function normalizeStoredValue(name: string, raw: unknown, loading = false): stri
   const value = String(raw ?? "").trim();
   if (name === DESKTOP_CLOSE_BEHAVIOR_KEY && value && !isDesktopCloseBehavior(value)) {
     throw new Error('关闭窗口选项无效');
+  }
+  if (name === 'PREVIEW_PROXY_RESOLUTION' && value && value !== '720p' && value !== '540p') {
+    throw new Error('流畅代理清晰度设置无效');
+  }
+  if (name === 'PREVIEW_PROXY_MAX_GB' && value) {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+      throw new Error('代理缓存上限设置无效');
+    }
+  }
+  if (name === 'PREVIEW_PROXY_TTL_DAYS' && value) {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 3650) {
+      throw new Error('自动清理天数设置无效');
+    }
   }
   return name === MODEL_CAPABILITY_OVERRIDES_KEY && value
     ? serializeModelCapabilityOverrides(parseModelCapabilityOverrides(decodePersistedEnvValue(value), {

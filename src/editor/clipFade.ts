@@ -59,16 +59,46 @@ export function appearanceAt(
   const scaleY = scale !== undefined || keyframeValue('scaleY') !== undefined ? Math.max(0.001, rawScaleY) : rawScaleY;
   const hasScale = scale !== undefined || keyframeValue('scaleX') !== undefined || keyframeValue('scaleY') !== undefined
     || transform?.scale !== undefined || transform?.scaleX !== undefined || transform?.scaleY !== undefined;
+  const clampNum = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const perspective = clampNum(keyframeValue('perspective') ?? transform?.perspective ?? 1000, 200, 4000);
+  const rotateX = clampNum(keyframeValue('rotateX') ?? transform?.rotateX ?? 0, -75, 75);
+  const rotateY = clampNum(keyframeValue('rotateY') ?? transform?.rotateY ?? 0, -75, 75);
+  const skewX = clampNum(keyframeValue('skewX') ?? transform?.skewX ?? 0, -45, 45);
+  const skewY = clampNum(keyframeValue('skewY') ?? transform?.skewY ?? 0, -45, 45);
+  const has3d = Math.abs(rotateX) > 1e-4 || Math.abs(rotateY) > 1e-4;
+  const hasSkew = Math.abs(skewX) > 1e-4 || Math.abs(skewY) > 1e-4;
   const hasTransform = transform || keyframeValue('x') !== undefined || keyframeValue('y') !== undefined
-    || keyframeValue('rotation') !== undefined || hasScale;
-  const cssTransform = hasTransform
-    ? `translate(${keyframeValue('x') ?? transform?.x ?? 0}%, ${keyframeValue('y') ?? transform?.y ?? 0}%) rotate(${keyframeValue('rotation') ?? transform?.rotation ?? 0}deg) scale(${scaleX}, ${scaleY})`
-    : undefined;
+    || keyframeValue('rotation') !== undefined || hasScale || has3d || hasSkew;
+  const tx = keyframeValue('x') ?? transform?.x ?? 0;
+  const ty = keyframeValue('y') ?? transform?.y ?? 0;
+  const rot = keyframeValue('rotation') ?? transform?.rotation ?? 0;
+  let cssTransform: string | undefined;
+  if (hasTransform) {
+    if (!has3d && !hasSkew) {
+      cssTransform = `translate(${tx}%, ${ty}%) rotate(${rot}deg) scale(${scaleX}, ${scaleY})`;
+    } else {
+      const parts = [`translate(${tx}%, ${ty}%)`];
+      if (has3d) parts.push(`perspective(${perspective}px) rotateX(${rotateX}deg) rotateY(${rotateY}deg)`);
+      parts.push(`rotate(${rot}deg)`);
+      if (hasSkew) parts.push(`skew(${skewX}deg, ${skewY}deg)`);
+      parts.push(`scale(${scaleX}, ${scaleY})`);
+      cssTransform = parts.join(' ');
+    }
+  }
   const motion = pictureAnimationAt(item, frame);
   const crop = transform?.crop;
   const clipPath = hasFlexCrop(crop) ? flexCropClipPath(crop, canvas.width, canvas.height) : undefined;
   const opacity = clipOpacityAt(item, frame, hiddenByCaptions);
   const filters = item.filters;
+  const kfBrightness = keyframeValue('brightness');
+  const kfContrast = keyframeValue('contrast');
+  const kfSaturate = keyframeValue('saturate');
+  const kfBlur = keyframeValue('blur');
+  const hasFilterKf = kfBrightness !== undefined || kfContrast !== undefined || kfSaturate !== undefined || kfBlur !== undefined;
+  const resolvedBrightness = clampNum(kfBrightness ?? filters?.brightness ?? 1, 0, 2);
+  const resolvedContrast = clampNum(kfContrast ?? filters?.contrast ?? 1, 0, 2);
+  const resolvedSaturate = clampNum(kfSaturate ?? filters?.saturate ?? 1, 0, 2);
+  const resolvedBlur = clampNum(kfBlur ?? filters?.blur ?? 0, 0, 30);
   const mask = resolveMaskAt(item, frame, canvas);
   let transformOrigin = '50% 50%';
   if (item.kind === 'text') {
@@ -92,8 +122,8 @@ export function appearanceAt(
       transform: [motion.transform, cssTransform].filter(Boolean).join(' ') || undefined,
       transformOrigin,
       transformBox: 'border-box',
-      filter: filters || motion.blur > 0
-        ? `brightness(${filters?.brightness ?? 1}) contrast(${filters?.contrast ?? 1}) saturate(${filters?.saturate ?? 1}) blur(${(filters?.blur ?? 0) + motion.blur}px)`
+      filter: filters || hasFilterKf || motion.blur > 0
+        ? `brightness(${resolvedBrightness}) contrast(${resolvedContrast}) saturate(${resolvedSaturate}) blur(${resolvedBlur + motion.blur}px)`
         : undefined,
       clipPath,
     },

@@ -18,10 +18,12 @@ export interface GenericCommands {
   slipItem: (id: string, deltaInFrames: number) => SlipResult;
   updateItemProps: (id: string, patch: Record<string, unknown>) => void;
   setItemVolume: (id: string, volume: number) => void;
+  setItemDucking?: (id: string, patch: { duckByTrack?: string | null; duckDb?: number | null; duckAttackMs?: number | null; duckReleaseMs?: number | null }) => void;
   setItemFade: (id: string, fade: { fadeInFrames?: number; fadeOutFrames?: number }) => void;
   setItemKeyframe: (id: string, prop: KeyframeProp, frame: number, value: number, easing?: Keyframe['easing']) => void;
   setItemFilters: (id: string, patch: ClipFilters) => void;
   setItemTransform: (id: string, patch: ClipTransform) => void;
+  setItemPosterizeFps?: (id: string, fps: number | null) => void;
   setItemMask?: (id: string, mask: ClipMask | null) => void;
   setItemBackgroundFill: (id: string, enabled: boolean, strength?: number) => void;
   setItemSpeed: (id: string, rate: number) => void;
@@ -47,6 +49,14 @@ export function applyGeneric(plan: OpResult, commands: GenericCommands): OpResul
     }
     if (plan.props !== undefined) commands.updateItemProps(id, plan.props as Record<string, unknown>);
     if (plan.volume !== undefined) commands.setItemVolume(id, plan.volume as number);
+    if (('duckByTrack' in plan || 'duckDb' in plan || 'duckAttackMs' in plan || 'duckReleaseMs' in plan) && commands.setItemDucking) {
+      commands.setItemDucking(id, {
+        ...('duckByTrack' in plan ? { duckByTrack: plan.duckByTrack as string | null } : {}),
+        ...('duckDb' in plan ? { duckDb: plan.duckDb as number | null } : {}),
+        ...('duckAttackMs' in plan ? { duckAttackMs: plan.duckAttackMs as number | null } : {}),
+        ...('duckReleaseMs' in plan ? { duckReleaseMs: plan.duckReleaseMs as number | null } : {}),
+      });
+    }
     if (plan.fadeInFrames !== undefined || plan.fadeOutFrames !== undefined) {
       commands.setItemFade(id, { fadeInFrames: plan.fadeInFrames as number | undefined, fadeOutFrames: plan.fadeOutFrames as number | undefined });
     }
@@ -58,6 +68,9 @@ export function applyGeneric(plan: OpResult, commands: GenericCommands): OpResul
     }
     if (plan.filters !== undefined) commands.setItemFilters(id, plan.filters as ClipFilters);
     if (plan.transform !== undefined) commands.setItemTransform(id, plan.transform as ClipTransform);
+    if ('posterizeFps' in plan && commands.setItemPosterizeFps) {
+      commands.setItemPosterizeFps(id, plan.posterizeFps as number | null);
+    }
     if ('mask' in plan && commands.setItemMask) commands.setItemMask(id, plan.mask as ClipMask | null);
     if (plan.backgroundFill !== undefined) {
       commands.setItemBackgroundFill(

@@ -83,6 +83,8 @@ declare global {
       importAgentPaths(request: AgentPathImportRequest): Promise<AgentPathImportResult>;
       subscribeImportDirectory(listener: (event: DirectoryImportEvent) => void): () => void;
       windowAction(action: 'close' | 'minimize' | 'toggle-maximize' | 'apply-ui-scale'): Promise<void>;
+      getWindowMaximized?(): Promise<boolean>;
+      subscribeWindowMaximized?(listener: (maximized: boolean) => void): () => void;
       subscribeClosePrompt?(listener: (request: DesktopClosePromptRequest) => void): () => void;
       respondClosePrompt?(response: DesktopClosePromptResponse): Promise<void>;
       setClosePromptReady?(ready: boolean): Promise<void>;

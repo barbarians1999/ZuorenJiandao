@@ -7,6 +7,7 @@ export const TRACK_TOOL_SCHEMAS: AgentToolSchema[] = [{
     + 'Tracks have stable ids plus C1/C2/V1/A1 aliases that may renumber after insertion. '
     + 'create accepts json with trackType video/audio/caption, optional count/order/name/role/audioRouting. '
     + 'Each caption track owns independent caption data. update changes order/hidden/muted/soloed/locked/name/role/audioRouting — locked freezes the lane. '
+    + 'audioRouting supports {gainDb?:-60..12, duckDepthDb|duckDb?:-60..0, duckByTrack?:trackId|alias|null, duckAttackMs?:10..2000, duckReleaseMs?:20..4000} for smooth sidechain ducking triggered by another track\'s speech pauses. '
     + 'delete removes empty tracks only. tighten closes gaps between media clips. '
     + 'reorder_items packs clips on one track in the given item id order (json.itemIds or json.orderedIds array), starting at the earliest startFrame of that set.',
   input_schema: {

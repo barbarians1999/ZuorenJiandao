@@ -18,6 +18,8 @@ import { detachAudio, detachAudioUnavailable } from '../../editor/detachAudio';
 import { canAdjustItemSpeed, fillToNextFailureMessage, planFillToNextTrackClip } from '../../editor/speedDuration';
 import { useShortcutHint } from '../../shortcuts/useShortcutHint';
 import { showAppToast } from '../../ui/appToast';
+import { isPreviewable } from '../../media/clipPreview';
+import { forcePreviewProxy, previewProxyState } from '../../media/previewMedia';
 
 // speed presets for the variable speed submenu
 const SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 4] as const;
@@ -89,6 +91,8 @@ export function ClipContextMenu({ item, transitions, x, y, playhead, commands, t
   const batchIds = expandSelectionItemIds(timeline, selectedIds.includes(item.id) && selectedIds.length > 1 ? selectedIds : [item.id]);
   const batchN = batchIds.length;
   const selectedVideos = timeline.items.filter(clip => batchIds.includes(clip.id) && clip.kind === 'video');
+  const proxyVideoSrcs = [...new Set(selectedVideos.map((clip) => clip.src).filter((src): src is string => Boolean(src && isPreviewable(src))))];
+  const allProxyReady = proxyVideoSrcs.length > 0 && proxyVideoSrcs.every((src) => previewProxyState(src).status === 'ready');
   const detachCount = selectedVideos.filter(clip => !clip.audioDetached).length;
   const detachDisabledReason = detachAudioUnavailable(timeline, batchIds);
   // Multicam: need ≥2 selected video/audio with media
@@ -437,6 +441,20 @@ export function ClipContextMenu({ item, transitions, x, y, playhead, commands, t
       )}
       <Sep />
       <Item label={t('重新链接文件')} icon="folder" disabled={!canRelink} onClick={run(() => onRelinkFile(item))} />
+      {proxyVideoSrcs.length > 0 && (
+        <Item
+          label={
+            proxyVideoSrcs.length > 1
+              ? allProxyReady ? t('重新生成流畅代理（{n}）', { n: proxyVideoSrcs.length }) : t('强制生成流畅代理（{n}）', { n: proxyVideoSrcs.length })
+              : allProxyReady ? t('重新生成流畅代理') : t('强制生成流畅代理')
+          }
+          icon="film"
+          onClick={run(() => {
+            void forcePreviewProxy(proxyVideoSrcs);
+            showAppToast(t('已加入后台代理队列'));
+          })}
+        />
+      )}
       <Sep />
       <Item label={t('导出 MG 动画')} icon="download" disabled={!isDom} onClick={run(() => onExportMg(item))} />
       <Item label={t('转为视频')} icon="film" disabled={item.kind === 'audio'} onClick={run(() => onConvertToVideo(item))} />

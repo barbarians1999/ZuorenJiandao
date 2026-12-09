@@ -11,7 +11,7 @@ if (existsSync(moduleUrl)) {
     { titleBarStyle: 'hiddenInset' },
     'macOS reserves an inset titlebar region for renderer controls',
   );
-  assert.deepEqual(desktopWindowFrameOptions('win32'), { titleBarStyle: 'hidden', titleBarOverlay: { color: '#fffdf8', symbolColor: '#28241d', height: 52 }, autoHideMenuBar: true }, 'Windows starts with a matching light titlebar and native buttons');
+  assert.deepEqual(desktopWindowFrameOptions('win32'), { titleBarStyle: 'hidden', autoHideMenuBar: true }, 'Windows uses a hidden frame without native titleBarOverlay so custom renderer controls render seamlessly');
   assert.deepEqual(resolveTitlebarAppearance({ color: '#000000', symbolColor: '#fff6d2', height: 52 }, 1.1), { color: '#000000', symbolColor: '#fff6d2', height: 57 });
   for (const invalid of [null, {}, { color: 'red', symbolColor: '#ffffff', height: 52 }, { color: '#000000', symbolColor: '#ffffff', height: NaN }, { color: '#000000', symbolColor: '#ffffff', height: 900 }]) assert.equal(resolveTitlebarAppearance(invalid, 1), null);
   assert.deepEqual(desktopWindowFrameOptions('linux'), {}, 'Linux keeps its native frame');

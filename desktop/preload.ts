@@ -114,6 +114,8 @@ export interface OpenChatCutDesktopApi {
   browseLocalMedia(request: AgentLocalMediaRequest): Promise<AgentLocalMediaResult>;
   subscribeImportDirectory(listener: (event: DirectoryImportEvent) => void): () => void;
   windowAction(action: 'close' | 'minimize' | 'toggle-maximize' | 'apply-ui-scale'): Promise<void>;
+  getWindowMaximized(): Promise<boolean>;
+  subscribeWindowMaximized(listener: (maximized: boolean) => void): () => void;
   subscribeClosePrompt(listener: (request: DesktopClosePromptRequest) => void): () => void;
   respondClosePrompt(response: DesktopClosePromptResponse): Promise<void>;
   setClosePromptReady(ready: boolean): Promise<void>;
@@ -189,6 +191,15 @@ const api: OpenChatCutDesktopApi = {
   },
   windowAction: (action) =>
     ipcRenderer.invoke('openchatcut:window-action', action) as Promise<void>,
+  getWindowMaximized: () =>
+    ipcRenderer.invoke('openchatcut:window-maximized') as Promise<boolean>,
+  subscribeWindowMaximized: (listener) => {
+    const handleMaximized = (_event: IpcRendererEvent, value: unknown): void => {
+      listener(Boolean(value));
+    };
+    ipcRenderer.on('openchatcut:window-maximized-changed', handleMaximized);
+    return () => { ipcRenderer.removeListener('openchatcut:window-maximized-changed', handleMaximized); };
+  },
   subscribeClosePrompt: (listener) => {
     const handlePrompt = (_event: IpcRendererEvent, value: unknown): void => {
       if (isDesktopClosePromptRequest(value)) listener(value);

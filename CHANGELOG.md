@@ -6,6 +6,34 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.1] - 2026-12-09
+
+### v0.7 动效、视觉质感与视听混合能力全面升级
+- **2.5D 透视倾斜与斜切关键帧（`src/editor/clipTypes.ts`、`clipFade.ts`、`keyframeRegistry.ts`、`InspectorKeyframeControls.tsx`）**：
+  - 为图层变换新增 `perspective`（`200..4000`，默认 `1000`）、`rotateX` / `rotateY`（`-75°..75°`）与 `skewX` / `skewY`（`-45°..45°`）并全程支持关键帧动画；常规 2D 图层保留零开销快速变换路径，直剪导出规划器自动识别并交由完整合成链路渲染。
+- **滤镜关键帧动画与图层抽帧降频（`src/editor/posterizeTime.ts`、`keyframeReset.ts`、`TimelineClipWrapper.tsx`、`InspectorVisualControls.tsx`）**：
+  - `brightness`、`contrast`、`saturate`、`blur` 正式支持关键帧平滑过渡及一键重置；
+  - 新增 `posterizeFps`（`1..30` fps，含 `12 / 8 / 6` 常用预设），让图层内部动画呈现手工定格顿挫感的同时保持外层 2.5D 虚拟摄像机 30fps 丝滑推拉。
+- **全视觉图层印刷与胶片质感特效（`src/gl/fx/*`、`src/editor/universalTextureFx.ts`、`LayerEffectsSurface.tsx`）**：
+  - 升级 `builtin:fx-film-grain`（新增 `flicker` 微闪与 `warmth` 暖色偏移），新增 `builtin:fx-halftone-print`（报纸网点）、`builtin:fx-archival-vignette`（暗角焦黄）与 `builtin:fx-ink-roughen`（油墨毛边），除作用于视频/图片外还全量开放给文字、纯色纸纹、SVG、动态图形与嵌套复合片段。
+- **矢量自由路径与第 10 套「历史路线地图」科普组件（`src/editor/vectorShapes.ts`、`src/library/explainerMapRouteTemplate.ts`、`TimelineGraphicLayers.tsx`）**：
+  - 矢量图形新增 `shapeKind: "path"`（多点 Catmull-Rom 平滑曲线/折线、末端箭头、行进发光头点与生长时长）；新增 `zuoren-explainer-map-route` 参数化组件，支持底图叠加、经纬网格、多路线生长、站点标注与重点椭圆区域高亮。
+- **轨道与片段级平滑侧链闪避（`src/editor/audioDucking.ts`、`TrackAudioControl.tsx`、`InspectorAudioControls.tsx`、`shared/timeline-media-schedule.mjs`、`remotion/overlay-hybrid.mjs`）**：
+  - 支持在轨道或单个片段上设置 `duckByTrack`、`duckDb`（默认 `-10 dB`）、`duckAttackMs`（`120 ms`）与 `duckReleaseMs`（`350 ms`），结合词级时间戳在 `≥ 280 ms` 真实停顿处自然回升呼吸，导出混音链路与实时预览完全一致。
+
+### 智能流畅预览代理与界面交互优化
+- **智能流畅代理与缓存管理（`server/preview-proxy-config.ts`、`preview-proxy-manager.ts`、`PreviewCacheSettingsCard.tsx`、`PreviewSourceControls.tsx`、`qualityPolicy.ts`）**：
+  - 默认切换为智能流畅代理模式（`720p` / `540p` 可选），支持播放时后台让路、顶部代理状态胶囊进度展示及暂停/恢复/重试；设置页新增预览缓存统计、容量上限/保留天数配置与一键清理。
+- **桌面壳、工程列表与液态玻璃细节优化（`desktop/window-frame.ts`、`DashboardViews.tsx`、`src/skins.ts`、`src/glass/glassControls.ts`）**：
+  - 统一 Windows 标题栏样式并调整顶部工具区布局，工程列表新增「刷新」按钮，收敛液态玻璃皮肤磨砂表现。
+
+### 稳定性修复与 CLI / 技能同步
+- **3 项底层 Bug 修复（`mcp-discovery.ts`、`desktop/main.ts`、`server/frame-grid.ts`、`LayerEffectsSurface.tsx`）**：
+  - 防止副窗口或无头抽帧进程覆盖/删除存活主实例的 `~/.openchatcut/discovery.json`；
+  - 用确定性多输入 `xstack` 重写拼图合成，修复多段拼接嵌套序列时 `zrjd frames --grid` 拼图变黑问题；
+  - 重构 `LayerEffectsSurface` 分离后层描边与前层正文，修复嵌套复合片段内 `layerOutlineStyle: "torn-paper"` 图片在高画质渲染下隐身的问题。
+- **工具目录与技能手册同步至 `0.7.1.0`**：更新 `edit_item` / `edit_track` / `manage_effects` 参数文档、生成工具目录并重新打包 `zrjd` CLI。
+
 ## [0.6.14] - 2026-12-08
 
 ### 应用内直连 GitHub 自动更新（macOS 免隔离原地替换 + Windows/Linux 升级）

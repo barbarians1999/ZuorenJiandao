@@ -7,6 +7,7 @@ import {
   docFromTimeline,
   hasProjectHistory,
   listProjects,
+  reloadProjects,
 } from '../persist/projectStore';
 import type { ProjectMeta } from '../persist/projectStoreCoordinators';
 import { kvRemoteMode } from '../persist/sharedKv';
@@ -116,11 +117,11 @@ function sameProjectMetaList(a: readonly ProjectMeta[], b: readonly ProjectMeta[
 
 export function useProjects(): {
   projects: ProjectMeta[] | null;
-  refresh: () => Promise<void>;
+  refresh: (options?: { force?: boolean }) => Promise<void>;
 } {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
-  const refresh = useCallback(async () => {
-    const next = await listProjects();
+  const refresh = useCallback(async (options?: { force?: boolean }) => {
+    const next = options?.force ? await reloadProjects() : await listProjects();
     setProjects((prev) => (prev && sameProjectMetaList(prev, next) ? prev : next));
   }, []);
   useEffect(() => {

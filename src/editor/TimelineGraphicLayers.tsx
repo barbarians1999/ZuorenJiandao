@@ -7,6 +7,7 @@ import { resolveTextStyle, TEXT_ANCHOR_MARGIN_X, TEXT_ANCHOR_MARGIN_Y, textBackg
 import { animationProgress } from './clipAnimation';
 import { getPaperGrainDataUrl, resolvePaperBackground } from './paperBackgrounds';
 import {
+  buildCustomPathGeometry,
   buildTopologyGeometry,
   isTopologyVectorShape,
   resolveVectorShape,
@@ -15,6 +16,7 @@ import {
 import { isVirtualCameraItem } from './virtualCamera';
 import { TextStrokeFilterDefs } from './TextStrokeFilterDefs';
 import { composeTextFilterCss, sanitizeSvgId, type TextStrokeSpec } from './textStroke';
+import { quantizeLocalFrame } from './posterizeTime';
 
 function vectorDashArray(shape: ResolvedVectorShape): string | undefined {
   if (shape.dashPattern === 'dashed') return `${shape.strokeWidth * 3.5} ${shape.strokeWidth * 2}`;
@@ -44,6 +46,66 @@ function renderVectorShapeContent({
   const px2 = shape.x2 * canvasW;
   const py2 = shape.y2 * canvasH;
   const animated = shape.drawDurationSec > 0 && drawP < 0.9999;
+
+  if (shape.kind === 'path') {
+    const geom = buildCustomPathGeometry(shape.pathPoints, canvasW, canvasH, shape.pathSmooth);
+    const head = geom.sampleAt(drawP);
+    const maskId = `${clipId}-path-mask`;
+    const arrowSize = shape.arrowHeadSize;
+    return (
+      <svg
+        viewBox={`0 0 ${canvasW} ${canvasH}`}
+        width="100%"
+        height="100%"
+        style={{ display: 'block', overflow: 'visible', opacity, pointerEvents: 'none' }}
+      >
+        {animated && dash !== undefined && (
+          <defs>
+            <mask id={maskId}>
+              <path
+                d={geom.d}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={shape.strokeWidth + 8}
+                strokeLinecap="round"
+                pathLength={1000}
+                strokeDasharray="1000 1000"
+                strokeDashoffset={1000 * (1 - drawP)}
+              />
+            </mask>
+          </defs>
+        )}
+        <path
+          d={geom.d}
+          fill="none"
+          stroke={shape.color}
+          strokeWidth={shape.strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pathLength={animated && dash === undefined ? 1000 : undefined}
+          strokeDasharray={animated && dash === undefined ? '1000 1000' : dash}
+          strokeDashoffset={animated && dash === undefined ? 1000 * (1 - drawP) : undefined}
+          mask={animated && dash !== undefined ? `url(#${maskId})` : undefined}
+        />
+        {drawP > 0.02 && (shape.showHeadDot || shape.showEndArrow) && (
+          <g transform={`translate(${head.x.toFixed(1)}, ${head.y.toFixed(1)}) rotate(${head.angleDeg.toFixed(1)})`}>
+            {shape.showHeadDot && animated && (
+              <>
+                <circle cx={0} cy={0} r={shape.strokeWidth * 2.4} fill={shape.color} fillOpacity={0.26} />
+                <circle cx={0} cy={0} r={shape.strokeWidth * 1.15} fill="#ffffff" stroke={shape.color} strokeWidth={2} />
+              </>
+            )}
+            {shape.showEndArrow && (
+              <polygon
+                points={`${(arrowSize * 0.65).toFixed(1)},0 ${(-arrowSize * 0.52).toFixed(1)},${(-arrowSize * 0.46).toFixed(1)} ${(-arrowSize * 0.25).toFixed(1)},0 ${(-arrowSize * 0.52).toFixed(1)},${(arrowSize * 0.46).toFixed(1)}`}
+                fill={shape.color}
+              />
+            )}
+          </g>
+        )}
+      </svg>
+    );
+  }
 
   if (isTopologyVectorShape(shape.kind)) {
     const geom = buildTopologyGeometry(shape, canvasW, canvasH);
@@ -203,8 +265,9 @@ function AnimatedVectorShapeSvg({
   canvasH: number;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '_');
-  const localFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
+  const rawLocalFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
   const { fps } = useVideoConfig();
+  const localFrame = quantizeLocalFrame(rawLocalFrame, fps, item.posterizeFps);
   const curSec = fps > 0 ? localFrame / fps : 0;
   const rawP = Math.max(0, Math.min(1, (curSec - shape.drawStartSec) / Math.max(0.05, shape.drawDurationSec)));
   const drawP = 1 - Math.pow(1 - rawP, 3);
@@ -568,8 +631,9 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
   const dh = item.height ?? 1080;
   const scale = fit === 'cover' ? Math.max(canvasW / dw, canvasH / dh) : Math.min(canvasW / dw, canvasH / dh);
   const style = resolveTextStyle(item.props ?? {});
-  const localFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
+  const rawLocalFrame = useCurrentFrame() + (item.frameOffset ?? 0) + frameOffset;
   const { fps } = useVideoConfig();
+  const localFrame = quantizeLocalFrame(rawLocalFrame, fps, item.posterizeFps);
   const effectiveDuration = item.sourceDurationInFrames ?? item.durationInFrames;
   const progress = animationProgress(localFrame, effectiveDuration,
     style.entrance === 'none' ? 0 : style.entranceFrames, style.exit === 'none' ? 0 : style.exitFrames);
@@ -804,6 +868,36 @@ export function TextLayer({ item, canvasW, canvasH, fit, frameOffset = 0 }: {
   );
 }
 
+function PosterizedItemTemplate({
+  Template,
+  item,
+  dw,
+  dh,
+  frameOffset,
+}: {
+  Template: ReturnType<typeof getCompiledTemplate>;
+  item: TimelineItem;
+  dw: number;
+  dh: number;
+  frameOffset: number;
+}) {
+  const curFrame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const baseOffset = (item.frameOffset ?? 0) + frameOffset;
+  const stepped = quantizeLocalFrame(curFrame + baseOffset, fps, item.posterizeFps);
+  return (
+    <Template
+      item={{
+        props: item.props ?? {},
+        width: dw,
+        height: dh,
+        durationInFrames: item.sourceDurationInFrames ?? item.durationInFrames,
+        frameOffset: stepped - curFrame,
+      }}
+    />
+  );
+}
+
 export function ItemLayer({ item, canvasW, canvasH, fit, borderRadius, frameOffset = 0 }: {
   item: TimelineItem;
   canvasW: number;
@@ -817,11 +911,16 @@ export function ItemLayer({ item, canvasW, canvasH, fit, borderRadius, frameOffs
   const scale = fit === 'cover' ? Math.max(canvasW / dw, canvasH / dh) : Math.min(canvasW / dw, canvasH / dh);
   try {
     const Template = getCompiledTemplate(item.code ?? '');
+    const posterized = Boolean(item.posterizeFps && item.posterizeFps > 0);
     return (
       <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <div style={{ width: dw, height: dh, position: 'relative', flexShrink: 0, transform: `scale(${scale})` }}>
-            <Template item={{ props: item.props ?? {}, width: dw, height: dh, durationInFrames: item.sourceDurationInFrames ?? item.durationInFrames, frameOffset: (item.frameOffset ?? 0) + frameOffset }} />
+            {posterized ? (
+              <PosterizedItemTemplate Template={Template} item={item} dw={dw} dh={dh} frameOffset={frameOffset} />
+            ) : (
+              <Template item={{ props: item.props ?? {}, width: dw, height: dh, durationInFrames: item.sourceDurationInFrames ?? item.durationInFrames, frameOffset: (item.frameOffset ?? 0) + frameOffset }} />
+            )}
           </div>
         </div>
       </VisualClipSurface>

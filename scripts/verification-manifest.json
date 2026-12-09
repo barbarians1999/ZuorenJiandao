@@ -225,6 +225,7 @@
       "src/media/previewMedia.verify.ts",
       "src/media/qualityPolicy.verify.ts",
       "server/preview-proxy.verify.ts",
+      "server/preview-proxy-manager.verify.ts",
       "src/components/preview/PreviewSourceControls.verify.tsx",
       "scripts/generated-edit-benchmark.verify.mjs",
       "scripts/long-video-render-regression.verify.mjs",
@@ -842,6 +843,7 @@
       "src/editor/flexCrop.verify.ts",
       "src/editor/clipMask.verify.ts",
       "src/editor/creativeStudioUpgrades.verify.ts",
+      "src/editor/v07MotionUpgrades.verify.ts",
       "src/editor/multiSelect.verify.ts",
       "src/editor/professionalTimeline.verify.ts",
       "src/editor/proposal.verify.ts",
@@ -2435,6 +2437,13 @@
       "id": "server/preview-proxy.verify.ts",
       "file": "server/preview-proxy.verify.ts",
       "command": "tsx server/preview-proxy.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "server/preview-proxy-manager.verify.ts",
+      "file": "server/preview-proxy-manager.verify.ts",
+      "command": "tsx server/preview-proxy-manager.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },
@@ -4500,6 +4509,13 @@
       "id": "src/editor/creativeStudioUpgrades.verify.ts",
       "file": "src/editor/creativeStudioUpgrades.verify.ts",
       "command": "tsx src/editor/creativeStudioUpgrades.verify.ts",
+      "group": "logic",
+      "timeoutMs": 120000
+    },
+    {
+      "id": "src/editor/v07MotionUpgrades.verify.ts",
+      "file": "src/editor/v07MotionUpgrades.verify.ts",
+      "command": "tsx --tsconfig tsconfig.app.json src/editor/v07MotionUpgrades.verify.ts",
       "group": "logic",
       "timeoutMs": 120000
     },

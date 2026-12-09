@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from 'react';
 import './InspectorVisualControls.css';
 import './clip-region-controls.css';
 import { theme } from '../../theme';
-import type { ClipEffect, ClipEffectValue, ClipFilters, ClipMask, MediaAsset, TimelineItem } from '../../editor/types';
+import type { ClipEffect, ClipEffectValue, ClipFilters, ClipMask, KeyframeProp, MediaAsset, TimelineItem } from '../../editor/types';
 import {
   CLIP_MASK_PRESETS,
   createClipMaskPreset,
@@ -11,6 +11,7 @@ import {
   type MaskPresetId,
 } from '../../editor/clipMask';
 import { isMosaicEffect } from '../../editor/mosaic';
+import { isUniversalTextureFxId } from '../../editor/universalTextureFx';
 import {
   ALL_FX as FX_EFFECTS,
   FX_IDS as SHADER_FX_IDS,
@@ -82,15 +83,32 @@ export function SectionLabel({
   );
 }
 
-// brightness / contrast / saturation / blur implemented with CSS filters.
-export function FilterControl({ item, mixed, onChange, autoGrade }: {
+// brightness / contrast / saturation / blur implemented with CSS filters + optional keyframes.
+export function FilterControl({ item, mixed, onChange, onResetKeyframes, kf, autoGrade }: {
   item: TimelineItem;
   mixed?: Partial<Record<keyof ClipFilters, boolean>>;
   onChange: (p: ClipFilters) => void;
+  onResetKeyframes?: (props: readonly KeyframeProp[]) => void;
+  kf?: KfApi;
   autoGrade?: AutoGradeControlProps;
 }) {
   const t = useT();
   const fl: ClipFilters = { ...item.filters, ...(autoGrade?.selectedPreview?.filters ?? {}) };
+  const rows: ReadonlyArray<{
+    key: 'brightness' | 'contrast' | 'saturate' | 'blur';
+    label: string;
+    min: number;
+    max: number;
+    step: number;
+    defaultValue: number;
+    inputScale: number;
+    fmt: (v: number) => string;
+  }> = [
+    { key: 'brightness', label: '亮度', min: 0, max: 2, step: 0.05, defaultValue: 1, inputScale: 100, fmt: (v) => `${compactNumber(v * 100)}%` },
+    { key: 'contrast', label: '对比', min: 0, max: 2, step: 0.05, defaultValue: 1, inputScale: 100, fmt: (v) => `${compactNumber(v * 100)}%` },
+    { key: 'saturate', label: '饱和', min: 0, max: 2, step: 0.05, defaultValue: 1, inputScale: 100, fmt: (v) => `${compactNumber(v * 100)}%` },
+    { key: 'blur', label: '模糊', min: 0, max: 30, step: 0.5, defaultValue: 0, inputScale: 1, fmt: (v) => `${compactNumber(v)}px` },
+  ];
   return (
     <div className="cc-insp-stack">
       {autoGrade && (
@@ -131,14 +149,57 @@ export function FilterControl({ item, mixed, onChange, autoGrade }: {
           )}
         </div>
       )}
-      <SliderRow label={t('亮度')} val={fl.brightness ?? 1} min={0} max={2} step={0.05} fmt={`${compactNumber((fl.brightness ?? 1) * 100)}%`} inputScale={100} mixed={mixed?.brightness}
-        onReset={() => onChange({ brightness: 1 })} resetDisabled={Math.abs((fl.brightness ?? 1) - 1) < 1e-6} onChange={(v) => onChange({ brightness: v })} />
-      <SliderRow label={t('对比')} val={fl.contrast ?? 1} min={0} max={2} step={0.05} fmt={`${compactNumber((fl.contrast ?? 1) * 100)}%`} inputScale={100} mixed={mixed?.contrast}
-        onReset={() => onChange({ contrast: 1 })} resetDisabled={Math.abs((fl.contrast ?? 1) - 1) < 1e-6} onChange={(v) => onChange({ contrast: v })} />
-      <SliderRow label={t('饱和')} val={fl.saturate ?? 1} min={0} max={2} step={0.05} fmt={`${compactNumber((fl.saturate ?? 1) * 100)}%`} inputScale={100} mixed={mixed?.saturate}
-        onReset={() => onChange({ saturate: 1 })} resetDisabled={Math.abs((fl.saturate ?? 1) - 1) < 1e-6} onChange={(v) => onChange({ saturate: v })} />
-      <SliderRow label={t('模糊')} val={fl.blur ?? 0} min={0} max={30} step={1} fmt={`${compactNumber(fl.blur ?? 0)}px`} mixed={mixed?.blur}
-        onReset={() => onChange({ blur: 0 })} resetDisabled={(fl.blur ?? 0) === 0} onChange={(v) => onChange({ blur: v })} />
+      {rows.map((row) => {
+        const kfs = item.keyframes?.[row.key];
+        const previewOverride = autoGrade?.selectedPreview?.filters && row.key !== 'blur'
+          ? autoGrade.selectedPreview.filters[row.key]
+          : undefined;
+        const baseVal = fl[row.key] ?? row.defaultValue;
+        const val = previewOverride !== undefined
+          ? previewOverride
+          : kfs?.length && kf
+            ? sampleKeyframes(kfs, kf.localFrame)
+            : baseVal;
+        const resetRow = () => {
+          if (kfs?.length && onResetKeyframes) onResetKeyframes([row.key]);
+          else onChange({ [row.key]: row.defaultValue });
+        };
+        const slider = (
+          <SliderRow
+            label={t(row.label)}
+            val={val}
+            min={row.min}
+            max={row.max}
+            step={row.step}
+            fmt={row.fmt(val)}
+            inputScale={row.inputScale}
+            mixed={mixed?.[row.key]}
+            disabled={!!kfs?.length && !!kf && !kf.inRange}
+            disabledReason={t('把播放头移进这个片段才能改这里的关键帧')}
+            onReset={resetRow}
+            resetDisabled={!mixed?.[row.key] && !kfs?.length && Math.abs(baseVal - row.defaultValue) < 1e-6}
+            onChange={(next) => {
+              if (!kfs?.length || !kf) onChange({ [row.key]: next });
+              else if (kf.inRange) kf.set(row.key, kf.localFrame, next);
+            }}
+          />
+        );
+        if (!kf) return <div key={row.key}>{slider}</div>;
+        return (
+          <div key={row.key} className="cc-insp-control-line">
+            <div style={{ flex: 1, minWidth: 0 }}>{slider}</div>
+            <KfCell
+              kfs={kfs}
+              localFrame={kf.localFrame}
+              inRange={kf.inRange}
+              punchValue={val}
+              onSet={(frame, next, easing) => kf.set(row.key, frame, next, easing)}
+              onRemove={(frame) => kf.remove(row.key, frame)}
+              onSeekLocal={kf.seekLocal}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -393,12 +454,18 @@ export function EffectsControl({ item, onChange, previewStatus, excludeMosaic = 
   excludeMosaic?: boolean;
 }) {
   const t = useT();
+  const isRaster = item.kind === 'video' || item.kind === 'image';
   const effects = item.effects ?? [];
-  const active = effects.filter((fx) => fx.assetId in FX_EFFECTS && (!excludeMosaic || !isMosaicEffect(fx)));
-  const shaderFxIds = excludeMosaic
-    ? SHADER_FX_IDS.filter((id) => !isMosaicEffect({ assetId: id }))
-    : SHADER_FX_IDS;
-  const customFxIds = Object.keys(FX_EFFECTS).filter((id) => !SHADER_FX_SET.has(id) && !LUT_FX_SET.has(id));
+  const active = effects.filter((fx) =>
+    fx.assetId in FX_EFFECTS
+    && (!excludeMosaic || !isMosaicEffect(fx))
+    && (isRaster || isUniversalTextureFxId(fx.assetId)));
+  const shaderFxIds = SHADER_FX_IDS.filter((id) =>
+    (!excludeMosaic || !isMosaicEffect({ assetId: id }))
+    && (isRaster || isUniversalTextureFxId(id)));
+  const customFxIds = isRaster
+    ? Object.keys(FX_EFFECTS).filter((id) => !SHADER_FX_SET.has(id) && !LUT_FX_SET.has(id))
+    : [];
   const addEffect = (assetId: string) => {
     if (assetId) onChange([...effects, { id: `fx_${crypto.randomUUID()}`, assetId, overrides: {} }]);
   };
@@ -424,9 +491,11 @@ export function EffectsControl({ item, onChange, previewStatus, excludeMosaic = 
         <optgroup label={t('画面特效')}>
           {shaderFxIds.map((id) => <option key={id} value={id}>{t(FX_EFFECTS[id].name)}</option>)}
         </optgroup>
-        <optgroup label={t('调色 LUT')}>
-          {LUT_IDS.map((id) => <option key={id} value={id}>{t(LUT_EFFECTS[id].name)}</option>)}
-        </optgroup>
+        {isRaster && (
+          <optgroup label={t('调色 LUT')}>
+            {LUT_IDS.map((id) => <option key={id} value={id}>{t(LUT_EFFECTS[id].name)}</option>)}
+          </optgroup>
+        )}
         {customFxIds.length > 0 && (
           <optgroup label={t('扩展特效')}>
             {customFxIds.map((id) => <option key={id} value={id}>{t(FX_EFFECTS[id].name)}</option>)}

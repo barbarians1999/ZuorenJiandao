@@ -6,6 +6,7 @@ import type {
   TransitionType,
 } from '../../editor/types';
 import { defaultTrackId, resolveTrackId } from '../../editor/types';
+import { isUniversalTextureFxEligibleItem, isUniversalTextureFxId } from '../../editor/universalTextureFx';
 import { ALL_FX } from '../../gl/fx/effects';
 import { SOUND_EFFECTS, soundEffectSrc } from '../../audio/soundLibrary';
 import { getCustomTransition, customTransitionUniforms } from '../../gl/customTransitions';
@@ -154,11 +155,14 @@ function validateEffectAdd(ctx: AgentContext, entry: Entry): OpResult {
     return planBuiltInZoom(target, entry, zoomShape ?? 'hold', overrides);
   }
   const target = findItem(ctx.getState().items, entry.targetItemId);
-  if (!target || (target.kind !== 'video' && target.kind !== 'image')) {
-    return { error: 'effect needs video/image targetItemId', got: entry.targetItemId };
+  if (!target || !isUniversalTextureFxEligibleItem(target)) {
+    return { error: 'effect needs a visual targetItemId', got: entry.targetItemId };
   }
   if (!(assetId in ALL_FX)) {
     return { error: `unknown effect assetId ${assetId}`, hint: 'browse_library category=fx|luts|zoom' };
+  }
+  if (target.kind !== 'video' && target.kind !== 'image' && !isUniversalTextureFxId(assetId)) {
+    return { error: `effect ${assetId} needs a video/image targetItemId (non-raster clips support builtin:fx-film-grain, builtin:fx-halftone-print, builtin:fx-archival-vignette, builtin:fx-ink-roughen)`, got: entry.targetItemId };
   }
   const effect = { id: `fx_${crypto.randomUUID()}`, assetId, overrides } satisfies ClipEffect;
   return { ok: true, kind: 'effect', plan: 'addEffect', targetItemId: target.id, effect };

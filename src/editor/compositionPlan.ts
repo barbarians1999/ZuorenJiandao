@@ -4,7 +4,8 @@ import { sourceFrameAt } from './sourceLimit';
 import { previewTransitionType } from './transitionPreview.ts';
 import { isBackgroundFillActive } from './backgroundFill';
 import { continuousVideoAudioGroups, shareableVisualItem } from './transitionAudio';
-import { audioGainAt, hasSoloTrack, isTrackEffectivelyMuted } from './audioRouting';
+import { audioGainAt, hasSoloTrack, isTrackEffectivelyMuted, trackGainLinear } from './audioRouting';
+import { createTimelineDuckingResolver } from './audioDucking';
 import { selectTransitionPreviewAdapter, staticEffectPreviewStatus, staticPreviewFallbackStatus } from '../gl/previewAdapter';
 import { hasOnlyLocalGaussianBlur, hasPrivacyMosaic } from './mosaic';
 import { hasActiveImageStyling } from './imageStyling';
@@ -141,16 +142,14 @@ export function compositionPlan(state: TimelineState, {
   const usesTrackCompositing = state.compositingOrder === 'tracks' || state.items.some((item) => item.kind === 'mosaic');
   const audio = state.items.filter((it) => it.kind === 'audio' && it.src && !isHidden(it.track) && it.pictureDisabled !== true);
   const captionEntries = captionTrackEntries(state);
-  const anchorRanges = state.items.filter((item) => state.tracks?.[item.track]?.role === 'anchor'
-    && !isHidden(item.track) && !isMuted(item.track) && !!item.src && item.pictureDisabled !== true)
-    .map((item) => [item.startFrame, item.startFrame + item.durationInFrames] as const);
-  const duckGain = (track: TimelineItem['track'], frame: number): number => {
-    const config = state.tracks?.[track];
-    if (config?.role !== 'follower' || !anchorRanges.some(([from, to]) => frame >= from && frame < to)) return 1;
-    return 10 ** ((config.audioRouting?.duckDepthDb ?? -12) / 20);
-  };
+  const ducking = createTimelineDuckingResolver(state, { forceMuted, anySolo });
   const gainAt = (track: TimelineItem['track'], frame: number): number =>
-    audioGainAt(state, track, duckGain(track, frame));
+    audioGainAt(state, track, ducking.trackDuckGain(track, frame));
+  const itemGainAt = (item: TimelineItem, frame: number): number => (
+    ducking.hasItemDucking(item)
+      ? trackGainLinear(state, item.track) * ducking.itemDuckGain(item, frame)
+      : gainAt(item.track, frame)
+  );
   const fit: AspectFit = state.fit ?? 'contain';
   // Disabled clips omit both picture and audio; only active videos join continuous audio groups.
   const videoAudioGroups = continuousVideoAudioGroups(ordered.filter((item) => item.kind === 'video'), state.transitions);
@@ -379,7 +378,7 @@ export function compositionPlan(state: TimelineState, {
     ...visualLayers.map(visualNode), ...glWindows.map(transitionNode), ...captionEntries.map(captionNode),
   ];
   return {
-    ordered, audio, captionEntries, fit, isMuted, gainAt, sourceFrameFor,
+    ordered, audio, captionEntries, fit, isMuted, gainAt, itemGainAt, sourceFrameFor,
     videoAudioGroups, groupedVideoIds, entranceOf, extendBefore, extendAfter,
     glWindows, glVisibilityWindows, staticPreviewStatuses, selectedEffectStaticStatus,
     sharedVisualGroups, sharedVisualIds, visualLayers, pictureLayers, usesTrackCompositing,

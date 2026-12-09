@@ -13,6 +13,7 @@ export interface DashboardProps {
   onDelete: (id: string) => Promise<void>;
   onExport: (id: string, name: string) => Promise<string>;
   onImport: (file: File) => Promise<string>;
+  onRefresh?: () => Promise<void>;
 }
 
 export type DashboardDialog = 'settings' | 'shortcuts' | 'mcp' | 'cleanup' | 'storage';
@@ -39,6 +40,11 @@ interface TransferModel {
   pickImport: (event: ChangeEvent<HTMLInputElement>) => void;
 }
 
+interface RefreshModel {
+  busy: boolean;
+  trigger: () => Promise<void>;
+}
+
 export interface DashboardModel {
   query: string;
   normalizedQuery: string;
@@ -48,6 +54,7 @@ export interface DashboardModel {
   setDialog: (dialog: DashboardDialog, open: boolean) => void;
   rename: RenameModel;
   transfer: TransferModel;
+  refresh: RefreshModel;
   thumbs: Readonly<Record<string, string>>;
 }
 
@@ -121,7 +128,7 @@ async function hydrateProjectPosters(
   await Promise.all(Array.from({ length: Math.min(THUMB_RENDER_CONCURRENCY, queue.length) }, worker));
 }
 
-function useProjectPosters(projects: ProjectMeta[]): Readonly<Record<string, string>> {
+function useProjectPosters(projects: ProjectMeta[], refreshTick: number): Readonly<Record<string, string>> {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const renderingRef = useRef(new Set<string>());
   useEffect(() => {
@@ -132,7 +139,7 @@ function useProjectPosters(projects: ProjectMeta[]): Readonly<Record<string, str
       alive = false;
       controller.abort();
     };
-  }, [projects]);
+  }, [projects, refreshTick]);
   return thumbs;
 }
 
@@ -160,21 +167,60 @@ function useProjectRename(onRename: DashboardProps['onRename']): RenameModel {
   return { editingId, draft, confirmId, setDraft, setConfirmId, start, commit, cancel: () => setEditingId(null) };
 }
 
-function useProjectTransfer(onImport: DashboardProps['onImport']): TransferModel {
-  const translate = useT();
+interface DashboardStatusModel {
+  note: string | null;
+  isError: boolean;
+  setStatus: (message: string | null, opts?: { isError?: boolean; autoClearMs?: number }) => void;
+}
+
+function useDashboardStatus(): DashboardStatusModel {
   const [note, setNote] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const setStatus = (message: string | null, opts?: { isError?: boolean; autoClearMs?: number }) => {
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+    if (!mountedRef.current) return;
+    setIsError(Boolean(opts?.isError));
+    setNote(message);
+    if (message && opts?.autoClearMs && opts.autoClearMs > 0) {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = undefined;
+        if (!mountedRef.current) return;
+        setNote((current) => (current === message ? null : current));
+      }, opts.autoClearMs);
+    }
+  };
+
+  return { note, isError, setStatus };
+}
+
+function useProjectTransfer(onImport: DashboardProps['onImport'], status: DashboardStatusModel): TransferModel {
+  const translate = useT();
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const run = async (work: Promise<string>) => {
     setBusy(true);
-    setIsError(false);
-    setNote(translate('处理中…'));
-    try { setNote(await work); }
+    status.setStatus(translate('处理中…'));
+    try { status.setStatus(await work); }
     catch (error) {
-      setIsError(true);
-      setNote(translate('失败:{error}', { error: error instanceof Error ? error.message : String(error) }));
+      status.setStatus(
+        translate('失败:{error}', { error: error instanceof Error ? error.message : String(error) }),
+        { isError: true },
+      );
     }
     finally { setBusy(false); }
   };
@@ -188,7 +234,48 @@ function useProjectTransfer(onImport: DashboardProps['onImport']): TransferModel
     event.target.value = '';
     if (file) void run(onImport(file));
   };
-  return { note, isError, busy, deletingId, fileRef, run, runDelete, pickImport };
+  return { note: status.note, isError: status.isError, busy, deletingId, fileRef, run, runDelete, pickImport };
+}
+
+function useProjectRefresh(
+  onRefresh: DashboardProps['onRefresh'],
+  status: DashboardStatusModel,
+  onRefreshed: () => void,
+): RefreshModel {
+  const translate = useT();
+  const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const trigger = async () => {
+    if (!onRefresh || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setBusy(true);
+    status.setStatus(null);
+    try {
+      await onRefresh();
+      if (!mountedRef.current) return;
+      onRefreshed();
+      status.setStatus(translate('已刷新工程列表'), { autoClearMs: 2500 });
+    } catch (error) {
+      status.setStatus(
+        translate('刷新失败：{error}', { error: error instanceof Error ? error.message : String(error) }),
+        { isError: true },
+      );
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  return { busy, trigger };
 }
 
 function useDashboardDialogs() {
@@ -201,14 +288,17 @@ function useDashboardDialogs() {
 
 export function useDashboardModel(props: DashboardProps): DashboardModel {
   const [query, setQuery] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const visibleProjects = normalizedQuery
     ? props.projects.filter((project) => project.name.toLocaleLowerCase().includes(normalizedQuery))
     : props.projects;
   const { dialogs, setDialog } = useDashboardDialogs();
+  const status = useDashboardStatus();
   const rename = useProjectRename(props.onRename);
-  const transfer = useProjectTransfer(props.onImport);
-  const thumbs = useProjectPosters(props.projects);
+  const transfer = useProjectTransfer(props.onImport, status);
+  const refresh = useProjectRefresh(props.onRefresh, status, () => setRefreshTick((n) => n + 1));
+  const thumbs = useProjectPosters(props.projects, refreshTick);
   return {
     query,
     normalizedQuery,
@@ -218,6 +308,7 @@ export function useDashboardModel(props: DashboardProps): DashboardModel {
     setDialog,
     rename,
     transfer,
+    refresh,
     thumbs,
   };
 }

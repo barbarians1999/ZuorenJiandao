@@ -24,7 +24,10 @@ async function seedFromEnvLocal(): Promise<void> {
   seedKeystore(parseEnvText(text));
 }
 
-export async function startEmbeddedServer(distDir: string): Promise<EmbeddedServer> {
+export async function startEmbeddedServer(
+  distDir: string,
+  options: { publishDiscovery?: boolean } = {},
+): Promise<EmbeddedServer> {
   // Product files (fonts, voice samples, LUTs, …) live in resources/dist when packaged.
   registerProductAssetRoot(distDir);
   await seedFromEnvLocal();
@@ -33,6 +36,9 @@ export async function startEmbeddedServer(distDir: string): Promise<EmbeddedServ
     console.error('[embedded-server]', err instanceof Error ? err.message : err);
   });
   const server = createServer((req, res) => app.handle(req, res));
+  // Local loopback media streaming and range seeks should never hit Node's 5-minute requestTimeout.
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
 
   // vite server pile: complete set of plugin dependencies = middlewares.use + config.logger (verified by plugin)
   const fake = {
@@ -46,7 +52,7 @@ export async function startEmbeddedServer(distDir: string): Promise<EmbeddedServ
       },
     },
   } as unknown as ViteDevServer;
-  for (const plugin of serverPlugins({ projectStoreHttp: true })) {
+  for (const plugin of serverPlugins({ projectStoreHttp: true, publishDiscovery: options.publishDiscovery })) {
     const hook = plugin.configureServer;
     const fn = typeof hook === 'function' ? hook : hook?.handler;
     await fn?.call(plugin as never, fake);

@@ -43,6 +43,7 @@ export interface GlassView {
   ctx: CanvasRenderingContext2D;
   /** Backdrop painted by the control (device pixels, same size as `canvas`). */
   back: HTMLCanvasElement | null;
+  /** True when `back` has updated pixels waiting to be uploaded to `texture`; cleared only by GlassEngine.uploadBackdrop. */
   backDirty: boolean;
   dirty: boolean;
   texture: WebGLTexture | null;

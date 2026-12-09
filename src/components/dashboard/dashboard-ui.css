@@ -56,6 +56,7 @@
 }
 .cc-dashboard-primary-actions button:hover:not(:disabled) { filter: brightness(1.04); }
 .cc-dashboard-primary-actions button:focus-visible,
+.cc-dashboard-action:focus-visible,
 .cc-project-card-thumb:focus-visible,
 .cc-project-name:focus-visible,
 .cc-project-mini-action:focus-visible,
@@ -87,6 +88,7 @@
 .cc-dashboard-toolbar-actions > span:last-child { font-size: 14px !important; white-space: nowrap; }
 .cc-dashboard-toolbar-actions input { height: 38px !important; font-size: 14px !important; }
 .cc-dashboard-toolbar-actions .cc-dashboard-action { height: 36px !important; font-size: 14px !important; }
+.cc-dashboard-action:disabled { opacity: 0.55; cursor: wait; }
 
 .cc-project-list-heading,
 .cc-project-row-main {

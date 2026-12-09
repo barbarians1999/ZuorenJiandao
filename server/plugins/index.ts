@@ -31,13 +31,13 @@ import { installSystemProxy } from '../net.ts';
 import { requestShapeGatePlugin } from './request-shape-gate';
 import { removedAiRoutesPlugin } from './removed-ai-routes.ts';
 
-export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plugin[] {
+export function serverPlugins(options: { projectStoreHttp?: boolean; publishDiscovery?: boolean } = {}): Plugin[] {
   installSystemProxy();
   return [
     requestShapeGatePlugin(), crossOriginIsolationPlugin(), removedAiRoutesPlugin(),
     storageLifecyclePlugin(), skillFilesPlugin(),
     projectStorePlugin({ http: options.projectStoreHttp }), extensionStorePlugin(),
-    externalAgentPlugin(), settingsPlugin(), projectReleasePlugin(), exportStagePlugin(), exportPlugin(),
+    externalAgentPlugin({ publishDiscovery: options.publishDiscovery }), settingsPlugin(), projectReleasePlugin(), exportStagePlugin(), exportPlugin(),
     exportDestinationPlugin(), exportQaPlugin(), uploadMultipartPlugin(), uploadPlugin(),
     mobileUploadPlugin(), extractAudioPlugin(), hfProxyPlugin(), asrModelsPlugin(),
     modelPacksPlugin(), extractFramesPlugin(), sceneDetectionPlugin(), autoGradePlugin(),

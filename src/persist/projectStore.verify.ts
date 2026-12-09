@@ -9,6 +9,7 @@ import {
   loadChat,
   loadProjectForEditing,
   purgeProject,
+  reloadProjects,
   renameProject,
   resetProjectStoreMemory,
   saveChat,
@@ -437,6 +438,37 @@ assert.equal(
   assert.equal(unreadable.status, 'unreadable',
     'a stored-but-unmigratable document must NOT read as missing/empty');
   await purgeProject(meta.id);
+}
+
+// reloadProjects reads the latest project index directly, sorts newest-first,
+// hides soft-deleted entries by default, and includes them when requested.
+{
+  const older = await createProject('Reload Older', emptyDoc);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const newer = await createProject('Reload Newer', emptyDoc);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const deleted = await createProject('Reload Deleted', emptyDoc);
+  await deleteProject(deleted.id);
+
+  const active = await reloadProjects();
+  const scopedIds = new Set([older.id, newer.id, deleted.id]);
+  assert.deepEqual(
+    active.filter((entry) => scopedIds.has(entry.id)).map((entry) => entry.id),
+    [newer.id, older.id],
+    'reloadProjects returns active projects sorted newest-first and hides soft-deleted entries',
+  );
+  assert.ok(active.every((entry) => !entry.deletedAt), 'reloadProjects omits soft-deleted entries by default');
+
+  const withDeleted = await reloadProjects({ includeDeleted: true });
+  assert.deepEqual(
+    withDeleted.filter((entry) => scopedIds.has(entry.id)).map((entry) => entry.id),
+    [deleted.id, newer.id, older.id],
+    'reloadProjects({ includeDeleted: true }) includes soft-deleted entries in newest-first order',
+  );
+
+  await purgeProject(older.id);
+  await purgeProject(newer.id);
+  await purgeProject(deleted.id);
 }
 
 console.log('projectStore.verify: ok');

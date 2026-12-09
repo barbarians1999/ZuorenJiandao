@@ -40,6 +40,15 @@ export function parseCssColor(value: string): Rgba {
   return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0, nums[3] ?? 1];
 }
 
+/** Compute the switch track rgba() color from `--cc-ink-rgb`, accent colour, and spring position `pos` (0 = off, 1 = on). */
+export function switchTrackColor(inkRgb: string, accent: Rgba, pos: number): string {
+  const inkNums = inkRgb.split(',').map((n) => Number(n.trim()));
+  const t = clamp(pos, 0, 1);
+  const mix = (i: 0 | 1 | 2): number => Math.round(lerp(inkNums[i] ?? 128, accent[i], t));
+  const alpha = lerp(0.24, 1, t);
+  return `rgba(${mix(0)}, ${mix(1)}, ${mix(2)}, ${alpha})`;
+}
+
 const css = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const isLightMode = (): boolean => document.documentElement.dataset.ccSkinMode === 'light';
 const dprNow = (): number => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -52,6 +61,7 @@ abstract class ViewBase implements GlassView {
   readonly backCtx: CanvasRenderingContext2D;
   backDirty = true;
   dirty = true;
+  protected paintDirty = true;
   texture: WebGLTexture | null = null;
   cssW = 0;
   cssH = 0;
@@ -79,6 +89,7 @@ abstract class ViewBase implements GlassView {
     this.canvas.height = Math.round(h * dpr);
     this.back.width = this.canvas.width;
     this.back.height = this.canvas.height;
+    this.paintDirty = true;
     this.backDirty = true;
     this.dirty = true;
     return true;
@@ -89,11 +100,14 @@ abstract class ViewBase implements GlassView {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.back.width, this.back.height);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.paintDirty = false;
+    this.backDirty = true;
     return ctx;
   }
 
   /** Called by the manager when sizes, colours or state may have changed. */
   invalidate(): void {
+    this.paintDirty = true;
     this.backDirty = true;
     this.dirty = true;
   }
@@ -152,7 +166,7 @@ class TabsView extends ViewBase {
       this.width.x = next.w;
       this.placed = true;
     }
-    if (changed) this.backDirty = true;
+    if (changed) this.paintDirty = true;
     this.dirty = true;
   }
 
@@ -182,31 +196,39 @@ class TabsView extends ViewBase {
       const y = child.offsetTop + child.offsetHeight / 2 + TABS_PAD + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
       ctx.fillText(text, x, y);
     }
-    this.backDirty = false;
   }
 
   step(dt: number, reduced: boolean): boolean {
     const t = this.target;
     if (!t) return false;
-    if (this.backDirty) this.paintBackdrop();
+    if (this.paintDirty) this.paintBackdrop();
+    const prevCx = this.cx.x;
+    const prevWidth = this.width.x;
+    const prevPress = this.press.x;
     const travelling = Math.abs(this.cx.x - t.cx) > 1 || Math.abs(this.width.x - t.w) > 1;
     const pressTarget = this.held || travelling ? 1 : 0;
     if (reduced) {
       this.cx.x = t.cx;
       this.width.x = t.w;
       this.press.x = this.held ? 1 : 0;
+      if (this.cx.x !== prevCx || this.width.x !== prevWidth || this.press.x !== prevPress) {
+        this.dirty = true;
+      }
       return false;
     }
     const a = stepSpring(this.cx, t.cx, TRAVEL.omega, TRAVEL.zeta, dt);
     const b = stepSpring(this.width, t.w, TRAVEL.omega, TRAVEL.zeta, dt);
     const c = stepSpring(this.press, pressTarget, PRESS.omega, PRESS.zeta, dt);
+    if (this.cx.x !== prevCx || this.width.x !== prevWidth || this.press.x !== prevPress) {
+      this.dirty = true;
+    }
     return a || b || c;
   }
 
   frame(): LensFrame | null {
     const t = this.target;
     if (!t) return null;
-    if (this.backDirty) this.paintBackdrop();
+    if (this.paintDirty) this.paintBackdrop();
     const p = clamp(this.press.x, -0.1, 1.1);
     const pc = clamp(p, 0, 1);
     const light = isLightMode();
@@ -260,21 +282,25 @@ class RangeView extends ViewBase {
     this.disabled = input.disabled;
     this.canvas.style.opacity = this.disabled ? '0.45' : '1';
     if (w < 8) return;
-    this.setSize(w + RANGE_PAD_X * 2, h + RANGE_PAD_Y * 2);
+    const sized = this.setSize(w + RANGE_PAD_X * 2, h + RANGE_PAD_Y * 2);
     this.canvas.style.left = `${input.offsetLeft - RANGE_PAD_X}px`;
     this.canvas.style.top = `${input.offsetTop - RANGE_PAD_Y}px`;
     const min = Number(input.min || 0);
     const max = Number(input.max || 100);
     const next = max > min ? clamp((Number(input.value) - min) / (max - min), 0, 1) : 0;
+    let stateChanged = false;
     if (next !== this.fraction || !this.placed) {
       this.fraction = next;
+      stateChanged = true;
       if (!this.placed) {
         this.pos.x = next;
         this.placed = true;
       }
     }
-    this.backDirty = true;
-    this.dirty = true;
+    if (sized || stateChanged) {
+      this.paintDirty = true;
+      this.dirty = true;
+    }
   }
 
   private thumbCenter(frac: number): number {
@@ -298,25 +324,28 @@ class RangeView extends ViewBase {
     ctx.beginPath();
     ctx.roundRect(x0, y, Math.max(trackH, this.thumbCenter(this.pos.x) - x0), trackH, trackH / 2);
     ctx.fill();
-    this.backDirty = false;
   }
 
   step(dt: number, reduced: boolean): boolean {
+    const prevPos = this.pos.x;
+    const prevPress = this.press.x;
     if (reduced) {
       this.pos.x = this.fraction;
       this.press.x = this.held ? 1 : 0;
-      this.backDirty = true;
+      if (this.pos.x !== prevPos) this.paintDirty = true;
+      if (this.pos.x !== prevPos || this.press.x !== prevPress) this.dirty = true;
       return false;
     }
     const a = stepSpring(this.pos, this.fraction, GLIDE.omega, GLIDE.zeta, dt);
     const b = stepSpring(this.press, this.held ? 1 : 0, PRESS.omega, PRESS.zeta, dt);
-    if (a || b || this.backDirty) this.backDirty = true;
+    if (a || this.pos.x !== prevPos) this.paintDirty = true;
+    if (this.pos.x !== prevPos || this.press.x !== prevPress) this.dirty = true;
     return a || b;
   }
 
   frame(): LensFrame | null {
     if (this.cssW < 8) return null;
-    if (this.backDirty) this.paintBackdrop();
+    if (this.paintDirty) this.paintBackdrop();
     const p = clamp(this.press.x, -0.12, 1.15);
     const pc = clamp(p, 0, 1);
     const light = isLightMode();
@@ -368,19 +397,23 @@ class SwitchView extends ViewBase {
     this.disabled = input.disabled;
     this.canvas.style.opacity = this.disabled ? '0.45' : '1';
     if (w < 8 || h < 8) return;
-    this.setSize(w + SWITCH_PAD * 2, h + SWITCH_PAD * 2);
+    const sized = this.setSize(w + SWITCH_PAD * 2, h + SWITCH_PAD * 2);
     this.canvas.style.left = `${input.offsetLeft - SWITCH_PAD}px`;
     this.canvas.style.top = `${input.offsetTop - SWITCH_PAD}px`;
     const checked = input.checked;
+    let stateChanged = false;
     if (checked !== this.on || !this.placed) {
       this.on = checked;
+      stateChanged = true;
       if (!this.placed) {
         this.pos.x = checked ? 1 : 0;
         this.placed = true;
       }
     }
-    this.backDirty = true;
-    this.dirty = true;
+    if (sized || stateChanged) {
+      this.paintDirty = true;
+      this.dirty = true;
+    }
   }
 
   private geometry() {
@@ -396,36 +429,34 @@ class SwitchView extends ViewBase {
     const g = this.geometry();
     const ink = css('--cc-ink-rgb') || '128,128,128';
     const accent = parseCssColor(css('--cc-accent') || '#3b9eff');
-    const inkNums = ink.split(',').map((n) => Number(n.trim()));
-    const offAlpha = 0.24;
-    const t = clamp(this.pos.x, 0, 1);
-    const mix = (i: 0 | 1 | 2): number => Math.round(lerp(inkNums[i] ?? 128, accent[i], t));
-    const alpha = lerp(offAlpha, 1, t);
-    ctx.fillStyle = `rgba(${mix(0)}, ${mix(1)}, ${mix(2)}, ${alpha})`;
+    ctx.fillStyle = switchTrackColor(ink, accent, this.pos.x);
     ctx.beginPath();
     ctx.roundRect(SWITCH_PAD, SWITCH_PAD, g.w, g.h, g.h / 2);
     ctx.fill();
-    this.backDirty = false;
   }
 
   step(dt: number, reduced: boolean): boolean {
     const target = this.on ? 1 : 0;
+    const prevPos = this.pos.x;
+    const prevPress = this.press.x;
     const travelling = Math.abs(this.pos.x - target) > 0.08;
     if (reduced) {
       this.pos.x = target;
       this.press.x = this.held ? 1 : 0;
-      this.backDirty = true;
+      if (this.pos.x !== prevPos) this.paintDirty = true;
+      if (this.pos.x !== prevPos || this.press.x !== prevPress) this.dirty = true;
       return false;
     }
     const a = stepSpring(this.pos, target, 15, 0.7, dt);
     const b = stepSpring(this.press, this.held || travelling ? 1 : 0, PRESS.omega, PRESS.zeta, dt);
-    if (a || b || this.backDirty) this.backDirty = true;
+    if (a || this.pos.x !== prevPos) this.paintDirty = true;
+    if (this.pos.x !== prevPos || this.press.x !== prevPress) this.dirty = true;
     return a || b;
   }
 
   frame(): LensFrame | null {
     if (this.cssW < 8) return null;
-    if (this.backDirty) this.paintBackdrop();
+    if (this.paintDirty) this.paintBackdrop();
     const g = this.geometry();
     const p = clamp(this.press.x, -0.12, 1.15);
     const pc = clamp(p, 0, 1);
@@ -589,8 +620,12 @@ export function initGlassControls(): () => void {
     timer = window.setInterval(() => {
       if (document.hidden) return;
       prune();
-      for (const entry of entries.values()) entry.view.measure();
-      engine?.wake();
+      let anyDirty = false;
+      for (const entry of entries.values()) {
+        entry.view.measure();
+        if (entry.view.dirty) anyDirty = true;
+      }
+      if (anyDirty) engine?.wake();
     }, 500);
     scan();
   };

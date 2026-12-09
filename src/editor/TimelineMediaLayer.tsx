@@ -3,7 +3,7 @@ import {
   Audio as BrowserAudio,
   type AudioProps as BrowserAudioProps,
 } from '@remotion/media';
-import { AbsoluteFill, Audio as ServerAudio, Html5Audio, Img, Sequence, getRemotionEnvironment, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, Audio as ServerAudio, Html5Audio, Img, Sequence, getRemotionEnvironment, useCurrentFrame, useVideoConfig } from 'remotion';
 import { ClipFx } from '../gl/ClipFx';
 import { firstGlEffect } from '../gl/clipEffects';
 import { selectEffectPreviewAdapter, type SelectedPreviewStatusListener } from '../gl/previewAdapter';
@@ -12,7 +12,8 @@ import { backgroundFillAppearanceFor, backgroundFillFilter } from './backgroundF
 import { appearanceAt } from './clipFade';
 import { zoomAt } from './zoom';
 import { clipFadeFactor, clipOpacityAt } from './clipFade';
-import { volumeAtFrame } from './keyframes';
+import { sampleKeyframes, volumeAtFrame } from './keyframes';
+import { quantizeLocalFrame } from './posterizeTime';
 import { sourceFrameAt } from './sourceLimit';
 import { audioCrossfadeAutomation } from './audioCrossfade';
 import type { AspectFit, MediaAsset, TimelineItem, TransitionItem } from './types';
@@ -169,11 +170,12 @@ export function AudioClip({ item, fps: _fps, muted, gainAt, timelineItems, asset
 
 const MemoAudioClip = memo(AudioClip);
 
-export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_ASSETS, transitions, fps, premountFor, browserRenderer, isMuted, gainAt }: {
+export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_ASSETS, transitions, fps, premountFor, browserRenderer, isMuted, gainAt, itemGainAt }: {
   items: TimelineItem[]; timelineItems: TimelineItem[]; assets?: MediaAsset[]; transitions?: TransitionItem[];
   fps: number; premountFor: number; browserRenderer: boolean;
   isMuted: (track: TimelineItem['track']) => boolean;
   gainAt: (track: TimelineItem['track'], frame: number) => number;
+  itemGainAt?: (item: TimelineItem, frame: number) => number;
 }) {
   const frame = useCurrentFrame();
   const windows = useMemo(() => audioPlaybackWindows(items, timelineItems, assets, transitions, fps, premountFor),
@@ -190,19 +192,21 @@ export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_A
     };
   }, [gainAt]);
   return <>{selectActivePlayerAudioWindows(windows, frame).map(({ item }) => (
-    <MemoAudioClip key={item.id} item={item} fps={fps} muted={isMuted(item.track)} gainAt={trackGainAt(item.track)}
+    <MemoAudioClip key={item.id} item={item} fps={fps} muted={isMuted(item.track)}
+      gainAt={itemGainAt ? (at) => itemGainAt(item, at) : trackGainAt(item.track)}
       timelineItems={timelineItems} assets={assets} transitions={transitions} premountFor={premountFor} browserRenderer={browserRenderer} />
   ))}</>;
 }
 
-export function ContinuousVideoAudio({ items, muted, gainAt, premountFor, browserRenderer }: {
+export function ContinuousVideoAudio({ items, muted, gainAt, itemGainAt, premountFor, browserRenderer }: {
   items: TimelineItem[];
   muted: boolean;
   gainAt: (track: TimelineItem['track'], frame: number) => number;
+  itemGainAt?: (item: TimelineItem, frame: number) => number;
   premountFor: number;
   browserRenderer: boolean;
 }) {
-  const volume = useMemo(() => sharedAudioVolume(items, muted, gainAt), [items, muted, gainAt]);
+  const volume = useMemo(() => sharedAudioVolume(items, muted, gainAt, itemGainAt), [items, muted, gainAt, itemGainAt]);
   const first = items[0];
   const last = items.at(-1);
   const firstSilent = usePreviewSourceSilent(first?.src);
@@ -218,10 +222,11 @@ export function ContinuousVideoAudio({ items, muted, gainAt, premountFor, browse
 
 const MemoContinuousVideoAudio = memo(ContinuousVideoAudio);
 
-export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, premountFor, browserRenderer }: {
+export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, itemGainAt, premountFor, browserRenderer }: {
   groups: TimelineItem[][];
   isMuted: (track: TimelineItem['track']) => boolean;
   gainAt: (track: TimelineItem['track'], frame: number) => number;
+  itemGainAt?: (item: TimelineItem, frame: number) => number;
   premountFor: number;
   browserRenderer: boolean;
 }) {
@@ -245,6 +250,7 @@ export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, prem
           items={group}
           muted={isMuted(group[0]!.track)}
           gainAt={gainAt}
+          itemGainAt={itemGainAt}
           premountFor={premountFor}
           browserRenderer={browserRenderer}
         />
@@ -265,6 +271,7 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
   assets?: readonly MediaAsset[];
 }) {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
   const blendHandledByRig = useContext(CameraRigBlendHandledContext);
   const first = group[0];
   const last = group.at(-1);
@@ -276,7 +283,8 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
     ? applyLiveTransformToItem(resolved.item, liveTransform)
     : resolved.item;
   const localFrame = resolved.localFrame;
-  const clampedLocalFrame = Math.max(0, Math.min(Math.max(0, item.durationInFrames - 1), localFrame));
+  const clampedRawFrame = Math.max(0, Math.min(Math.max(0, item.durationInFrames - 1), localFrame));
+  const clampedLocalFrame = quantizeLocalFrame(clampedRawFrame, fps, item.posterizeFps);
   const appearance = appearanceAt(item, clampedLocalFrame, item.pictureDisabled === true, { width: canvasW, height: canvasH });
   const source = resolveVisualSourceDimensions(item, assets, { width: canvasW, height: canvasH });
   const rect = visibleVisualFrameRect(
@@ -367,11 +375,23 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
   browserRenderer: boolean;
   exactEffects?: boolean;
 }) {
+  const localFrame = useCurrentFrame() + frameOffset;
   const appearance = backgroundFillAppearanceFor(item, canvasW, canvasH);
-  const opacity = clipOpacityAt(item, useCurrentFrame() + frameOffset);
-  const motion = pictureAnimationAt(item, useCurrentFrame() + frameOffset);
+  const opacity = clipOpacityAt(item, localFrame);
+  const motion = pictureAnimationAt(item, localFrame);
   const trimBefore = sourceFrameAt(item, frameOffset);
-  const filters = item.filters;
+  const kfFilter = (prop: 'brightness' | 'contrast' | 'saturate' | 'blur') => {
+    const list = item.keyframes?.[prop];
+    return list?.length ? sampleKeyframes(list, localFrame) : undefined;
+  };
+  const filters = item.filters || item.keyframes?.brightness?.length || item.keyframes?.contrast?.length || item.keyframes?.saturate?.length || item.keyframes?.blur?.length
+    ? {
+        brightness: Math.max(0, Math.min(2, kfFilter('brightness') ?? item.filters?.brightness ?? 1)),
+        contrast: Math.max(0, Math.min(2, kfFilter('contrast') ?? item.filters?.contrast ?? 1)),
+        saturate: Math.max(0, Math.min(2, kfFilter('saturate') ?? item.filters?.saturate ?? 1)),
+        blur: Math.max(0, Math.min(30, kfFilter('blur') ?? item.filters?.blur ?? 0)),
+      }
+    : undefined;
   const style: CSSProperties = {
     width: '100%',
     height: '100%',

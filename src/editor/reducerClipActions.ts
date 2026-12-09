@@ -10,6 +10,8 @@ import { parseCompositionMosaic } from './compositionMosaic';
 import { isTimelineMediaAssetKind } from './mediaTypes';
 import { setBackgroundFillState } from './backgroundFill';
 import { MASK_KEYFRAME_PROPS, normalizeClipMask } from './clipMask';
+import { normalizePosterizeFps } from './posterizeTime';
+import { clampDuckAttackMs, clampDuckDb, clampDuckReleaseMs } from './audioDucking';
 import { normalizeSha256Hash } from '../../shared/content-hash.js';
 import { rebasePictureAnimationAfterTiming } from './clipAnimation';
 import { applyRippleShifts, linkedItemIds, moveLockedItemIds, moveItemWithGroups, retimeItemWithGroups } from './linkGroups';
@@ -171,6 +173,26 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
         ...s,
         items: s.items.map((it) => (it.id === a.id ? { ...it, volume: Math.max(0, Math.min(2, a.volume)) } : it)),
       };
+    case 'setItemDucking':
+      if (lockedItem(s, a.id)) return s;
+      return {
+        ...s,
+        items: s.items.map((it) => {
+          if (it.id !== a.id) return it;
+          const p = a.patch;
+          const nextByTrack = p.duckByTrack === null ? undefined : (p.duckByTrack === undefined ? it.duckByTrack : p.duckByTrack.trim() || undefined);
+          const nextDb = p.duckDb === null ? undefined : (p.duckDb === undefined ? it.duckDb : clampDuckDb(p.duckDb));
+          const nextAttack = p.duckAttackMs === null ? undefined : (p.duckAttackMs === undefined ? it.duckAttackMs : clampDuckAttackMs(p.duckAttackMs));
+          const nextRelease = p.duckReleaseMs === null ? undefined : (p.duckReleaseMs === undefined ? it.duckReleaseMs : clampDuckReleaseMs(p.duckReleaseMs));
+          return {
+            ...it,
+            duckByTrack: nextByTrack,
+            duckDb: nextDb,
+            duckAttackMs: nextAttack,
+            duckReleaseMs: nextRelease,
+          };
+        }),
+      };
     case 'togglePicture': {
       const selected = new Set(a.ids);
       const eligible = s.items.filter((item) => selected.has(item.id) && !s.tracks?.[item.track]?.locked);
@@ -216,6 +238,21 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
         ...s,
         items: s.items.map((it) => (it.id === a.id ? { ...it, transform: { ...it.transform, ...a.patch } } : it)),
       };
+    case 'setPosterizeFps': {
+      if (lockedItem(s, a.id)) return s;
+      const normalized = normalizePosterizeFps(a.fps);
+      return {
+        ...s,
+        items: s.items.map((it) => {
+          if (it.id !== a.id || it.kind === 'audio') return it;
+          if (normalized === undefined) {
+            const { posterizeFps: _drop, ...rest } = it;
+            return rest;
+          }
+          return { ...it, posterizeFps: normalized };
+        }),
+      };
+    }
     case 'setFilters':
       if (lockedItem(s, a.id)) return s;
       return {

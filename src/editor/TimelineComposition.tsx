@@ -360,24 +360,13 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
     selectedItemId, forceMuted, registeredEffects: ALL_FX,
   }), [state, environment.isPlayer, selectedItemId, forceMuted]);
   const {
-    audio, fit, isMuted, gainAt,
+    audio, fit, isMuted, gainAt, itemGainAt,
     videoAudioGroups, groupedVideoIds, entranceOf, extendBefore, extendAfter,
     glWindows, glVisibilityWindows, staticPreviewStatuses, selectedEffectStaticStatus,
     pictureLayers,
   } = plan;
 
   const visualAssets = state.assets ?? project?.assets;
-  const trackGainAt = useMemo(() => {
-    const cache = new Map<TimelineItem['track'], (frame: number) => number>();
-    return (track: TimelineItem['track']) => {
-      let fn = cache.get(track);
-      if (!fn) {
-        fn = (frame: number) => gainAt(track, frame);
-        cache.set(track, fn);
-      }
-      return fn;
-    };
-  }, [gainAt]);
   const renderVisualLayer = useCallback((group: TimelineItem[], retainedFor?: number, audioWindowActive = true) => {
         const item = group[0]!;
         if (group.length > 1) return <SharedVideoVisualGroup
@@ -406,7 +395,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
                 : <MediaFill item={item} assets={visualAssets} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
                     muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
                     audioWindowActive={audioWindowActive}
-                    gainAt={trackGainAt(item.track)} canvasW={state.width} canvasH={state.height}
+                    gainAt={(frame) => itemGainAt(item, frame)} canvasW={state.width} canvasH={state.height}
                     borderRadius={borderRadius} browserRenderer={browserRenderer}
                     exactEffects={!environment.isPlayer || (!scrubbing && !fastPlayback && item.id === selectedItemId) || hasPrivacyMosaic(item)}
                     onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
@@ -445,7 +434,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
     browserRenderer, entranceOf, environment.isPlayer, extendAfter, extendBefore, fastPlayback, fit,
     glVisibilityWindows, groupedVideoIds, isMuted, onSelectedPreviewStatus, postmountFrames, premountFrames,
     project, readyGlWindows, scrubbing, selectedEffectStaticStatus, selectedItemId, sequenceLimits, state,
-    trackGainAt, visualAssets,
+    itemGainAt, visualAssets,
   ]);
   const renderTransition = useCallback((w: typeof glWindows[number]) => (
         <Sequence
@@ -511,13 +500,13 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
       )}
       {mountAudio && (environment.isPlayer ? <PlayerAudioLayers items={audio} timelineItems={state.items} assets={project?.assets ?? state.assets}
         transitions={state.transitions} fps={state.fps} premountFor={premountFrames} browserRenderer={browserRenderer}
-        isMuted={isMuted} gainAt={gainAt} /> : audio.map((item) => (
+        isMuted={isMuted} gainAt={gainAt} itemGainAt={itemGainAt} /> : audio.map((item) => (
         <AudioClip
           key={item.id}
           item={item}
           fps={state.fps}
           muted={isMuted(item.track)}
-          gainAt={(frame) => gainAt(item.track, frame)}
+          gainAt={(frame) => itemGainAt(item, frame)}
           timelineItems={state.items}
           assets={project?.assets ?? state.assets}
           transitions={state.transitions}
@@ -530,6 +519,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
           groups={videoAudioGroups}
           isMuted={isMuted}
           gainAt={gainAt}
+          itemGainAt={itemGainAt}
           premountFor={premountFrames}
           browserRenderer={browserRenderer}
         />
@@ -539,6 +529,7 @@ function TimelineContent({ state, project, transparent, disableAudio = false, br
           items={group}
           muted={isMuted(group[0]!.track)}
           gainAt={gainAt}
+          itemGainAt={itemGainAt}
           premountFor={premountFrames}
           browserRenderer={browserRenderer}
         />
