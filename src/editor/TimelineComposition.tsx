@@ -207,7 +207,7 @@ function PlayerPictureLayers({
     }
     return { visualRanges, visualRangesByTrack, transitionRanges };
   }, [pictureLayers, selectedItemId, extendBefore, extendAfter]);
-  const activeVisualIds = previewTrackLayerWindow(visualRangesByTrack, currentFrame, premountFrames, 2, beforeWindowFrames);
+  const activeVisualIds = previewTrackLayerWindow(visualRangesByTrack, currentFrame, premountFrames, 2, beforeWindowFrames, 1);
   const activeTransitionKeys = previewLayerWindow(transitionRanges, currentFrame, premountFrames, 1, beforeWindowFrames);
   const [lastMounts, setLastMounts] = useState<{
     ranges: readonly PreviewLayerRange[];
@@ -252,7 +252,11 @@ function PlayerPictureLayers({
       if (first && last && (activeVisualIds.has(first.id) || retained === first.id)) {
         const windowStart = first.startFrame - (extendBefore.get(first.id) ?? 0);
         const windowEnd = last.startFrame + last.durationInFrames + (extendAfter.get(last.id) ?? 0);
-        const audioWindowActive = currentFrame >= windowStart - premountFrames && currentFrame < windowEnd;
+        // Stagger separate <Html5Audio> premount behind <RuntimeVideo> so the video
+        // decoder wins HTTP/1.1 sockets first instead of competing with a duplicate
+        // Range download of the same MP4 file 1.5-5s before the cut.
+        const audioPremountLead = Math.min(premountFrames, Math.round(state.fps * 0.5));
+        const audioWindowActive = currentFrame >= windowStart - audioPremountLead && currentFrame < windowEnd;
         picture.push(
           <VisualLayerSlot
             key={layer.items.length > 1 ? `sv:${first.id}` : first.id}

@@ -191,7 +191,7 @@ export function PlayerAudioLayers({ items, timelineItems, assets = EMPTY_MEDIA_A
       return fn;
     };
   }, [gainAt]);
-  return <>{selectActivePlayerAudioWindows(windows, frame).map(({ item }) => (
+  return <>{selectActivePlayerAudioWindows(windows, frame, 3).map(({ item }) => (
     <MemoAudioClip key={item.id} item={item} fps={fps} muted={isMuted(item.track)}
       gainAt={itemGainAt ? (at) => itemGainAt(item, at) : trackGainAt(item.track)}
       timelineItems={timelineItems} assets={assets} transitions={transitions} premountFor={premountFor} browserRenderer={browserRenderer} />
@@ -244,7 +244,7 @@ export function PlayerContinuousVideoAudioLayers({ groups, isMuted, gainAt, item
   }), [groups, premountFor]);
   return (
     <>
-      {selectActivePlayerAudioWindows(windows, frame, 4).map(({ group }) => (
+      {selectActivePlayerAudioWindows(windows, frame, 2).map(({ group }) => (
         <MemoContinuousVideoAudio
           key={`audio:${group[0]!.id}`}
           items={group}

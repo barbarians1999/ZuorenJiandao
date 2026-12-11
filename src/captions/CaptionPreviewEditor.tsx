@@ -4,6 +4,7 @@ import type { PlayerRef } from '@remotion/player';
 import type { TimelineState, TrackId } from '../editor/types';
 import type { CaptionsData } from './types';
 import { captionSelectionKey, captionSelectionRef, type CaptionSelectionRef } from './captionSelection';
+import { CAPTION_SELECTION_OWNER_SELECTOR } from './captionSelectionInteraction';
 import { CAPTION_STYLES } from './styles';
 import {
   captionBoxStyle,
@@ -39,6 +40,7 @@ import {
   formatFontSizeScale,
 } from '../editor/fontSizeScale';
 import {
+  computeCaptionCornerResizeFontSize,
   computeTightCaptionFrameInsets,
   computeTightTextareaMetrics,
   type TightCaptionFrameInsets,
@@ -92,6 +94,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const hitRef = useRef<HTMLDivElement>(null);
+  const glyphRef = useRef<HTMLSpanElement>(null);
   const strokeFilterId = `cc-capedit-stroke-${sanitizeSvgId(useId())}`;
   const [tightInsets, setTightInsets] = useState<TightCaptionFrameInsets | null>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
@@ -105,16 +108,40 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   const dragRef = useRef<DragRef | null>(null);
   const [widthDrag, setWidthDrag] = useState<number | null>(null);
   const widthDragRef = useRef<{ side: -1 | 1; startX: number; baseWidthRatio: number } | null>(null);
+  const [sizeDrag, setSizeDrag] = useState<number | null>(null);
+  const sizeDragRef = useRef<{
+    cornerX: -1 | 1;
+    cornerY: -1 | 1;
+    centerX: number;
+    centerY: number;
+    startX: number;
+    startY: number;
+    baseFontSize: number;
+  } | null>(null);
+  const overlaySleeping = (playing || scrubbing) && !editing && !drag && widthDrag === null && sizeDrag === null;
 
   // Display area size (the outer wrapper has been shaped according to the canvas ratio, inset-0 is the video area 1:1)
+  // Re-attach whenever waking from overlaySleeping because returning null unmounts rootRef (which also fires RO with 0x0).
   useEffect(() => {
+    if (overlaySleeping) return;
     const el = rootRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    const measure = () => {
+      if (!el.isConnected) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setBox((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+      } else {
+        setBox((prev) => (prev === null ? prev : null));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setBox({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
-  }, []);
+  }, [overlaySleeping]);
 
   const playingRef = useRef(playing || scrubbing);
   playingRef.current = playing || scrubbing;
@@ -132,7 +159,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     };
     const onFrame = (e: { detail: { frame: number } }) => {
       pendingFrame = e.detail.frame;
-      if (playingRef.current && !dragRef.current && !widthDragRef.current) return;
+      if (playingRef.current && !dragRef.current && !widthDragRef.current && !sizeDragRef.current) return;
       // Player emits frameupdate from a React effect; coalesce via rAF so rapid seeks never reflow synchronously.
       if (!raf) raf = requestAnimationFrame(flush);
     };
@@ -150,7 +177,6 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     if (!playing && !scrubbing && playerRef.current) setFrame(playerRef.current.getCurrentFrame());
   }, [playing, scrubbing, playerRef]);
 
-  const overlaySleeping = (playing || scrubbing) && !editing && !drag && !widthDrag;
   // Always build flat cues when enabled so multi-lane auto tracks still get a
   // preview hitbox (manual lanes are preferred inside findCaptionPreviewTarget).
   const rows = useMemo(
@@ -167,6 +193,16 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   const activeSelectionKey = captionSelectionKey(activeSelection ?? null);
   const controlledSelection = activeSelection !== undefined;
 
+  // Reset transient editing/drag state when switching cues, then sync controlled selection.
+  useEffect(() => {
+    if (!controlledSelection) setSelected(false);
+    setEditing(false);
+    setPop(null);
+    setWidthDrag(null);
+    widthDragRef.current = null;
+    setSizeDrag(null);
+    sizeDragRef.current = null;
+  }, [controlledSelection, target?.key]);
   useEffect(() => {
     if (!controlledSelection) return;
     const matches = activeSelectionKey !== null && activeSelectionKey === targetSelectionKey;
@@ -176,9 +212,6 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
       setPop(null);
     }
   }, [activeSelectionKey, controlledSelection, targetSelectionKey]);
-
-  // In other words, exit the selection; click on overlay to exit also
-  useEffect(() => { setSelected(false); setEditing(false); setPop(null); setWidthDrag(null); widthDragRef.current = null; }, [target?.key]);
   useEffect(() => {
     if (!autoEditLaneId || target?.kind !== 'manual' || target.laneId !== autoEditLaneId || !cue) return;
     playerRef.current?.pause();
@@ -208,7 +241,8 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
       }
       if (action.closePopover) setPop(null);
       if (node && rootRef.current && !rootRef.current.contains(node)) {
-        setSelected(false);
+        const insideCaptionOwner = node instanceof Element && Boolean(node.closest(CAPTION_SELECTION_OWNER_SELECTOR));
+        if (!insideCaptionOwner) setSelected(false);
         setEditing(false);
         setPop(null);
         onLivePreview?.(null);
@@ -222,7 +256,8 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   onActiveTargetChangeRef.current = onActiveTargetChange;
   const onLivePreviewRef = useRef(onLivePreview);
   onLivePreviewRef.current = onLivePreview;
-  const hiddenKey = target && (selected || editing || drag !== null || widthDrag !== null) ? target.key : null;
+  const hasValidBox = Boolean(box && box.w > 0 && box.h > 0);
+  const hiddenKey = hasValidBox && target && (selected || editing || drag !== null || widthDrag !== null || sizeDrag !== null) ? target.key : null;
   useEffect(() => {
     onActiveTargetChangeRef.current?.(hiddenKey);
   }, [hiddenKey]);
@@ -242,7 +277,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
       return;
     }
     const range = document.createRange();
-    range.selectNodeContents(hit);
+    range.selectNodeContents(glyphRef.current ?? hit);
     const next = computeTightCaptionFrameInsets(hit.getBoundingClientRect(), Array.from(range.getClientRects()));
     setTightInsets((prev) => (prev?.left === next?.left && prev?.right === next?.right ? prev : next));
   }, [
@@ -250,17 +285,18 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     editing,
     drag,
     widthDrag,
+    sizeDrag,
     box,
     target,
     cue,
   ]);
 
   if (overlaySleeping) return null;
-  if (!target || !cue || !box) {
+  if (!target || !cue || !hasValidBox || !box) {
     return <div ref={rootRef} data-caption-selection-owner="preview-caption" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />;
   }
 
-  const preset = target.preset;
+  const preset = sizeDrag !== null ? { ...target.preset, fontSize: sizeDrag } : target.preset;
   const currentTextColor = captionPreviewTextColor(preset);
   const effectiveLayout = widthDrag !== null
     ? { ...target.layout, anchor: target.layout?.anchor ?? 'bottom-center', widthRatio: widthDrag }
@@ -274,7 +310,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   };
   const strokeScale = box.h / Math.max(1, state.height);
   const strokeSpec = captionStrokeSpec(preset, strokeScale, 'preview');
-  const isPainted = drag !== null || selected || widthDrag !== null;
+  const isPainted = drag !== null || selected || widthDrag !== null || sizeDrag !== null;
   const editingTextShadow = strokeSpec && !preset.background && !preset.highlightBackground && (!textCss.textShadow || textCss.textShadow === 'none')
     ? `0 1px 4px ${strokeSpec.color}`
     : textCss.textShadow;
@@ -368,7 +404,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     const d = dragRef.current;
     dragRef.current = null;
     if (!d) return;
-    if (d.moved && box) {
+    if (d.moved && hasValidBox && box) {
       const dx = e.clientX - d.startX;
       const dy = e.clientY - d.startY;
       onUpdateCaptions(captionPreviewLayoutPatch(captions, target, {
@@ -397,7 +433,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
 
   const curColor = currentTextColor;
   const startWidthResize = (side: -1 | 1, e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !box) return;
+    if (e.button !== 0 || !hasValidBox || !box) return;
     e.stopPropagation();
     e.preventDefault();
     playerRef.current?.pause();
@@ -409,7 +445,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   };
   const moveWidthResize = (e: React.PointerEvent<HTMLDivElement>) => {
     const wd = widthDragRef.current;
-    if (!wd || !box) return;
+    if (!wd || !hasValidBox || !box) return;
     e.stopPropagation();
     const next = clampWidthRatio(wd.baseWidthRatio + ((e.clientX - wd.startX) * wd.side * 2) / Math.max(120, box.w));
     setWidthDrag(next);
@@ -424,7 +460,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
   const finishWidthResize = (e: React.PointerEvent<HTMLDivElement>) => {
     const wd = widthDragRef.current;
     widthDragRef.current = null;
-    if (!wd || !box) { setWidthDrag(null); return; }
+    if (!wd || !hasValidBox || !box) { setWidthDrag(null); return; }
     e.stopPropagation();
     const next = clampWidthRatio(wd.baseWidthRatio + ((e.clientX - wd.startX) * wd.side * 2) / Math.max(120, box.w));
     setWidthDrag(null);
@@ -441,9 +477,65 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
     setWidthDrag(null);
     onLivePreview?.(null);
   };
+  const startSizeResize = (cornerX: -1 | 1, cornerY: -1 | 1, e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !hasValidBox || !box) return;
+    e.stopPropagation();
+    e.preventDefault();
+    playerRef.current?.pause();
+    setPop(null);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = (hitRef.current ?? e.currentTarget.parentElement)?.getBoundingClientRect();
+    const centerX = rect ? rect.left + rect.width / 2 : e.clientX;
+    const centerY = rect ? rect.top + rect.height / 2 : e.clientY;
+    const baseFontSize = target.preset.fontSize;
+    sizeDragRef.current = {
+      cornerX,
+      cornerY,
+      centerX,
+      centerY,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseFontSize,
+    };
+    setSizeDrag(baseFontSize);
+  };
+  const moveSizeResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sd = sizeDragRef.current;
+    if (!sd || !hasValidBox || !box) return;
+    e.stopPropagation();
+    const next = computeCaptionCornerResizeFontSize({
+      ...sd,
+      clientX: e.clientX,
+      clientY: e.clientY,
+    });
+    setSizeDrag(next);
+    if (target) {
+      onLivePreview?.(captionPreviewStylePatch(captions, target, { fontSize: next }));
+    }
+  };
+  const finishSizeResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sd = sizeDragRef.current;
+    sizeDragRef.current = null;
+    if (!sd || !hasValidBox || !box) { setSizeDrag(null); return; }
+    e.stopPropagation();
+    const next = computeCaptionCornerResizeFontSize({
+      ...sd,
+      clientX: e.clientX,
+      clientY: e.clientY,
+    });
+    setSizeDrag(null);
+    onLivePreview?.(null);
+    onUpdateCaptions(captionPreviewStylePatch(captions, target, { fontSize: next }));
+    setSelected(true);
+  };
+  const cancelSizeResize = () => {
+    sizeDragRef.current = null;
+    setSizeDrag(null);
+    onLivePreview?.(null);
+  };
 
   return (
-    <div ref={rootRef} style={{ position: 'absolute', inset: 0, zIndex: selected || editing || drag !== null || widthDrag !== null ? 6 : 4, pointerEvents: 'none', overflow: 'visible' }}>
+    <div ref={rootRef} data-caption-selection-owner="preview-caption" style={{ position: 'absolute', inset: 0, zIndex: selected || editing || drag !== null || widthDrag !== null || sizeDrag !== null ? 6 : 4, pointerEvents: 'none', overflow: 'visible' }}>
       <TextStrokeFilterDefs id={strokeFilterId} spec={isPainted ? strokeSpec : null} />
       <div style={{ ...block, pointerEvents: 'none' }}>
         <div style={{ position: 'relative', pointerEvents: 'auto', width: 'fit-content', maxWidth: '100%', transform: drag ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined }}>
@@ -481,7 +573,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
               className="cc-capedit-hit"
               role="button"
               tabIndex={0}
-              title={t('点击选中字幕；拖动移动位置；左右边框拖动调宽；双击直接改文字')}
+              title={t('点击选中字幕；拖动移动位置；四角拖动调大小；左右边框拖动调宽；双击直接改文字')}
               onPointerDown={onHitPointerDown}
               onPointerMove={onHitPointerMove}
               onPointerUp={onHitPointerUp}
@@ -494,12 +586,15 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
                 : { ...typographyCss, ...boxCss, whiteSpace: 'pre-wrap', width: 'fit-content', maxWidth: '100%', color: 'transparent', textShadow: 'none', background: 'transparent', borderColor: 'transparent', boxShadow: 'none', cursor: 'grab', touchAction: 'none', userSelect: 'none' }}
             >
               <span
+                ref={glyphRef}
                 style={isPainted
                   ? {
+                      display: 'inline-block',
+                      maxWidth: '100%',
                       textDecorationLine: typographyCss.textDecorationLine,
                       ...captionGlyphStyle(preset, !preset.wholeLine, strokeSpec ? strokeFilterId : null),
                     }
-                  : { color: 'transparent', textShadow: 'none' }}
+                  : { display: 'inline-block', maxWidth: '100%', color: 'transparent', textShadow: 'none' }}
               >
                 {cue.text}
               </span>
@@ -507,6 +602,24 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
           )}
           {selected && !editing && !drag && (
             <div className="cc-capedit-frame" aria-hidden style={tightInsets ? { left: tightInsets.left, right: tightInsets.right } : undefined}>
+              {([
+                { id: 'nw', cornerX: -1, cornerY: -1 },
+                { id: 'ne', cornerX: 1, cornerY: -1 },
+                { id: 'sw', cornerX: -1, cornerY: 1 },
+                { id: 'se', cornerX: 1, cornerY: 1 },
+              ] as const).map((corner) => (
+                <div
+                  key={corner.id}
+                  className={`cc-capedit-corner ${corner.id}`}
+                  data-caption-resize-handle={corner.id}
+                  title={t('拖动四角调整字幕大小')}
+                  onPointerDown={(e) => startSizeResize(corner.cornerX, corner.cornerY, e)}
+                  onPointerMove={moveSizeResize}
+                  onPointerUp={finishSizeResize}
+                  onPointerCancel={cancelSizeResize}
+                  onLostPointerCapture={cancelSizeResize}
+                />
+              ))}
               <div
                 className="cc-capedit-edge left"
                 title={t('左右拖动调整文字框宽度')}
@@ -520,8 +633,8 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
                 className="cc-capedit-edge right"
                 title={t('左右拖动调整文字框宽度')}
                 onPointerDown={(e) => startWidthResize(1, e)}
-                onPointerMove={moveWidthResize}
                 onPointerUp={finishWidthResize}
+                onPointerMove={moveWidthResize}
                 onPointerCancel={cancelWidthResize}
                 onLostPointerCapture={cancelWidthResize}
               />
@@ -529,7 +642,7 @@ export function CaptionPreviewEditor({ trackId, state, captions, playerRef, play
           )}
 
           {/* Floating toolbar (AI editing | text/style/color | font size | delete)*/}
-          {selected && !drag && widthDrag === null && (
+          {selected && !drag && widthDrag === null && sizeDrag === null && (
             <div ref={toolbarRef} className="cc-capedit-bar" onPointerDown={(e) => e.stopPropagation()}>
               <button type="button" className="cc-capedit-btn" title={t('编辑文字')} onClick={() => {
                 setPop(null);

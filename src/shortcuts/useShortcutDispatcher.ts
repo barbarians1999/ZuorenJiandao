@@ -1,5 +1,13 @@
 import { useEffect } from 'react';
-import { isMacPlatform, isShortcutImeComposing, matchShortcut, normalizeKey, shouldIgnoreShortcutRepeat, isTypingTarget } from './match';
+import {
+  isClosedShuttlePassthroughSelect,
+  isMacPlatform,
+  isShortcutImeComposing,
+  matchShortcut,
+  normalizeKey,
+  shouldIgnoreShortcutRepeat,
+  isTypingTarget,
+} from './match';
 import { effectiveMatchingCatalog } from './keymap';
 import { invokeAction } from './actionRegistry';
 import { shortcutAllowedForSurface, shortcutSurfaceFromTarget } from './shortcutScope';
@@ -60,7 +68,13 @@ export function useShortcutDispatcher(
         alt: e.altKey,
         mod: isMac ? e.metaKey : e.ctrlKey,
       }, 'shortcut');
-      if (handled) e.preventDefault();
+      if (handled) {
+        e.preventDefault();
+        if (isClosedShuttlePassthroughSelect(e.target) && e.target instanceof HTMLElement) {
+          e.target.blur();
+          e.target.closest<HTMLElement>('[data-cc-shortcut-surface="preview"]')?.focus({ preventScroll: true });
+        }
+      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {

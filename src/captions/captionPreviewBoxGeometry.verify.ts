@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  computeCaptionCornerResizeFontSize,
   computeTightCaptionFrameInsets,
   computeTightTextareaMetrics,
 } from './captionPreviewBoxGeometry';
@@ -61,6 +62,84 @@ assert.equal(
   });
   assert.equal(wrapped.widthPx, 300, '超长字幕输入宽度封顶在 maxWidthPx');
   assert.ok(wrapped.rows >= 2, '超长字幕必须自动折行并扩大 rows');
+}
+
+// Corner resize adjusts fontSize proportionally for all four corners and clamps to 0.02..0.14.
+{
+  const center = { centerX: 500, centerY: 400 };
+  const corners: Array<{ cornerX: -1 | 1; cornerY: -1 | 1; startX: number; startY: number; outX: number; outY: number; inX: number; inY: number }> = [
+    { cornerX: -1, cornerY: -1, startX: 440, startY: 360, outX: 400, outY: 330, inX: 465, inY: 380 },
+    { cornerX: 1, cornerY: -1, startX: 560, startY: 360, outX: 600, outY: 330, inX: 535, inY: 380 },
+    { cornerX: -1, cornerY: 1, startX: 440, startY: 440, outX: 400, outY: 470, inX: 465, inY: 420 },
+    { cornerX: 1, cornerY: 1, startX: 560, startY: 440, outX: 600, outY: 470, inX: 535, inY: 420 },
+  ];
+  for (const c of corners) {
+    const grown = computeCaptionCornerResizeFontSize({
+      baseFontSize: 0.04,
+      ...center,
+      startX: c.startX,
+      startY: c.startY,
+      clientX: c.outX,
+      clientY: c.outY,
+      cornerX: c.cornerX,
+      cornerY: c.cornerY,
+    });
+    const shrunk = computeCaptionCornerResizeFontSize({
+      baseFontSize: 0.06,
+      ...center,
+      startX: c.startX,
+      startY: c.startY,
+      clientX: c.inX,
+      clientY: c.inY,
+      cornerX: c.cornerX,
+      cornerY: c.cornerY,
+    });
+    assert.ok(grown > 0.04, `corner (${c.cornerX},${c.cornerY}) outward drag increases fontSize`);
+    assert.ok(shrunk < 0.06, `corner (${c.cornerX},${c.cornerY}) inward drag decreases fontSize`);
+  }
+
+  assert.equal(
+    computeCaptionCornerResizeFontSize({
+      baseFontSize: 0.12,
+      centerX: 500,
+      centerY: 400,
+      startX: 560,
+      startY: 440,
+      clientX: 900,
+      clientY: 700,
+      cornerX: 1,
+      cornerY: 1,
+    }),
+    0.14,
+    'corner resize clamps maximum fontSize at 0.14',
+  );
+  assert.equal(
+    computeCaptionCornerResizeFontSize({
+      baseFontSize: 0.03,
+      centerX: 500,
+      centerY: 400,
+      startX: 560,
+      startY: 440,
+      clientX: 450,
+      clientY: 370,
+      cornerX: 1,
+      cornerY: 1,
+    }),
+    0.02,
+    'corner resize clamps minimum fontSize at 0.02',
+  );
+  const zeroDist = computeCaptionCornerResizeFontSize({
+    baseFontSize: 0.04,
+    centerX: 500,
+    centerY: 400,
+    startX: 500,
+    startY: 400,
+    clientX: 520,
+    clientY: 420,
+    cornerX: 1,
+    cornerY: 1,
+  });
+  assert.ok(zeroDist > 0.04, 'zero-distance start falls back to corner diagonal unit vector');
 }
 
 console.log('captionPreviewBoxGeometry.verify: ok (tight insets & compact inline textarea)');

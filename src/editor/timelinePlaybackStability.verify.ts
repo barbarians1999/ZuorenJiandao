@@ -4,6 +4,7 @@ import {
   attachNativeMediaElementGuard,
   attachNativeVideoStallWatchdog,
   extractOriginalPreviewSrc,
+  isVideoHiddenBySequence,
   nativeAcceptableTimeShiftSeconds,
   releaseNativeVideoElement,
   withOpenEndedPreviewHash,
@@ -769,6 +770,286 @@ assert.equal(nativeAcceptableTimeShiftSeconds(2, 2), 8.8);
   const perTrackActive = previewTrackLayerWindow(tracksMap, 90, 150, 2, 12);
   assert.equal(perTrackActive.has('v1-next'), true, 'upper-track overlays cannot starve main-track video premount');
   assert.equal(perTrackActive.has('v2-overlay-1'), true);
+}
+
+// 14. Black-screen recovery regressions: premount immunity, guarded reload seek/rate/play preservation,
+//     element remount recovery on stuck seeks, mid-clip stall re-arm, error event escalation, and beforeNeighbors cap.
+{
+  // 14a. isVideoHiddenBySequence identifies Remotion premount wrapper without misclassifying aria-hidden background fill.
+  const premountWrapper = { tagName: 'DIV', style: { opacity: '0', pointerEvents: 'none' }, getAttribute: () => null, parentElement: null };
+  const visibleWrapper = { tagName: 'DIV', style: { opacity: '1', pointerEvents: 'auto' }, getAttribute: () => null, parentElement: null };
+  const bgFillWrapper = { tagName: 'DIV', style: { opacity: '0', pointerEvents: 'none' }, getAttribute: (n: string) => (n === 'aria-hidden' ? 'true' : null), parentElement: null };
+  assert.equal(isVideoHiddenBySequence({ parentElement: premountWrapper } as unknown as HTMLVideoElement), true);
+  assert.equal(isVideoHiddenBySequence({ parentElement: visibleWrapper } as unknown as HTMLVideoElement), false);
+  assert.equal(isVideoHiddenBySequence({ parentElement: bgFillWrapper } as unknown as HTMLVideoElement), false);
+
+  // 14b. Premounted video must NOT be aborted by video.load() or escalated while hidden off-screen;
+  //      once visible, stall timer begins cleanly and invokes onRecoverElement if wedged.
+  class PremountedStuckVideo {
+    readyState = 0;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    currentTime = 30;
+    playbackRate = 2;
+    paused = false;
+    duration = 300;
+    src = '/api/preview-proxy-file?src=%2Fmedia%2Fuploads%2Fclip.mp4&revision=1#preview';
+    currentSrc = '/api/preview-proxy-file?src=%2Fmedia%2Fuploads%2Fclip.mp4&revision=1#preview';
+    isConnected = true;
+    loadCalls = 0;
+    playCalls = 0;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const wrapped = opts?.once ? () => { this.removeEventListener(type, wrapped); fn(); } : fn;
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(wrapped);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    load() {
+      this.loadCalls += 1;
+      this.paused = true;
+      this.playbackRate = 1;
+      this.emit('emptied');
+    }
+    play() {
+      this.playCalls += 1;
+      this.paused = false;
+      return Promise.resolve();
+    }
+  }
+
+  let hidden = true;
+  const pv = new PremountedStuckVideo();
+  const pvFallbacks: string[] = [];
+  const pvRecoveries: string[] = [];
+  const disposePv = attachNativeVideoStallWatchdog(pv as unknown as HTMLVideoElement, {
+    isPremounted: () => hidden,
+    onFallback: (reason) => pvFallbacks.push(reason),
+    onRecoverElement: (reason) => pvRecoveries.push(reason),
+    retryDelayMs: 25,
+    fallbackDelayMs: 30,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(pv.loadCalls, 0, 'watchdog must not call video.load() while clip is still premounted');
+  assert.deepEqual(pvFallbacks, [], 'watchdog must not escalate while clip is premounted');
+  assert.deepEqual(pvRecoveries, []);
+
+  // Clip enters viewport -> stall timer starts and escalates through retry -> element remount recovery.
+  hidden = false;
+  await new Promise((resolve) => setTimeout(resolve, 110));
+  assert.equal(pv.loadCalls, 1, 'visible stalled clip runs bounded load() retry');
+  assert.deepEqual(pvFallbacks, ['video-decode-stalled']);
+  assert.deepEqual(pvRecoveries, ['video-decode-stalled'], 'persistent stall triggers fresh element remount recovery');
+  disposePv();
+
+  // 14c. Guarded video.load() from watchdog preserves pendingMetadataSeek, restores playbackRate, and resumes play().
+  let guardedNativeTime = 0;
+  class GuardedReloadVideo {
+    readyState = 0;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    playbackRate = 1.5;
+    paused = false;
+    duration = 600;
+    preload = 'auto';
+    src = '/media/uploads/reload.mp4#preview';
+    currentSrc = '/media/uploads/reload.mp4#preview';
+    isConnected = true;
+    loadCalls = 0;
+    playCalls = 0;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    get currentTime() { return guardedNativeTime; }
+    set currentTime(value: number) { guardedNativeTime = value; }
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const wrapped = opts?.once ? () => { this.removeEventListener(type, wrapped); fn(); } : fn;
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(wrapped);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    load() {
+      this.loadCalls += 1;
+      this.paused = true;
+      this.playbackRate = 1;
+      guardedNativeTime = 0;
+      this.emit('emptied');
+      this.emit('loadstart');
+    }
+    play() {
+      this.playCalls += 1;
+      this.paused = false;
+      return Promise.resolve();
+    }
+  }
+  const grv = new GuardedReloadVideo();
+  const grvEl = grv as unknown as HTMLVideoElement;
+  attachNativeMediaElementGuard(grvEl);
+  grvEl.currentTime = 120;
+  const grvFallbacks: string[] = [];
+  let grvReadyCount = 0;
+  const disposeGrv = attachNativeVideoStallWatchdog(grvEl, {
+    onReady: () => { grvReadyCount += 1; },
+    onFallback: (reason) => grvFallbacks.push(reason),
+    retryDelayMs: 25,
+    fallbackDelayMs: 80,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.equal(grv.loadCalls, 1, 'watchdog triggered soft reload');
+  // Simulate metadata arriving after soft reload: pendingMetadataSeek must survive emptied, playbackRate & play() restored.
+  grv.readyState = 1;
+  grv.emit('loadedmetadata');
+  assert.ok(guardedNativeTime >= 120, `guarded reload preserved target seek >= 120s (got ${guardedNativeTime})`);
+  assert.equal(grv.playbackRate, 1.5, 'soft reload restored playbackRate');
+  assert.equal(grv.playCalls, 1, 'soft reload resumed playback');
+  grv.readyState = 4;
+  grv.emit('playing');
+  assert.ok(grvReadyCount >= 1);
+  // After healthy playback, retried resets so a LATER mid-clip stall gets a fresh soft retry instead of skipping straight to fallback.
+  grv.readyState = 0;
+  grv.emit('waiting');
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.equal(grv.loadCalls, 2, 'healthy recovery resets retry budget for future mid-clip stalls');
+  disposeGrv();
+
+  // 14d. Watchdog catches direct media 'error' event without waiting for stall timeout.
+  const errVideo = new PremountedStuckVideo();
+  const errReasons: string[] = [];
+  const disposeErr = attachNativeVideoStallWatchdog(errVideo as unknown as HTMLVideoElement, {
+    onFallback: (reason) => errReasons.push(reason),
+    retryDelayMs: 500,
+    fallbackDelayMs: 500,
+  });
+  errVideo.emit('error');
+  assert.deepEqual(errReasons, ['media-error'], 'native media error escalates immediately');
+  disposeErr();
+
+  // 14e. Asymmetric beforeNeighbors caps trailing past decoders to 1 per track while keeping 2 upcoming cuts.
+  const forwardTrack = new Map([
+    ['V1', [
+      { key: 'past-2', from: 70, to: 80 },
+      { key: 'past-1', from: 80, to: 95 },
+      { key: 'active', from: 95, to: 110 },
+      { key: 'next-1', from: 110, to: 130 },
+      { key: 'next-2', from: 130, to: 150 },
+    ]],
+  ]);
+  const forwardWindow = previewTrackLayerWindow(forwardTrack, 100, 60, 2, 30, 1);
+  assert.equal(forwardWindow.has('past-1'), true);
+  assert.equal(forwardWindow.has('past-2'), false, 'beforeNeighbors=1 drops older past decoder');
+  assert.equal(forwardWindow.has('next-1'), true);
+  assert.equal(forwardWindow.has('next-2'), true, 'keeps 2 upcoming premounts per track');
+
+  // 14f. RuntimeVideo wires premount awareness, remount recovery, and direct error fallback.
+  const runtimeSrc = readFileSync(new URL('./RuntimeVideo.tsx', import.meta.url), 'utf8');
+  assert.match(runtimeSrc, /isVideoHiddenBySequence/, 'RuntimeVideo passes premount visibility check to stall watchdog');
+  assert.match(runtimeSrc, /onRecoverElement/, 'RuntimeVideo triggers fresh element remount on persistent decode stall');
+  assert.match(runtimeSrc, /key=\{`\$\{recoveryNonce\}:\$\{props\.src \?\? ''\}`\}/, 'Html5Video remounts cleanly on recovery or src swap');
+
+  // 14g. Deep premount wrapper (>8 ancestors, e.g. styled + masked + nested sequence) and display:none stage are detected.
+  let deepNode: Record<string, unknown> = {
+    tagName: 'DIV',
+    style: { opacity: '0', pointerEvents: 'none' },
+    getAttribute: () => null,
+    parentElement: null,
+  };
+  for (let i = 0; i < 15; i += 1) {
+    deepNode = { tagName: 'DIV', style: { opacity: '1' }, getAttribute: () => null, parentElement: deepNode };
+  }
+  assert.equal(isVideoHiddenBySequence({ parentElement: deepNode } as unknown as HTMLVideoElement), true,
+    'deeply nested premounted sequence wrapper (depth 15) must still be recognized');
+  const displayNoneWrapper = { tagName: 'DIV', style: { display: 'none' }, getAttribute: () => null, parentElement: null };
+  assert.equal(isVideoHiddenBySequence({ parentElement: displayNoneWrapper } as unknown as HTMLVideoElement), true);
+
+  // 14h. Asynchronous emptied/loadstart from video.load() (matching real Chromium) must NOT reset retried
+  //      into an infinite load() loop and must preserve pendingMetadataSeek across async emptied.
+  let asyncNativeTime = 0;
+  class AsyncReloadStuckVideo {
+    readyState = 0;
+    videoWidth = 1920;
+    videoHeight = 1080;
+    playbackRate = 1;
+    paused = false;
+    duration = 600;
+    preload = 'auto';
+    src = '/media/uploads/async-stuck.mp4#preview';
+    currentSrc = '/media/uploads/async-stuck.mp4#preview';
+    isConnected = true;
+    loadCalls = 0;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    get currentTime() { return asyncNativeTime; }
+    set currentTime(value: number) { asyncNativeTime = value; }
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const wrapped = opts?.once ? () => { this.removeEventListener(type, wrapped); fn(); } : fn;
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type)!.add(wrapped);
+    }
+    removeEventListener(type: string, fn: () => void) { this.listeners.get(type)?.delete(fn); }
+    emit(type: string) { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+    load() {
+      this.loadCalls += 1;
+      this.paused = true;
+      asyncNativeTime = 0;
+      setTimeout(() => {
+        this.emit('abort');
+        this.emit('emptied');
+        this.emit('loadstart');
+      }, 4);
+    }
+  }
+  const asv = new AsyncReloadStuckVideo();
+  const asvEl = asv as unknown as HTMLVideoElement;
+  attachNativeMediaElementGuard(asvEl);
+  asvEl.currentTime = 42;
+  asvEl.currentTime = 45; // second unloaded write updates pendingMetadataSeek only
+  const asvFallbacks: string[] = [];
+  const asvRecoveries: string[] = [];
+  const disposeAsv = attachNativeVideoStallWatchdog(asvEl, {
+    onFallback: (reason) => asvFallbacks.push(reason),
+    onRecoverElement: (reason) => asvRecoveries.push(reason),
+    retryDelayMs: 30,
+    fallbackDelayMs: 40,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 160));
+  assert.equal(asv.loadCalls, 1, 'async emptied/loadstart from video.load() must not loop load() infinitely');
+  assert.deepEqual(asvFallbacks, ['video-decode-stalled']);
+  assert.deepEqual(asvRecoveries, ['video-decode-stalled']);
+  assert.equal(asvEl.currentTime, 45, 'pendingMetadataSeek survives async emptied from watchdog load()');
+  disposeAsv();
+
+  // 14i. Mid-playback wedged 'seeking' event (without 'waiting') re-arms watchdog and recovers,
+  //      and 'media-error' invokes onRecoverElement so original-source transient errors remount.
+  {
+    const seekStuck = new PremountedStuckVideo();
+    seekStuck.readyState = 4;
+    const seekRecoveries: string[] = [];
+    const disposeSeek = attachNativeVideoStallWatchdog(seekStuck as unknown as HTMLVideoElement, {
+      onFallback: () => {},
+      onRecoverElement: (reason) => seekRecoveries.push(reason),
+      retryDelayMs: 25,
+      fallbackDelayMs: 30,
+    });
+    // Simulate mid-playback seek wedging at readyState=1, seeking=true without firing 'waiting'.
+    seekStuck.readyState = 1;
+    (seekStuck as unknown as { seeking: boolean }).seeking = true;
+    seekStuck.emit('seeking');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(seekStuck.loadCalls, 0, 'wedged active seek skips destructive load()');
+    assert.deepEqual(seekRecoveries, ['video-decode-stalled'], 'wedged seeking event without waiting still recovers');
+    disposeSeek();
+
+    const errRemount = new PremountedStuckVideo();
+    const errRec: string[] = [];
+    const disposeErrRemount = attachNativeVideoStallWatchdog(errRemount as unknown as HTMLVideoElement, {
+      onFallback: () => {},
+      onRecoverElement: (reason) => errRec.push(reason),
+      retryDelayMs: 200,
+      fallbackDelayMs: 200,
+    });
+    errRemount.emit('error');
+    assert.deepEqual(errRec, ['media-error'], 'direct media-error notifies onRecoverElement for original-source remount');
+    disposeErrRemount();
+  }
 }
 
 console.log('timelinePlaybackStability.verify: all playback stability regressions passed');

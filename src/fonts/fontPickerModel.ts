@@ -4,13 +4,13 @@ import type { MediaAsset } from '../editor/mediaTypes';
 import { FONT_CATALOG } from './googleFontCatalog';
 import { normalizeFontKey } from './localFonts';
 
-export type FontPickerTab = 'bundled' | 'system' | 'imported' | 'favorite' | 'recent' | 'more';
+export type FontPickerTab = 'bundled' | 'system' | 'imported' | 'favorite' | 'recent';
 export type FontPickerEntry = {
   key: string;
   label: string;
   family: string;
   aliases: string[];
-  source: 'bundled' | 'google' | 'generic' | 'system' | 'imported';
+  source: 'bundled' | 'generic' | 'system' | 'imported';
   asset?: MediaAsset;
   face?: DesktopFontFace;
 };
@@ -35,14 +35,14 @@ export function mergeFontAssets(
 
 export function fontPickerEntries(assets: readonly MediaAsset[], faces: readonly DesktopFontFace[]): FontPickerEntry[] {
   const entries: FontPickerEntry[] = [
-    ...FONT_CATALOG.map((font): FontPickerEntry => {
+    ...FONT_CATALOG.filter((font) => font.source === 'bundled').map((font): FontPickerEntry => {
       const zhAlias = font.aliases.find((alias) => /[\u4e00-\u9fff]/.test(alias));
       return {
         key: `family:${font.family}`,
         family: font.family,
         label: zhAlias ?? font.aliases[0] ?? font.family,
         aliases: font.aliases,
-        source: font.source,
+        source: 'bundled',
       };
     }),
     ...(['sans-serif', 'serif', 'monospace'] as const).map((family, index): FontPickerEntry => ({
@@ -79,17 +79,12 @@ export function filterFontEntries(entries: readonly FontPickerEntry[], tab: Font
     !q || [entry.label, entry.family, ...entry.aliases].some((name) => normalizeFontKey(name).includes(q));
   const filtered = entries.filter((entry) => {
     const visible = tab === 'bundled'
-      ? entry.source === 'bundled' || entry.source === 'generic' || (Boolean(q) && entry.source === 'google')
+      ? entry.source === 'bundled' || entry.source === 'generic'
       : tab === 'system' ? entry.source === 'system'
       : tab === 'imported' ? entry.source === 'imported'
-      : tab === 'more' ? entry.source === 'google'
       : tab === 'favorite' ? favorites.includes(entry.key) : recent.includes(entry.key);
     return visible && matchesQuery(entry);
   });
-  if (tab === 'bundled' && q) {
-    const rank = (source: FontPickerEntry['source']) => (source === 'bundled' || source === 'generic' ? 0 : 1);
-    return [...filtered].sort((a, b) => rank(a.source) - rank(b.source));
-  }
   return tab === 'recent' ? filtered.sort((a, b) => recent.indexOf(a.key) - recent.indexOf(b.key)) : filtered;
 }
 

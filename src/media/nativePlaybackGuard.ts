@@ -1,4 +1,6 @@
 const GUARDED_MEDIA_ELEMENTS = new WeakSet<HTMLMediaElement>();
+const WATCHDOG_PRESERVE_METADATA_SEEK = new WeakMap<HTMLMediaElement, string>();
+const MAX_IN_FLIGHT_SEEK_MS = 2500;
 
 /**
  * Append a non-fragment hash when none exists so Remotion's `<Html5Video>`
@@ -93,10 +95,39 @@ export function releaseNativeVideoElement(video: HTMLVideoElement | null | undef
   }
 }
 
+/**
+ * Detect whether a `<video>` lives inside a Remotion premounted/postmounted
+ * `<Sequence>` wrapper (`opacity: 0; pointer-events: none`) so the stall
+ * watchdog does not abort an in-flight premount right before the clip cuts in.
+ */
+export function isVideoHiddenBySequence(video: HTMLVideoElement | null | undefined): boolean {
+  if (!video || typeof (video as { parentElement?: unknown }).parentElement !== 'object') return false;
+  let node: HTMLElement | null = (video as { parentElement?: HTMLElement | null }).parentElement ?? null;
+  let depth = 0;
+  while (node && depth < 40) {
+    if (node.tagName === 'BODY' || node.tagName === 'HTML') break;
+    const style = node.style;
+    const ariaHidden = typeof node.getAttribute === 'function' ? node.getAttribute('aria-hidden') : null;
+    if (
+      style
+      && ariaHidden !== 'true'
+      && ((style.opacity === '0' && style.pointerEvents === 'none') || style.display === 'none')
+    ) {
+      return true;
+    }
+    node = node.parentElement ?? null;
+    depth += 1;
+  }
+  return false;
+}
+
 export function attachNativeVideoStallWatchdog(
   video: HTMLVideoElement,
   options: {
     onFallback: (reason: string) => void;
+    onReady?: () => void;
+    onRecoverElement?: (reason: string) => void;
+    isPremounted?: () => boolean;
     retryDelayMs?: number;
     fallbackDelayMs?: number;
   },
@@ -104,13 +135,29 @@ export function attachNativeVideoStallWatchdog(
   const retryDelayMs = options.retryDelayMs ?? 1500;
   const fallbackDelayMs = options.fallbackDelayMs ?? 2000;
   const maxBudgetMs = retryDelayMs + fallbackDelayMs;
+  const premountPollMs = Math.min(150, Math.max(20, retryDelayMs));
   let timer: ReturnType<typeof setTimeout> | null = null;
   let retried = false;
   let progressResets = 0;
   let stallStartedAtMs: number | null = null;
   let settled = false;
   let disposed = false;
-  let reloadingFromWatchdog = false;
+  let awaitingWatchdogEmptied = false;
+  let awaitingWatchdogLoadStart = false;
+  let watchdogReloadSrc = '';
+  let pendingReapplyCleanup: (() => void) | null = null;
+
+  const isVideoStalled = () => video.readyState < 2 || video.seeking === true;
+
+  const clearWatchdogReloadState = (clearReapply = false) => {
+    awaitingWatchdogEmptied = false;
+    awaitingWatchdogLoadStart = false;
+    WATCHDOG_PRESERVE_METADATA_SEEK.delete(video);
+    if (clearReapply && pendingReapplyCleanup) {
+      pendingReapplyCleanup();
+      pendingReapplyCleanup = null;
+    }
+  };
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -119,9 +166,10 @@ export function attachNativeVideoStallWatchdog(
     }
   };
 
-  const resetStallClock = () => {
+  const resetStallClock = (resetRetry = false) => {
     progressResets = 0;
     stallStartedAtMs = null;
+    if (resetRetry) retried = false;
     clearTimer();
   };
 
@@ -129,16 +177,20 @@ export function attachNativeVideoStallWatchdog(
     if (disposed) return;
     disposed = true;
     clearTimer();
+    clearWatchdogReloadState(true);
+    video.removeEventListener('loadstart', onLoadStart);
     video.removeEventListener('loadedmetadata', onLoadedMetadata);
     video.removeEventListener('loadeddata', onReady);
     video.removeEventListener('canplay', onReady);
     video.removeEventListener('canplaythrough', onReady);
     video.removeEventListener('playing', onReady);
+    video.removeEventListener('seeking', onSeeking);
     video.removeEventListener('seeked', onSeeked);
     video.removeEventListener('progress', onProgress);
     video.removeEventListener('stalled', onStalledOrWaiting);
     video.removeEventListener('waiting', onStalledOrWaiting);
     video.removeEventListener('emptied', onEmptied);
+    video.removeEventListener('error', onError);
   };
 
   const triggerFallback = (reason: string) => {
@@ -146,6 +198,9 @@ export function attachNativeVideoStallWatchdog(
     settled = true;
     cleanup();
     options.onFallback(reason);
+    if (reason === 'video-decode-stalled' || reason === 'media-error') {
+      options.onRecoverElement?.(reason);
+    }
   };
 
   const checkZeroDimensions = (): boolean => {
@@ -159,7 +214,24 @@ export function attachNativeVideoStallWatchdog(
   const scheduleWatch = () => {
     if (disposed || settled || timer !== null) return;
     const src = video.currentSrc || video.src || '';
-    if (!src || video.readyState >= 2) return;
+    if (!src || !isVideoStalled()) return;
+    if (options.isPremounted?.()) {
+      // Do not burn the visible stall budget or call destructive video.load()
+      // while the clip is still premounted off-screen.
+      stallStartedAtMs = null;
+      timer = setTimeout(() => {
+        timer = null;
+        if (disposed || settled || video.isConnected === false) return;
+        if (checkZeroDimensions()) return;
+        if (!isVideoStalled()) {
+          resetStallClock(true);
+          options.onReady?.();
+          return;
+        }
+        scheduleWatch();
+      }, premountPollMs);
+      return;
+    }
     const now = Date.now();
     if (stallStartedAtMs === null) stallStartedAtMs = now;
     const remainingBudgetMs = Math.max(0, maxBudgetMs - (now - stallStartedAtMs));
@@ -169,7 +241,16 @@ export function attachNativeVideoStallWatchdog(
       timer = null;
       if (disposed || settled || video.isConnected === false) return;
       if (checkZeroDimensions()) return;
-      if (video.readyState >= 2) return;
+      if (!isVideoStalled()) {
+        resetStallClock(true);
+        options.onReady?.();
+        return;
+      }
+      if (options.isPremounted?.()) {
+        stallStartedAtMs = null;
+        scheduleWatch();
+        return;
+      }
       const elapsed = stallStartedAtMs !== null ? Date.now() - stallStartedAtMs : maxBudgetMs;
       if (!retried && elapsed < maxBudgetMs) {
         retried = true;
@@ -179,23 +260,48 @@ export function attachNativeVideoStallWatchdog(
           return;
         }
         const targetTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const savedRate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+        const wasPlaying = video.paused === false;
+        const reloadStartedAt = Date.now();
+        clearWatchdogReloadState(true);
         const onReapply = () => {
+          pendingReapplyCleanup = null;
           if (disposed || settled) return;
           if (checkZeroDimensions()) return;
           try {
-            if (targetTime > 0 && Math.abs(video.currentTime - targetTime) > 0.02) {
-              video.currentTime = targetTime;
+            if (video.playbackRate !== savedRate) {
+              video.playbackRate = savedRate;
+            }
+            const reloadElapsedSec = Math.max(0, (Date.now() - reloadStartedAt) / 1000);
+            const compensated = wasPlaying && reloadElapsedSec >= 0.05
+              ? targetTime + reloadElapsedSec * savedRate
+              : targetTime;
+            const duration = video.duration;
+            const clamped = Number.isFinite(duration) && duration > 0
+              ? Math.min(Math.max(0, duration - 0.001), Math.max(0, compensated))
+              : Math.max(0, compensated);
+            if (clamped > 0 && Math.abs(video.currentTime - clamped) > 0.02) {
+              video.currentTime = clamped;
+            }
+            if (wasPlaying && video.paused) {
+              const playPromise = video.play?.();
+              playPromise?.catch?.(() => {});
             }
           } catch { /* ignore */ }
         };
         video.addEventListener('loadedmetadata', onReapply, { once: true });
-        reloadingFromWatchdog = true;
+        pendingReapplyCleanup = () => video.removeEventListener('loadedmetadata', onReapply);
+        // Chromium dispatches abort/emptied/loadstart asynchronously after video.load(),
+        // so keep reload tracking armed until those queued events actually arrive.
+        watchdogReloadSrc = video.currentSrc || video.src || '';
+        awaitingWatchdogEmptied = true;
+        awaitingWatchdogLoadStart = true;
+        WATCHDOG_PRESERVE_METADATA_SEEK.set(video, watchdogReloadSrc);
         try {
           video.load();
         } catch {
+          clearWatchdogReloadState(false);
           // Ignore load failures; fallback timer below handles unrecovered stalls.
-        } finally {
-          reloadingFromWatchdog = false;
         }
         scheduleWatch();
         return;
@@ -204,27 +310,53 @@ export function attachNativeVideoStallWatchdog(
     }, delay);
   };
 
+  const onLoadStart = () => {
+    const currentSrc = video.currentSrc || video.src || '';
+    if (awaitingWatchdogLoadStart && (!currentSrc || !watchdogReloadSrc || currentSrc === watchdogReloadSrc)) {
+      awaitingWatchdogLoadStart = false;
+      awaitingWatchdogEmptied = false;
+      WATCHDOG_PRESERVE_METADATA_SEEK.delete(video);
+      return;
+    }
+    clearWatchdogReloadState(true);
+    resetStallClock(true);
+    if (isVideoStalled()) scheduleWatch();
+  };
+
   const onLoadedMetadata = () => {
+    clearWatchdogReloadState(false);
     if (checkZeroDimensions()) return;
-    if (video.readyState < 2) scheduleWatch();
+    if (isVideoStalled()) scheduleWatch();
   };
 
   const onReady = () => {
+    clearWatchdogReloadState(false);
     if (checkZeroDimensions()) return;
-    resetStallClock();
+    if (!isVideoStalled()) {
+      resetStallClock(true);
+      options.onReady?.();
+    } else {
+      scheduleWatch();
+    }
+  };
+
+  const onSeeking = () => {
+    if (isVideoStalled()) scheduleWatch();
   };
 
   const onSeeked = () => {
     if (checkZeroDimensions()) return;
-    if (video.readyState >= 2) {
-      resetStallClock();
+    if (!isVideoStalled()) {
+      resetStallClock(true);
+      options.onReady?.();
     } else {
       scheduleWatch();
     }
   };
 
   const onProgress = () => {
-    if (disposed || settled || video.readyState >= 2) return;
+    if (disposed || settled || !isVideoStalled()) return;
+    if (options.isPremounted?.()) return;
     if (timer !== null && progressResets < 1) {
       const elapsed = stallStartedAtMs !== null ? Date.now() - stallStartedAtMs : 0;
       if (elapsed < retryDelayMs) {
@@ -236,26 +368,39 @@ export function attachNativeVideoStallWatchdog(
   };
 
   const onStalledOrWaiting = () => {
-    if (video.readyState < 2) scheduleWatch();
+    if (isVideoStalled()) scheduleWatch();
   };
 
   const onEmptied = () => {
-    if (reloadingFromWatchdog) return;
-    resetStallClock();
+    if (awaitingWatchdogEmptied) {
+      awaitingWatchdogEmptied = false;
+      return;
+    }
+    resetStallClock(false);
   };
 
+  const onError = () => {
+    if (disposed || settled || video.isConnected === false) return;
+    const src = video.currentSrc || video.src || '';
+    if (!src) return;
+    triggerFallback('media-error');
+  };
+
+  video.addEventListener('loadstart', onLoadStart);
   video.addEventListener('loadedmetadata', onLoadedMetadata);
   video.addEventListener('loadeddata', onReady);
   video.addEventListener('canplay', onReady);
   video.addEventListener('canplaythrough', onReady);
   video.addEventListener('playing', onReady);
+  video.addEventListener('seeking', onSeeking);
   video.addEventListener('seeked', onSeeked);
   video.addEventListener('progress', onProgress);
   video.addEventListener('stalled', onStalledOrWaiting);
   video.addEventListener('waiting', onStalledOrWaiting);
   video.addEventListener('emptied', onEmptied);
+  video.addEventListener('error', onError);
 
-  if (!checkZeroDimensions() && video.readyState < 2) {
+  if (!checkZeroDimensions() && isVideoStalled()) {
     scheduleWatch();
   }
 
@@ -282,6 +427,7 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
   let pendingSeekSrc: string | null = null;
   let metadataSeekScheduled = false;
   let inFlightSeekTarget: number | null = null;
+  let inFlightSeekStartedAtMs: number | null = null;
   let deferredSeekTarget: number | null = null;
   let deferredSeekAtMs: number | null = null;
   let deferredSeekTimer: ReturnType<typeof setTimeout> | null = null;
@@ -300,6 +446,7 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
   const resetInFlightSeek = () => {
     clearDeferredTimer();
     inFlightSeekTarget = null;
+    inFlightSeekStartedAtMs = null;
     deferredSeekTarget = null;
     deferredSeekAtMs = null;
   };
@@ -309,6 +456,9 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
     return Number.isFinite(rate) && rate > 0 ? rate : 1;
   };
   const coalesceWindowSeconds = () => Math.max(2.0, effectiveRate() * 2.5);
+  const isInFlightSeekStale = () => (
+    inFlightSeekStartedAtMs !== null && Date.now() - inFlightSeekStartedAtMs >= MAX_IN_FLIGHT_SEEK_MS
+  );
   const compensateSeekLatency = (target: number, recordedAtMs: number | null, rate: number): number => {
     if (el.paused !== false || recordedAtMs === null) return target;
     const elapsedSeconds = Math.max(0, (Date.now() - recordedAtMs) / 1000);
@@ -324,12 +474,15 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
     if (pending === null || el.readyState < 1 || !nativeGet || !nativeSet) {
       deferredSeekTarget = null;
       deferredSeekAtMs = null;
-      if (!el.seeking) inFlightSeekTarget = null;
+      if (!el.seeking) {
+        inFlightSeekTarget = null;
+        inFlightSeekStartedAtMs = null;
+      }
       return;
     }
     const rate = effectiveRate();
     const compensatedPending = compensateSeekLatency(pending, pendingAtMs, rate);
-    if (el.seeking) {
+    if (el.seeking && !isInFlightSeekStale()) {
       const drift = inFlightSeekTarget !== null ? Math.abs(compensatedPending - inFlightSeekTarget) : 0;
       if (drift <= coalesceWindowSeconds() * 1.5) {
         deferredSeekTimer = setTimeout(flushDeferredSeek, 1500);
@@ -346,15 +499,18 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
     const threshold = el.paused ? 0.04 : Math.max(0.8, rate * 0.75);
     if (!Number.isFinite(current) || Math.abs(current - clampedTarget) > threshold) {
       inFlightSeekTarget = clampedTarget;
+      inFlightSeekStartedAtMs = Date.now();
       nativeSet.call(el, clampedTarget);
       if (el.seeking) {
         deferredSeekTimer = setTimeout(flushDeferredSeek, 1500);
       } else {
         inFlightSeekTarget = null;
+        inFlightSeekStartedAtMs = null;
       }
       return;
     }
     inFlightSeekTarget = null;
+    inFlightSeekStartedAtMs = null;
   };
 
   const onLoadedMetadata = () => {
@@ -373,8 +529,12 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
     const current = Number(nativeGet.call(el));
     if (!Number.isFinite(current) || Math.abs(current - clampedTarget) > 0.02) {
       inFlightSeekTarget = clampedTarget;
+      inFlightSeekStartedAtMs = Date.now();
       nativeSet.call(el, clampedTarget);
-      if (!el.seeking) inFlightSeekTarget = null;
+      if (!el.seeking) {
+        inFlightSeekTarget = null;
+        inFlightSeekStartedAtMs = null;
+      }
     }
   };
 
@@ -389,6 +549,11 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
   };
 
   el.addEventListener('seeked', flushDeferredSeek);
+  el.addEventListener('error', () => {
+    WATCHDOG_PRESERVE_METADATA_SEEK.delete(el);
+    resetInFlightSeek();
+  });
+  el.addEventListener('abort', resetInFlightSeek);
   el.addEventListener('play', () => {
     const now = Date.now();
     if (pendingMetadataSeek !== null && pendingMetadataSeekAtMs === null) {
@@ -403,13 +568,23 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
     deferredSeekAtMs = null;
   });
   el.addEventListener('emptied', () => {
-    resetMetadataSeek();
+    const preservedSrc = WATCHDOG_PRESERVE_METADATA_SEEK.get(el);
+    if (preservedSrc !== undefined) {
+      WATCHDOG_PRESERVE_METADATA_SEEK.delete(el);
+      const currentSrc = el.currentSrc || el.src || '';
+      if (currentSrc && preservedSrc && currentSrc !== preservedSrc) {
+        resetMetadataSeek();
+      }
+    } else {
+      resetMetadataSeek();
+    }
     resetInFlightSeek();
   });
   el.addEventListener('loadstart', () => {
     const currentSrc = el.currentSrc || el.src || '';
     if (pendingMetadataSeek !== null && currentSrc !== '' && currentSrc !== pendingSeekSrc) {
       resetMetadataSeek();
+      WATCHDOG_PRESERVE_METADATA_SEEK.delete(el);
     }
     resetInFlightSeek();
     promotePreload(el);
@@ -427,7 +602,7 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
         if (el.readyState === 0 && pendingMetadataSeek !== null) {
           return pendingMetadataSeek;
         }
-        if (el.seeking && deferredSeekTarget !== null) {
+        if (el.seeking && deferredSeekTarget !== null && !isInFlightSeekStale()) {
           return deferredSeekTarget;
         }
         return nativeGet.call(el);
@@ -450,7 +625,12 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
           return;
         }
         resetMetadataSeek();
-        if (el.seeking && inFlightSeekTarget !== null && Math.abs(normalized - inFlightSeekTarget) <= coalesceWindowSeconds()) {
+        if (
+          el.seeking
+          && !isInFlightSeekStale()
+          && inFlightSeekTarget !== null
+          && Math.abs(normalized - inFlightSeekTarget) <= coalesceWindowSeconds()
+        ) {
           deferredSeekTarget = normalized;
           deferredSeekAtMs = el.paused === false ? Date.now() : null;
           if (deferredSeekTimer === null) {
@@ -462,9 +642,11 @@ export function attachNativeMediaElementGuard(el: HTMLMediaElement | null): void
         deferredSeekTarget = null;
         deferredSeekAtMs = null;
         inFlightSeekTarget = normalized;
+        inFlightSeekStartedAtMs = Date.now();
         nativeSet.call(el, normalized);
         if (!el.seeking) {
           inFlightSeekTarget = null;
+          inFlightSeekStartedAtMs = null;
         }
       },
     });

@@ -193,6 +193,7 @@ export async function inspectTimelineExportCapabilities(options) {
     assetsDirectory: ASSETS_DIR,
   }) : null;
   let hybridDeclineReason;
+  let hybridDeclinedPlan = null;
   const hybrid = !direct && options.codec === 'h264'
     ? await inspectOverlayHybridExport({
       ...options,
@@ -200,7 +201,7 @@ export async function inspectTimelineExportCapabilities(options) {
       allowCompatSpans: true,
       uploadsDirectory,
       assetsDirectory: ASSETS_DIR,
-    }, { onDecline: (reason) => { hybridDeclineReason = reason; } })
+    }, { onDecline: (reason, declinedPlan) => { hybridDeclineReason = reason; hybridDeclinedPlan = declinedPlan ?? null; } })
     : null;
   const renderRoute = direct
     ? (direct.plan.renderRoute ?? 'direct-cut')
@@ -228,7 +229,9 @@ export async function inspectTimelineExportCapabilities(options) {
       }
       : hybrid
         ? { hybridPlan: hybrid.plan }
-        : { hybridPlan: null, fallbackReason: hybridDeclineReason }),
+        : hybridDeclinedPlan
+          ? { hybridPlan: hybridDeclinedPlan }
+          : { hybridPlan: null, fallbackReason: hybridDeclineReason }),
     probeStatus: hasUnresolvedMedia ? 'pending-media' : 'probed',
   });
   return { renderRoute, preflight };
@@ -787,7 +790,7 @@ export async function renderTimeline({
             frameRange: compatRange,
             inputProps: sess.inputProps,
             outputLocation: compatOut,
-            h264Profile: compatProfile ?? effectiveDirectProfile,
+            h264Profile: compatProfile?.hardware === false ? compatProfile : effectiveH264Profile,
             vaapiDevice,
             offthreadVideoCacheSizeInBytes,
             mediaCacheSizeInBytes,
@@ -860,7 +863,7 @@ export async function renderTimeline({
         frameRange: compatRange,
         scale: scale ?? 1,
         videoBitrate,
-        h264Profile: compatProfile ?? effectiveDirectProfile,
+        h264Profile: compatProfile?.hardware === false ? compatProfile : effectiveH264Profile,
         vaapiDevice,
         signal: compatSignal,
         muted: !includeAudio,
@@ -1038,8 +1041,10 @@ export async function renderClip({
     ...await googleFontPropsFor(state, undefined, serveUrl, signal),
     ...await nativeVideoInput(state, undefined, signal),
   };
-  await withAbortableCompositionSelection({
+  const preferredGl = resolveRenderGlBackend(process.platform);
+  const runClipAttempt = (glMode) => withAbortableCompositionSelection({
     signal,
+    glBackend: glMode,
     selectionOptions: {
       serveUrl,
       id: COMPOSITION_ID,
@@ -1059,7 +1064,7 @@ export async function renderClip({
       ...(transparent && codec === 'prores'
         ? { proResProfile: '4444', imageFormat: 'png', pixelFormat: 'yuva444p10le' }
         : {}),
-      chromiumOptions: { gl: resolveRenderGlBackend() },
+      chromiumOptions: { gl: glMode },
       browserExecutable: browserExecutable(),
       puppeteerInstance: browser,
       timeoutInMilliseconds: renderTimeoutInMilliseconds(),
@@ -1067,6 +1072,14 @@ export async function renderClip({
       abortSignal: signal,
     }),
   });
+  try {
+    await runClipAttempt(preferredGl);
+  } catch (error) {
+    if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
+    console.warn(`[render] renderClip GL (${preferredGl}) failed; retrying with swangle: ${error instanceof Error ? error.message : String(error)}`);
+    await rm(outputLocation, { force: true }).catch(() => {});
+    await runClipAttempt('swangle');
+  }
   signal?.throwIfAborted();
   return outputLocation;
   } finally {
@@ -1117,47 +1130,68 @@ export async function renderTimelineStills({
     ...await googleFontPropsFor(state, project, serveUrl, signal),
     ...await nativeVideoInput(state, project, signal),
   };
+  const preferredGl = resolveRenderGlBackend(process.platform);
   // Reuse one browser for the batch when caller doesn't pass one — opening Chrome
   // per frame was the dominant cost of view_*_frames.
-  const ownBrowser = !puppeteerInstance;
-  const browser = puppeteerInstance ?? registerManagedBrowser(await openBrowser('chrome', {
-    browserExecutable: browserExecutable(),
-    chromiumOptions: { gl: resolveRenderGlBackend() },
-  }));
+  let activeOwnBrowser = puppeteerInstance
+    ? null
+    : registerManagedBrowser(await openBrowser('chrome', {
+      browserExecutable: browserExecutable(),
+      chromiumOptions: { gl: preferredGl },
+    }));
   const closeOnAbort = () => {
-    if (ownBrowser) void closeBrowserSafely(browser);
+    if (activeOwnBrowser) void closeBrowserSafely(activeOwnBrowser);
   };
   signal?.addEventListener('abort', closeOnAbort, { once: true });
   try {
-    signal?.throwIfAborted();
-    const composition = await selectComposition({
-      serveUrl, id: COMPOSITION_ID, inputProps,
-      ...resolveRenderMemorySettings(),
-      puppeteerInstance: browser,
-      browserExecutable: browserExecutable(),
-      binariesDirectory: binariesDirectory(),
-      timeoutInMilliseconds: renderTimeoutInMilliseconds(),
-    });
-    signal?.throwIfAborted();
     const out = [];
     const list = frames.slice(0, STILL_MAX_FRAMES);
-    for (const frame of list) {
+    const renderPendingWithBrowser = async (activeBrowser, glMode, pendingFrames) => {
+      if (!pendingFrames.length) return;
       signal?.throwIfAborted();
-      const f = Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(frame)));
-      const { buffer } = await renderStill({
-        serveUrl, composition, inputProps, frame: f,
-        imageFormat: resolvedFormat,
-        ...timelineStillOptions({ width: composition.width, frameCount: list.length, fullResolution, imageFormat: resolvedFormat }),
-        chromiumOptions: { gl: resolveRenderGlBackend() },
+      const composition = await selectComposition({
+        serveUrl, id: COMPOSITION_ID, inputProps,
+        ...resolveRenderMemorySettings(),
+        puppeteerInstance: activeBrowser,
         browserExecutable: browserExecutable(),
         binariesDirectory: binariesDirectory(),
-        ...resolveRenderMemorySettings(),
-        output: null,
-        puppeteerInstance: browser,
         timeoutInMilliseconds: renderTimeoutInMilliseconds(),
       });
       signal?.throwIfAborted();
-      out.push({ frame: f, base64: buffer.toString('base64'), format: resolvedFormat });
+      for (const frame of pendingFrames) {
+        signal?.throwIfAborted();
+        const f = Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(frame)));
+        const { buffer } = await renderStill({
+          serveUrl, composition, inputProps, frame: f,
+          imageFormat: resolvedFormat,
+          ...timelineStillOptions({ width: composition.width, frameCount: list.length, fullResolution, imageFormat: resolvedFormat }),
+          chromiumOptions: { gl: glMode },
+          browserExecutable: browserExecutable(),
+          binariesDirectory: binariesDirectory(),
+          ...resolveRenderMemorySettings(),
+          output: null,
+          puppeteerInstance: activeBrowser,
+          timeoutInMilliseconds: renderTimeoutInMilliseconds(),
+        });
+        signal?.throwIfAborted();
+        out.push({ frame: f, base64: buffer.toString('base64'), format: resolvedFormat });
+      }
+    };
+    try {
+      await renderPendingWithBrowser(puppeteerInstance ?? activeOwnBrowser, preferredGl, list);
+    } catch (error) {
+      if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
+      console.warn(`[render] renderTimelineStills GL (${preferredGl}) failed; retrying ${list.length - out.length} frames with swangle: ${error instanceof Error ? error.message : String(error)}`);
+      if (activeOwnBrowser) {
+        const failed = activeOwnBrowser;
+        activeOwnBrowser = null;
+        await closeBrowserSafely(failed);
+      }
+      activeOwnBrowser = registerManagedBrowser(await openBrowser('chrome', {
+        browserExecutable: browserExecutable(),
+        chromiumOptions: { gl: 'swangle' },
+      }));
+      await renderPendingWithBrowser(activeOwnBrowser, 'swangle', list.slice(out.length));
     }
     return out;
   } catch (error) {
@@ -1168,8 +1202,8 @@ export async function renderTimelineStills({
     throw error;
   } finally {
     signal?.removeEventListener('abort', closeOnAbort);
-    if (ownBrowser) {
-      await closeBrowserSafely(browser);
+    if (activeOwnBrowser) {
+      await closeBrowserSafely(activeOwnBrowser);
     }
   }
   } finally {

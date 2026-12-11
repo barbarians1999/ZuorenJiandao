@@ -911,6 +911,11 @@ export function mediaPreviewPlugin(): Plugin {
             sendJson(res, 200, await proxyManager.retrySources(srcs.length ? srcs : undefined));
             return;
           }
+          if (action === 'playback-failed') {
+            const error = typeof body.error === 'string' && body.error.trim() ? body.error.trim() : undefined;
+            sendJson(res, 200, await proxyManager.markPlaybackFailed(srcs, error));
+            return;
+          }
           sendJson(res, 400, { error: 'unknown preview proxy control action' });
         })().catch((error) => handleDerivativeError(res, logError, 'preview-proxy-control', error));
       });

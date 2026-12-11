@@ -6,7 +6,7 @@ import type { MediaAsset } from '../editor/mediaTypes';
 import { useT } from '../i18n/locale';
 import { useFontLibrary } from './FontLibraryProvider';
 import { ensureAssetFont } from './assetFonts';
-import { ensureFont } from './googleFonts';
+import { ensureLocalFont } from './localFonts';
 import { getCachedFontSample, loadFontSample } from './fontSample';
 import { desktopFontKey, filterFontEntries, fontPickerEntries, mergeFontAssets, nextFontRecent, readFontPreference, writeFontPreference,
   type FontPickerEntry, type FontPickerTab } from './fontPickerModel';
@@ -21,7 +21,7 @@ function publishImportedFonts(assets: MediaAsset[]): void {
 
 const TABS: readonly { id: FontPickerTab; label: string }[] = [
   { id: 'bundled', label: '内置' }, { id: 'system', label: '系统' }, { id: 'imported', label: '已导入' },
-  { id: 'favorite', label: '收藏' }, { id: 'recent', label: '最近' }, { id: 'more', label: '更多字体' },
+  { id: 'favorite', label: '收藏' }, { id: 'recent', label: '最近' },
 ];
 
 const FIXED_FONT_SAMPLE = '字体预览 · 影视字幕 Aa 123';
@@ -121,15 +121,31 @@ export function FontPicker({ value, fontAssetId, sampleText: _sampleText, mixed 
     place();
     const outside = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!busy && !trigger.current?.contains(target) && !panel.current?.contains(target)) setOpen(false);
+      if (!trigger.current?.contains(target) && !panel.current?.contains(target)) {
+        cancelPending();
+        setOpen(false);
+      }
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); setOpen(false); trigger.current?.focus(); } };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        cancelPending();
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
     window.addEventListener('resize', place); window.addEventListener('pointerdown', outside); window.addEventListener('keydown', escape, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', escape, true); };
-  }, [open, busy]);
+  }, [open]);
   useEffect(() => () => { request.current++; }, []);
   useEffect(() => { if (open) { setFavorites(readFontPreference('favorite')); setRecent(readFontPreference('recent')); } }, [open]);
   useEffect(() => { request.current++; running.current = false; setBusy(false); setOpen(false); setFailedEntry(null); setError(null); }, [targetKey]);
+
+  const cancelPending = () => {
+    request.current++;
+    running.current = false;
+    setBusy(false);
+  };
 
   const choose = async (entry: FontPickerEntry) => {
     if (running.current) return;
@@ -154,7 +170,7 @@ export function FontPicker({ value, fontAssetId, sampleText: _sampleText, mixed 
           ? { fontFamily: entry.family, fontAssetId: entry.asset.id }
           : { fontFamily: entry.family, fontAssetId: entry.asset.id, asset: entry.asset };
       } else {
-        await ensureFont(entry.family);
+        await ensureLocalFont(entry.family);
         choice = { fontFamily: entry.family };
       }
       if (serial !== request.current) return;
@@ -199,18 +215,23 @@ export function FontPicker({ value, fontAssetId, sampleText: _sampleText, mixed 
 
   return <div className="cc-font-picker">
     <button ref={trigger} type="button" className="cc-font-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={id}
-      onClick={() => { if (!busy) { setOpen((value) => !value); setError(null); } }} title={label}>
+      onClick={() => { if (busy) cancelPending(); setOpen((value) => !value); setError(null); }} title={label}>
       <span>{mixed ? t('多种字体') : label}</span><span aria-hidden="true">⌄</span>
     </button>
     {open && createPortal(<div ref={panel} id={id} className="cc-font-dialog" role="dialog" aria-label={t('选择字体')}
       data-cc-shortcut-surface="inspector" style={position} onPointerDown={(event) => event.stopPropagation()}>
-      <header><strong>{t('字体')}</strong><button type="button" aria-label={t('关闭字体选择')} disabled={busy} onClick={() => setOpen(false)}>×</button></header>
+      <header><strong>{t('字体')}</strong><button type="button" aria-label={t('关闭字体选择')} onClick={() => { cancelPending(); setOpen(false); }}>×</button></header>
       <div className="cc-font-search"><input autoFocus aria-label={t('搜索字体')} placeholder={t('搜索名称，如「思源」「黑体」')} value={query} onChange={(event) => setQuery(event.target.value)} />
         {desktop && <button type="button" disabled={busy || !library.canPersist} onClick={() => void importFile()}>{t('导入字体')}</button>}</div>
       <nav aria-label={t('字体分类')}>{TABS.map((item) => <button type="button" key={item.id} disabled={busy}
         aria-pressed={tab === item.id} onClick={() => { setTab(item.id); setQuery(''); }}>{t(item.label)}</button>)}</nav>
       {tab === 'system' && desktop && systemLoaded && <div className="cc-font-refresh"><button type="button" disabled={busy || loading} onClick={() => void loadSystem(true)}>{t('刷新本机字体')}</button></div>}
-      {busy && <p className="cc-font-status" role="status">{t('正在加载字体，完成后应用…')}</p>}
+      {busy && (
+        <div className="cc-font-status cc-font-status-row" role="status">
+          <span>{t('正在加载字体，完成后应用…')}</span>
+          <button type="button" onClick={cancelPending}>{t('取消')}</button>
+        </div>
+      )}
       {loading && <p className="cc-font-status" role="status">{t('正在读取本机字体…')}</p>}
       {error && <div className="cc-font-error" role="alert">{error}<button type="button" disabled={busy || loading} onClick={() => {
         if (failedEntry) void choose(failedEntry);
@@ -225,7 +246,7 @@ export function FontPicker({ value, fontAssetId, sampleText: _sampleText, mixed 
           const selected = !mixed && (entry.asset ? entry.asset.id === fontAssetId : !fontAssetId && entry.family === value);
           return <div className={`cc-font-row${selected ? ' selected' : ''}`} key={entry.key}>
             <button type="button" role="option" aria-selected={selected} disabled={busy} className="cc-font-apply" onClick={() => void choose(entry)}>
-              <span className="cc-font-name">{entry.label}{entry.source === 'google' && <small>{t('联网字体')}</small>}{entry.face && <small>{entry.face.weight}{entry.face.style === 'italic' ? ' · 斜体' : ''}</small>}</span>
+              <span className="cc-font-name">{entry.label}{entry.face && <small>{entry.face.weight}{entry.face.style === 'italic' ? ' · 斜体' : ''}</small>}</span>
               <FontSample entry={entry} text={FIXED_FONT_SAMPLE} />
             </button>
             <button type="button" className="cc-font-star" aria-label={t(favorites.includes(entry.key) ? '取消收藏字体' : '收藏字体')}

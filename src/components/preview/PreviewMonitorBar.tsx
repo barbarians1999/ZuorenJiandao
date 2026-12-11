@@ -328,6 +328,7 @@ export function PreviewMonitorBar({
               }}
               title={marker.note ? `${marker.note} (${formatPreviewTimecode(marker.fromFrame, state.fps)})` : formatPreviewTimecode(marker.fromFrame, state.fps)}
               aria-label={marker.note || t('跳转到标记')}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 event.stopPropagation();
                 seekToFrame(marker.fromFrame);
@@ -460,6 +461,7 @@ export function PreviewMonitorBar({
             data-tip={exportingStill ? t('正在导出静帧…') : t('导出静帧画面')}
             aria-label={t('导出静帧画面')}
             disabled={!hasItems || exportingStill}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => { void handleExportStill(); }}
           >
             <Icon name="camera" size={15} />
@@ -483,6 +485,7 @@ export function PreviewMonitorBar({
             className="cc-preview-transport-icon cc-tip cc-tip-r"
             data-tip={t('全屏预览 ({key})', { key: fullscreenKey })}
             aria-label={t('全屏预览 ({key})', { key: fullscreenKey })}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => invokeAction('fullscreen', undefined, 'toolbar')}
           >
             <Icon name="fullscreen" size={15} />

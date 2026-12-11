@@ -31,6 +31,8 @@ import {
   TRACK_ORDER_DEFAULT,
   collectActiveCameraControllers,
   defaultVideoTrackId,
+  evalKeyframeCurveAt,
+  hasTimeVaryingEffects,
   planOverlayHybridExport,
   resolveBaseTimelineState,
   resolveZoomEaseFrames,
@@ -339,11 +341,15 @@ export function computeOpaqueOverlayRanges(overlayState, plan) {
       || (t?.scaleY ?? 1) < 1
       || (t?.opacity ?? 1) < 0.999
       || (t?.blendMode && t.blendMode !== 'normal')
+      || Math.abs(Number(t?.rotateX ?? 0)) > 1e-4
+      || Math.abs(Number(t?.rotateY ?? 0)) > 1e-4
+      || Math.abs(Number(t?.skewX ?? 0)) > 1e-4
+      || Math.abs(Number(t?.skewY ?? 0)) > 1e-4
       || t?.parentId
       || t?.crop
       || item.mask
       || item.zoom
-      || (item.effects?.length ?? 0) > 0
+      || (item.effects ?? []).some((fx) => fx && fx.assetId !== 'builtin:fx-halftone-print' && fx.assetId !== 'builtin:fx-archival-vignette')
     ) {
       continue;
     }
@@ -549,7 +555,7 @@ export function buildSparseOverlayPlan(state, rangeStart, rangeEnd, captionSumma
       }
     }
 
-    if (item.kind === 'gif' || item.zoom || (item.effects?.length ?? 0) > 0) {
+    if (item.kind === 'gif' || item.zoom || hasTimeVaryingEffects(item.effects)) {
       itemAnimated.push([s, e]);
     } else if (item.keyframes) {
       for (const kfList of Object.values(item.keyframes)) {
@@ -924,6 +930,46 @@ function createFeatheredShapeMaskPng({
   return encodePng(rw, rh, 0, raw);
 }
 
+/** Generate an RGB multiply plate matching `LayerEffectsSurface.tsx` archival-vignette radial gradient. */
+function createArchivalVignettePng({
+  width, height, amount = 0.52, softness = 0.55, roundness = 1.15, tintColor = [0.18, 0.1, 0.05],
+}) {
+  const rowBytes = 1 + width * 3;
+  const raw = Buffer.alloc(rowBytes * height);
+  const innerStop = Math.max(20, Math.round((1 - amount * 0.65 - softness * 0.15) * 78));
+  const rx = roundness >= 1 ? 75 : Math.round(75 * roundness);
+  const ry = roundness <= 1 ? 75 : Math.round(75 / roundness);
+  const rxNorm = Math.max(0.01, rx / 100);
+  const ryNorm = Math.max(0.01, ry / 100);
+  const effOpacity = Math.min(0.95, amount * 1.1);
+  const stopSpan = Math.max(1, 100 - innerStop);
+  const tr = clamp(Number(tintColor[0] ?? 0.18), 0, 1);
+  const tg = clamp(Number(tintColor[1] ?? 0.1), 0, 1);
+  const tb = clamp(Number(tintColor[2] ?? 0.05), 0, 1);
+  for (let y = 0; y < height; y++) {
+    const off = y * rowBytes;
+    raw[off] = 0;
+    const ny = ((y + 0.5) / height - 0.5) / ryNorm;
+    for (let x = 0; x < width; x++) {
+      const nx = ((x + 0.5) / width - 0.5) / rxNorm;
+      const rPct = Math.hypot(nx, ny) * 100;
+      const t = rPct <= innerStop ? 0 : rPct >= 100 ? 1 : (rPct - innerStop) / stopSpan;
+      const d = off + 1 + x * 3;
+      if (t <= 0 || effOpacity <= 0) {
+        raw[d] = 255;
+        raw[d + 1] = 255;
+        raw[d + 2] = 255;
+      } else {
+        const w = t * effOpacity;
+        raw[d] = Math.round(255 * (1 - w * (1 - tr)));
+        raw[d + 1] = Math.round(255 * (1 - w * (1 - tg)));
+        raw[d + 2] = Math.round(255 * (1 - w * (1 - tb)));
+      }
+    }
+  }
+  return encodePng(width, height, 2, raw);
+}
+
 export function buildVideoTrimSteps(seg, fps) {
   const rate = seg.playbackRate ?? 1;
   const isRetimed = Math.abs(rate - 1) >= 1e-6;
@@ -1000,6 +1046,133 @@ function appendRgbFilterSteps(rgbSteps, filters, brightnessMul = 1, saturateMul 
     const bb = (0.0722 + 0.9278 * s).toFixed(6);
     rgbSteps.push(`colorchannelmixer=rr=${rr}:rg=${rg}:rb=${rb}:gr=${gr}:gg=${gg}:gb=${gb}:br=${br}:bg=${bg}:bb=${bb}`);
   }
+}
+
+function buildArchivalCardRgbSteps(bw = 100) {
+  const ratio = clamp(Number(bw) / 100, 0, 1);
+  if (ratio <= 1e-4) return [];
+  const g = ratio;
+  const sp = 0.08 * ratio;
+  const c = 1 + 0.22 * ratio;
+  // Compose CSS grayscale(g) matrix followed by CSS sepia(sp) matrix: M = S * G.
+  const G = [
+    [1 - g + 0.2126 * g, 0.7152 * g, 0.0722 * g],
+    [0.2126 * g, 1 - g + 0.7152 * g, 0.0722 * g],
+    [0.2126 * g, 0.7152 * g, 1 - g + 0.0722 * g],
+  ];
+  const S = [
+    [1 - 0.607 * sp, 0.769 * sp, 0.189 * sp],
+    [0.349 * sp, 1 - 0.314 * sp, 0.168 * sp],
+    [0.272 * sp, 0.534 * sp, 1 - 0.869 * sp],
+  ];
+  const M = S.map((row) => [0, 1, 2].map((col) => row[0] * G[0][col] + row[1] * G[1][col] + row[2] * G[2][col]));
+  return [
+    `colorchannelmixer=rr=${M[0][0].toFixed(6)}:rg=${M[0][1].toFixed(6)}:rb=${M[0][2].toFixed(6)}:gr=${M[1][0].toFixed(6)}:gg=${M[1][1].toFixed(6)}:gb=${M[1][2].toFixed(6)}:br=${M[2][0].toFixed(6)}:bg=${M[2][1].toFixed(6)}:bb=${M[2][2].toFixed(6)}`,
+    `lutrgb=r='clip(127.5+${c.toFixed(4)}*(val-127.5),0,255)':g='clip(127.5+${c.toFixed(4)}*(val-127.5),0,255)':b='clip(127.5+${c.toFixed(4)}*(val-127.5),0,255)'`,
+  ];
+}
+
+function resolveDynamicFilterSpec({ dynamicFilters, staticFilters, fps, totalFrames, clipStartLocal, tag, registerSendCmdFile }) {
+  if (!dynamicFilters?.keyframes) {
+    return { isDynamic: false, staticFilters };
+  }
+  const kfs = dynamicFilters.keyframes;
+  const base = dynamicFilters.base ?? staticFilters ?? {};
+  const bBase = Number(base.brightness ?? 1);
+  const cBase = Number(base.contrast ?? 1);
+  const sBase = Number(base.saturate ?? 1);
+  const blurBase = Number(base.blur ?? 0);
+
+  const bVals = new Array(totalFrames);
+  const cVals = new Array(totalFrames);
+  const sVals = new Array(totalFrames);
+  const blurVals = new Array(totalFrames);
+  let bMin = Infinity; let bMax = -Infinity;
+  let cMin = Infinity; let cMax = -Infinity;
+  let sMin = Infinity; let sMax = -Infinity;
+  let blurMin = Infinity; let blurMax = -Infinity;
+
+  for (let k = 0; k < totalFrames; k++) {
+    const f = clipStartLocal + k;
+    const bv = clamp(evalKeyframeCurveAt(kfs.brightness, bBase, f), 0, 2);
+    const cv = clamp(evalKeyframeCurveAt(kfs.contrast, cBase, f), 0, 2);
+    const sv = clamp(evalKeyframeCurveAt(kfs.saturate, sBase, f), 0, 2);
+    const blv = clamp(evalKeyframeCurveAt(kfs.blur, blurBase, f), 0, 30);
+    bVals[k] = bv; if (bv < bMin) bMin = bv; if (bv > bMax) bMax = bv;
+    cVals[k] = cv; if (cv < cMin) cMin = cv; if (cv > cMax) cMax = cv;
+    sVals[k] = sv; if (sv < sMin) sMin = sv; if (sv > sMax) sMax = sv;
+    blurVals[k] = blv; if (blv < blurMin) blurMin = blv; if (blv > blurMax) blurMax = blv;
+  }
+
+  const varBC = (bMax - bMin > 1e-3) || (cMax - cMin > 1e-3);
+  const varS = sMax - sMin > 1e-3;
+  const varBlur = blurMax - blurMin > 1e-2;
+
+  if (!varBC && !varS && !varBlur) {
+    const b0 = bVals[0] ?? 1;
+    const c0 = cVals[0] ?? 1;
+    const s0 = sVals[0] ?? 1;
+    const bl0 = blurVals[0] ?? 0;
+    const flat = (Math.abs(b0 - 1) <= 1e-4 && Math.abs(c0 - 1) <= 1e-4 && Math.abs(s0 - 1) <= 1e-4 && bl0 <= 1e-4)
+      ? null
+      : { brightness: b0, contrast: c0, saturate: s0, blur: bl0 };
+    return { isDynamic: false, staticFilters: flat };
+  }
+
+  const cmdLines = [];
+  let prevB = NaN; let prevC = NaN; let prevS = NaN; let prevBlur = NaN;
+  const blurSpans = [];
+  let blurSpanStart = null;
+  for (let k = 0; k < totalFrames; k++) {
+    const ts = k === 0 ? '0.000000' : ((k - 0.5) / fps).toFixed(6);
+    if (varBC && (k === 0 || Math.abs(bVals[k] - prevB) > 1e-3 || Math.abs(cVals[k] - prevC) > 1e-3)) {
+      const expr = `clip(127.5+${cVals[k].toFixed(4)}*(clip(val*${bVals[k].toFixed(4)},0,255)-127.5),0,255)`;
+      cmdLines.push(
+        `${ts} lutrgb@dfbc_${tag} c0 '${expr}';`,
+        `${ts} lutrgb@dfbc_${tag} c1 '${expr}';`,
+        `${ts} lutrgb@dfbc_${tag} c2 '${expr}';`,
+      );
+      prevB = bVals[k];
+      prevC = cVals[k];
+    }
+    if (varS && (k === 0 || Math.abs(sVals[k] - prevS) > 1e-3)) {
+      cmdLines.push(`${ts} hue@dfs_${tag} s ${sVals[k].toFixed(4)};`);
+      prevS = sVals[k];
+    }
+    if (varBlur) {
+      const bl = blurVals[k];
+      if (k === 0 || Math.abs(bl - prevBlur) > 1e-2) {
+        cmdLines.push(`${ts} gblur@dfb_${tag} sigma ${(bl > 0.05 ? bl : 0).toFixed(3)};`);
+        prevBlur = bl;
+      }
+      if (bl > 0.05 && blurSpanStart === null) blurSpanStart = k;
+      else if (bl <= 0.05 && blurSpanStart !== null) {
+        blurSpans.push([blurSpanStart, k - 1]);
+        blurSpanStart = null;
+      }
+    }
+  }
+  if (varBlur && blurSpanStart !== null) blurSpans.push([blurSpanStart, totalFrames - 1]);
+
+  const cmdToken = registerSendCmdFile
+    ? registerSendCmdFile(cmdLines.join('\n'))
+    : `sendcmd_${tag}.txt`;
+  const blurEnableExpr = blurSpans.length > 0
+    ? blurSpans.map(([a, b]) => (a === b ? `eq(n,${a})` : `between(n,${a},${b})`)).join('+')
+    : null;
+
+  return {
+    isDynamic: true,
+    cmdToken,
+    varBC,
+    varS,
+    varBlur,
+    b0: bVals[0] ?? 1,
+    c0: cVals[0] ?? 1,
+    s0: sVals[0] ?? 1,
+    blur0: blurVals[0] ?? 0,
+    blurEnableExpr,
+  };
 }
 
 export function buildClipFilterChain(seg, segIdx, fps, width, height, options = {}) {
@@ -1220,6 +1393,52 @@ export function buildClipFilterChain(seg, segIdx, fps, width, height, options = 
         }, `sm${bi}`);
         continue;
       }
+      if (b.kind === 'film-grain') {
+        if (b.amount > 0.001) {
+          const lumaStr = Math.max(1, Math.min(45, Math.round(b.amount * 55)));
+          const chromaStr = b.warmth > 0.01 ? Math.max(1, Math.round(lumaStr * 0.35)) : 0;
+          activeSteps.push(`noise=c0s=${lumaStr}:c1s=${chromaStr}:c2s=${chromaStr}:allf=t+u`);
+        }
+        if (b.flicker > 0.005) {
+          applyAlphaRgb([
+            'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int',
+            'format=yuv444p',
+            `eq=brightness='${(b.flicker * 0.16).toFixed(4)}*sin(n*1.7+0.3)*cos(n*2.9)':eval=frame`,
+            'scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int',
+            'format=rgb24',
+          ], `fg${bi}`);
+        }
+        continue;
+      }
+      if (b.kind === 'archival-vignette') {
+        if (b.amount > 0.001) {
+          const vLabel = `cvf_${segIdx}_${bi}`;
+          const vaLabel = `cva_${segIdx}_${bi}`;
+          const vgInLabel = `cvgi_${segIdx}_${bi}`;
+          const vgOutLabel = `cvgo_${segIdx}_${bi}`;
+          const vyLabel = `cvy_${segIdx}_${bi}`;
+          const vigInLabel = options.registerVignette
+            ? options.registerVignette({
+              width: frameW,
+              height: frameH,
+              amount: b.amount,
+              softness: b.softness,
+              roundness: b.roundness,
+              tintColor: b.tintColor,
+            })
+            : `[cvig_in_${segIdx}_${bi}]`;
+          activeSteps.push('format=yuva444p', `split=2[${vLabel}][${vaLabel}]`);
+          chainParts.push(
+            activeSteps.join(','),
+            `[${vLabel}]settb=1/${fps},setpts=N,format=gbrp[${vgInLabel}]`,
+            `${vigInLabel}fps=${fps},settb=1/${fps},setpts=N,trim=end_frame=${fadePre + seg.frames},format=gbrp[${vgOutLabel}]`,
+            `[${vgInLabel}][${vgOutLabel}]blend=all_mode=multiply:shortest=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p[${vyLabel}]`,
+            `[${vaLabel}]alphaextract[cvae_${segIdx}_${bi}]`,
+          );
+          activeSteps = [`[${vyLabel}][cvae_${segIdx}_${bi}]alphamerge=eof_action=repeat`, 'format=yuva444p'];
+        }
+        continue;
+      }
       const bCx = b.centerX * frameW;
       const bCy = b.centerY * frameH;
       const halfW = (b.widthRatio * frameW) / 2;
@@ -1311,11 +1530,47 @@ export function buildClipFilterChain(seg, segIdx, fps, width, height, options = 
         activeSteps.push('format=yuva444p', `crop=${cw}:${ch}:${cx}:${cy}`);
       }
     }
-    if (f) {
+    const dynSpec = resolveDynamicFilterSpec({
+      dynamicFilters: seg.dynamicFilters,
+      staticFilters: f,
+      fps,
+      totalFrames: fadePre + seg.frames,
+      clipStartLocal: loc0 - fadePre,
+      tag: `seg_${segIdx}`,
+      registerSendCmdFile: options.registerSendCmdFile,
+      preserveAlpha: true,
+    });
+    if (dynSpec.isDynamic) {
+      activeSteps.push(`settb=1/${fps}`, 'setpts=N', `sendcmd=f='${dynSpec.cmdToken}'`);
       const rgbSteps = [];
-      appendRgbFilterSteps(rgbSteps, f, 1, 1);
+      if (dynSpec.varBC) {
+        rgbSteps.push(`lutrgb@dfbc_seg_${segIdx}=r='clip(val,0,255)':g='clip(val,0,255)':b='clip(val,0,255)'`);
+        if (!dynSpec.varS && Math.abs(dynSpec.s0 - 1) > 1e-6) {
+          appendRgbFilterSteps(rgbSteps, { brightness: 1, contrast: 1, saturate: dynSpec.s0 }, 1, 1);
+        }
+      } else {
+        appendRgbFilterSteps(rgbSteps, { brightness: dynSpec.b0, contrast: dynSpec.c0, saturate: dynSpec.varS ? 1 : dynSpec.s0 }, 1, 1);
+      }
+      if (dynSpec.varS) {
+        rgbSteps.push(
+          'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int',
+          'format=yuv444p',
+          `hue@dfs_seg_${segIdx}=s=${dynSpec.s0.toFixed(4)}`,
+          'scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int',
+          'format=rgb24',
+        );
+      }
       if (rgbSteps.length > 0) applyAlphaRgb(rgbSteps, 'flt');
-      if (f.blur > 0) activeSteps.push(`gblur=sigma=${f.blur}`);
+      if (dynSpec.varBlur && dynSpec.blurEnableExpr) {
+        activeSteps.push(`gblur@dfb_seg_${segIdx}=sigma=${Math.max(0, dynSpec.blur0).toFixed(3)}:steps=2:enable='${dynSpec.blurEnableExpr}'`);
+      } else if (!dynSpec.varBlur && dynSpec.blur0 > 0) {
+        activeSteps.push(`gblur=sigma=${dynSpec.blur0.toFixed(3)}:steps=2`);
+      }
+    } else if (dynSpec.staticFilters) {
+      const rgbSteps = [];
+      appendRgbFilterSteps(rgbSteps, dynSpec.staticFilters, 1, 1);
+      if (rgbSteps.length > 0) applyAlphaRgb(rgbSteps, 'flt');
+      if (dynSpec.staticFilters.blur > 0) activeSteps.push(`gblur=sigma=${dynSpec.staticFilters.blur}`);
     }
     if (!bg && opacity < 1) {
       activeSteps.push('format=yuva444p', `lut=a='clip(val*${opacity},0,255)'`);
@@ -1503,6 +1758,41 @@ export function buildClipFilterChain(seg, segIdx, fps, width, height, options = 
       );
       activeSteps = [`[${bgLabel}][${aLabel}]overlay=0:0:shortest=1:format=yuv420`];
       continue;
+    } else if (b.kind === 'film-grain') {
+      if (b.amount > 0.001) {
+        const lumaStr = Math.max(1, Math.min(45, Math.round(b.amount * 55)));
+        const chromaStr = b.warmth > 0.01 ? Math.max(1, Math.round(lumaStr * 0.35)) : 0;
+        activeSteps.push(`noise=c0s=${lumaStr}:c1s=${chromaStr}:c2s=${chromaStr}:allf=t+u`);
+      }
+      if (b.flicker > 0.005) {
+        activeSteps.push(`eq=brightness='${(b.flicker * 0.16).toFixed(4)}*sin(n*1.7+0.3)*cos(n*2.9)':eval=frame`);
+      }
+      continue;
+    } else if (b.kind === 'archival-vignette') {
+      if (b.amount > 0.001) {
+        const vgInLabel = `vgi_${segIdx}_${bi}`;
+        const vgOutLabel = `vgo_${segIdx}_${bi}`;
+        const vigInLabel = options.registerVignette
+          ? options.registerVignette({
+            width: frameW,
+            height: frameH,
+            amount: b.amount,
+            softness: b.softness,
+            roundness: b.roundness,
+            tintColor: b.tintColor,
+          })
+          : `[vig_in_${segIdx}_${bi}]`;
+        activeSteps.push(`settb=1/${fps}`, 'setpts=N', 'format=gbrp');
+        chainParts.push(
+          `${activeSteps.join(',')}[${vgInLabel}]`,
+          `${vigInLabel}fps=${fps},settb=1/${fps},setpts=N,trim=end_frame=${fadePre + seg.frames},format=gbrp[${vgOutLabel}]`,
+        );
+        activeSteps = [
+          `[${vgInLabel}][${vgOutLabel}]blend=all_mode=multiply:shortest=1`,
+          ...rgbOutSteps,
+        ];
+      }
+      continue;
     }
     const bCx = b.centerX * frameW;
     const bCy = b.centerY * frameH;
@@ -1631,10 +1921,46 @@ export function buildClipFilterChain(seg, segIdx, fps, width, height, options = 
   }
   if (crop) activeSteps.push(`crop=${cw}:${ch}:${cx}:${cy}`);
 
-  if (f || opacity < 1) {
+  const dynSpec = resolveDynamicFilterSpec({
+    dynamicFilters: seg.dynamicFilters,
+    staticFilters: f,
+    fps,
+    totalFrames: fadePre + seg.frames,
+    clipStartLocal: loc0 - fadePre,
+    tag: `seg_${segIdx}`,
+    registerSendCmdFile: options.registerSendCmdFile,
+    preserveAlpha: false,
+  });
+  if (dynSpec.isDynamic) {
+    activeSteps.push(`settb=1/${fps}`, 'setpts=N', `sendcmd=f='${dynSpec.cmdToken}'`);
+    const needRgbPass = dynSpec.varBC
+      || Math.abs(dynSpec.b0 - 1) > 1e-6
+      || Math.abs(dynSpec.c0 - 1) > 1e-6
+      || (!dynSpec.varS && Math.abs(dynSpec.s0 - 1) > 1e-6)
+      || opacity < 1;
+    if (needRgbPass) {
+      activeSteps.push(...rgbInSteps);
+      if (dynSpec.varBC) {
+        activeSteps.push(`lutrgb@dfbc_seg_${segIdx}=r='clip(val,0,255)':g='clip(val,0,255)':b='clip(val,0,255)'`);
+        if (!dynSpec.varS && Math.abs(dynSpec.s0 - 1) > 1e-6) {
+          appendRgbFilterSteps(activeSteps, { brightness: 1, contrast: 1, saturate: dynSpec.s0 }, 1, 1);
+        }
+      } else {
+        appendRgbFilterSteps(activeSteps, { brightness: dynSpec.b0, contrast: dynSpec.c0, saturate: dynSpec.varS ? 1 : dynSpec.s0 }, 1, 1);
+      }
+      if (opacity < 1) activeSteps.push(`lutrgb=r='val*${opacity}':g='val*${opacity}':b='val*${opacity}'`);
+      activeSteps.push(...rgbOutSteps);
+    }
+    if (dynSpec.varS) activeSteps.push(`hue@dfs_seg_${segIdx}=s=${dynSpec.s0.toFixed(4)}`);
+    if (dynSpec.varBlur && dynSpec.blurEnableExpr) {
+      activeSteps.push(`gblur@dfb_seg_${segIdx}=sigma=${Math.max(0, dynSpec.blur0).toFixed(3)}:steps=2:enable='${dynSpec.blurEnableExpr}'`);
+    } else if (!dynSpec.varBlur && dynSpec.blur0 > 0) {
+      activeSteps.push(`gblur=sigma=${dynSpec.blur0.toFixed(3)}:steps=2`);
+    }
+  } else if (dynSpec.staticFilters || opacity < 1) {
     activeSteps.push(...rgbInSteps);
-    appendRgbFilterSteps(activeSteps, f, 1, 1);
-    if (f && f.blur > 0) activeSteps.push(`gblur=sigma=${f.blur}`);
+    appendRgbFilterSteps(activeSteps, dynSpec.staticFilters, 1, 1);
+    if (dynSpec.staticFilters && dynSpec.staticFilters.blur > 0) activeSteps.push(`gblur=sigma=${dynSpec.staticFilters.blur}`);
     if (opacity < 1) activeSteps.push(`lutrgb=r='val*${opacity}':g='val*${opacity}':b='val*${opacity}'`);
     activeSteps.push(...rgbOutSteps);
   }
@@ -1839,6 +2165,7 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
   const estFrameH = effectiveFit === 'cover' ? height : Math.max(2, Math.round(sourceHeight * fgRatio));
   const resolvedRadius = Math.min(borderRadius, Math.max(0, Math.floor(Math.min(estFrameW, estFrameH) / 2)));
 
+  const bakeShadowInFilter = Boolean(ov.archivalCard || (ov.dropShadow && (hasRotation || hasDynamic)));
   const opacity = ov.transform?.opacity ?? 1;
   const hasIn = Boolean(vf?.fadeIn && vf.fadeIn.until > loc0 && vf.fadeIn.from < loc1);
   const hasOut = Boolean(vf?.fadeOut && vf.fadeOut.until > loc0 && vf.fadeOut.from < loc1);
@@ -1851,6 +2178,7 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
     || ov.clipMask
     || resolvedRadius > 0
     || hasRotation
+    || bakeShadowInFilter
     || hasIn
     || hasOut
     || (effectiveFit !== 'cover' && sizeDiffers),
@@ -1916,7 +2244,7 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
       frameH = estFrameH;
       activeSteps.push(`scale=${frameW}:${frameH}:flags=lanczos`);
       if (frameW !== width || frameH !== height) {
-        if (blurs.length > 0 || resolvedRadius > 0) needsTransparentPad = true;
+        if (blurs.length > 0 || resolvedRadius > 0 || bakeShadowInFilter) needsTransparentPad = true;
         else activeSteps.push('format=yuva444p', `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`);
       }
     }
@@ -2017,6 +2345,62 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
       }, `sm${bi}`);
       continue;
     }
+    if (b.kind === 'film-grain') {
+      if (b.amount > 0.001) {
+        const lumaStr = Math.max(1, Math.min(45, Math.round(b.amount * 55)));
+        const chromaStr = b.warmth > 0.01 ? Math.max(1, Math.round(lumaStr * 0.35)) : 0;
+        activeSteps.push(`noise=c0s=${lumaStr}:c1s=${chromaStr}:c2s=${chromaStr}:allf=t+u`);
+      }
+      if (b.flicker > 0.005) {
+        applyRgbWithPreservedAlpha([
+          'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int',
+          'format=yuv444p',
+          `eq=brightness='${(b.flicker * 0.16).toFixed(4)}*sin(n*1.7+0.3)*cos(n*2.9)':eval=frame`,
+          'scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int',
+          'format=rgb24',
+        ], `fg${bi}`);
+      }
+      continue;
+    }
+    if (b.kind === 'archival-vignette') {
+      if (b.amount > 0.001) {
+        const vigInLabel = options.registerVignette
+          ? options.registerVignette({
+            width: frameW,
+            height: frameH,
+            amount: b.amount,
+            softness: b.softness,
+            roundness: b.roundness,
+            tintColor: b.tintColor,
+          })
+          : `[ovvig_in_${labelKey}_${bi}]`;
+        const vgInLabel = `ovvgi_${labelKey}_${bi}`;
+        const vgOutLabel = `ovvgo_${labelKey}_${bi}`;
+        if (preserveAlpha) {
+          const vLabel = `ovvf_${labelKey}_${bi}`;
+          const vaLabel = `ovva_${labelKey}_${bi}`;
+          const vyLabel = `ovvy_${labelKey}_${bi}`;
+          const vaeLabel = `ovvae_${labelKey}_${bi}`;
+          activeSteps.push('format=yuva444p', `split=2[${vLabel}][${vaLabel}]`);
+          chainParts.push(
+            activeSteps.join(','),
+            `[${vLabel}]settb=1/${fps},setpts=N,format=gbrp[${vgInLabel}]`,
+            `${vigInLabel}fps=${fps},settb=1/${fps},setpts=N,trim=end_frame=${fadePre + ovFrames},format=gbrp[${vgOutLabel}]`,
+            `[${vgInLabel}][${vgOutLabel}]blend=all_mode=multiply:shortest=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p[${vyLabel}]`,
+            `[${vaLabel}]alphaextract[${vaeLabel}]`,
+          );
+          activeSteps = [`[${vyLabel}][${vaeLabel}]alphamerge=eof_action=repeat`, 'format=yuva444p'];
+        } else {
+          activeSteps.push(`settb=1/${fps}`, 'setpts=N', 'format=gbrp');
+          chainParts.push(
+            `${activeSteps.join(',')}[${vgInLabel}]`,
+            `${vigInLabel}fps=${fps},settb=1/${fps},setpts=N,trim=end_frame=${fadePre + ovFrames},format=gbrp[${vgOutLabel}]`,
+          );
+          activeSteps = [`[${vgInLabel}][${vgOutLabel}]blend=all_mode=multiply:shortest=1`, ...rgbOutSteps];
+        }
+      }
+      continue;
+    }
     const bCx = b.centerX * frameW;
     const bCy = b.centerY * frameH;
     const halfW = (b.widthRatio * frameW) / 2;
@@ -2094,6 +2478,80 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
       centeredFeather: true,
     }, 'br');
   }
+  if (ov.archivalCard) {
+    const cardRgbSteps = buildArchivalCardRgbSteps(ov.archivalCard.bw);
+    if (cardRgbSteps.length > 0) applyRgbWithPreservedAlpha(cardRgbSteps, 'arch');
+    if (ov.archivalCard.border === 'thin-paper') {
+      activeSteps.push('format=yuva444p', 'drawbox=x=0:y=0:w=iw:h=ih:color=0xf4ecda@0.85:t=2', 'format=yuva444p');
+    } else if (ov.archivalCard.border === 'dark-line') {
+      activeSteps.push('format=yuva444p', 'drawbox=x=0:y=0:w=iw:h=ih:color=0x1c1816@0.65:t=2', 'format=yuva444p');
+    }
+  }
+  if (bakeShadowInFilter) {
+    const cardW = ov.archivalCard ? Math.max(2, Math.round(frameW * 0.92) & ~1) : frameW;
+    const cardH = ov.archivalCard ? Math.max(2, Math.round(frameH * 0.92) & ~1) : frameH;
+    if (cardW !== frameW || cardH !== frameH) {
+      activeSteps.push('format=yuva444p', `scale=${cardW}:${cardH}:flags=bilinear`, 'format=yuva444p');
+    } else {
+      activeSteps.push('format=yuva444p');
+    }
+    const cardX = Math.round((width - cardW) / 2);
+    const cardY = Math.round((height - cardH) / 2);
+    const shSpecs = [];
+    if (ov.archivalCard) {
+      shSpecs.push({ blur: 40, offsetY: 17, opacity: 0.46 });
+    }
+    if (ov.dropShadow && ov.dropShadow.opacity > 0.005) {
+      shSpecs.push({
+        blur: ov.dropShadow.blur * (ov.archivalCard ? 0.92 : 1),
+        offsetY: ov.dropShadow.offsetY * (ov.archivalCard ? 0.92 : 1),
+        opacity: ov.dropShadow.opacity,
+      });
+    }
+    if (shSpecs.length > 0) {
+      const shFrames = Math.max(1, fadePre + ovFrames);
+      const shDur = (shFrames / fps).toFixed(6);
+      const cardFgLabel = `ovcardfg_${labelKey}`;
+      chainParts.push(`${activeSteps.join(',')}[${cardFgLabel}]`);
+      let compShadowLabel = null;
+      for (let si = 0; si < shSpecs.length; si++) {
+        const sh = shSpecs[si];
+        const shMaskIn = options.registerBlurMask
+          ? options.registerBlurMask({
+            shape: 'rectangle',
+            rw: width,
+            rh: height,
+            localCx: width / 2,
+            localCy: height / 2 + sh.offsetY,
+            halfW: cardW / 2,
+            halfH: cardH / 2,
+            feather: Math.max(1, sh.blur),
+            opacity: sh.opacity,
+          })
+          : `[ovshm_in_${labelKey}_${si}]`;
+        const shRgb = `ovcsrgb_${labelKey}_${si}`;
+        const shAlp = `ovcsalp_${labelKey}_${si}`;
+        const shOne = `ovcsone_${labelKey}_${si}`;
+        chainParts.push(
+          `color=c=black:s=${width}x${height}:r=${fps}:d=${shDur},format=yuva444p[${shRgb}]`,
+          `${shMaskIn}format=gray[${shAlp}]`,
+          `[${shRgb}][${shAlp}]alphamerge=eof_action=repeat[${shOne}]`,
+        );
+        if (!compShadowLabel) {
+          compShadowLabel = shOne;
+        } else {
+          const shComb = `ovcscomb_${labelKey}_${si}`;
+          chainParts.push(`[${compShadowLabel}][${shOne}]overlay=0:0:shortest=1:format=yuv444,format=yuva444p[${shComb}]`);
+          compShadowLabel = shComb;
+        }
+      }
+      activeSteps = [`[${compShadowLabel}][${cardFgLabel}]overlay=${cardX}:${cardY}:shortest=1:format=yuv444`, 'format=yuva444p'];
+      needsTransparentPad = false;
+    } else if (needsTransparentPad || cardW !== width || cardH !== height) {
+      activeSteps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`);
+      needsTransparentPad = false;
+    }
+  }
   if (needsTransparentPad) {
     activeSteps.push('format=yuva444p', `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`);
   }
@@ -2120,11 +2578,47 @@ function buildOverlayVideoFilterChain(ov, labelKey, fps, width, height, chunkFro
     }
   }
 
-  if (f) {
+  const ovDynSpec = resolveDynamicFilterSpec({
+    dynamicFilters: ov.dynamicFilters,
+    staticFilters: f,
+    fps,
+    totalFrames: fadePre + ovFrames,
+    clipStartLocal: loc0 - fadePre,
+    tag: `ov_${labelKey}`,
+    registerSendCmdFile: options.registerSendCmdFile,
+    preserveAlpha,
+  });
+  if (ovDynSpec.isDynamic) {
+    activeSteps.push(`settb=1/${fps}`, 'setpts=N', `sendcmd=f='${ovDynSpec.cmdToken}'`);
     const rgbSteps = [];
-    appendRgbFilterSteps(rgbSteps, f, 1, 1);
+    if (ovDynSpec.varBC) {
+      rgbSteps.push(`lutrgb@dfbc_ov_${labelKey}=r='clip(val,0,255)':g='clip(val,0,255)':b='clip(val,0,255)'`);
+      if (!ovDynSpec.varS && Math.abs(ovDynSpec.s0 - 1) > 1e-6) {
+        appendRgbFilterSteps(rgbSteps, { brightness: 1, contrast: 1, saturate: ovDynSpec.s0 }, 1, 1);
+      }
+    } else {
+      appendRgbFilterSteps(rgbSteps, { brightness: ovDynSpec.b0, contrast: ovDynSpec.c0, saturate: ovDynSpec.varS ? 1 : ovDynSpec.s0 }, 1, 1);
+    }
+    if (ovDynSpec.varS) {
+      rgbSteps.push(
+        'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int',
+        'format=yuv444p',
+        `hue@dfs_ov_${labelKey}=s=${ovDynSpec.s0.toFixed(4)}`,
+        'scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int',
+        'format=rgb24',
+      );
+    }
     if (rgbSteps.length > 0) applyRgbWithPreservedAlpha(rgbSteps, 'flt');
-    if (f.blur > 0) activeSteps.push(`gblur=sigma=${f.blur}`);
+    if (ovDynSpec.varBlur && ovDynSpec.blurEnableExpr) {
+      activeSteps.push(`gblur@dfb_ov_${labelKey}=sigma=${Math.max(0, ovDynSpec.blur0).toFixed(3)}:steps=2:enable='${ovDynSpec.blurEnableExpr}'`);
+    } else if (!ovDynSpec.varBlur && ovDynSpec.blur0 > 0) {
+      activeSteps.push(`gblur=sigma=${ovDynSpec.blur0.toFixed(3)}:steps=2`);
+    }
+  } else if (ovDynSpec.staticFilters) {
+    const rgbSteps = [];
+    appendRgbFilterSteps(rgbSteps, ovDynSpec.staticFilters, 1, 1);
+    if (rgbSteps.length > 0) applyRgbWithPreservedAlpha(rgbSteps, 'flt');
+    if (ovDynSpec.staticFilters.blur > 0) activeSteps.push(`gblur=sigma=${ovDynSpec.staticFilters.blur}`);
   }
 
   let overlayX = visX0;
@@ -2242,7 +2736,10 @@ const SPRITE_NAMED_BEZIER = {
   easeIn: [0.42, 0, 1, 1],
   easeOut: [0, 0, 0.58, 1],
   easeInOut: [0.42, 0, 0.58, 1],
+  cubicIn: [0.32, 0, 0.67, 0],
   cubicOut: [0.22, 1, 0.36, 1],
+  expoOut: [0.16, 1, 0.3, 1],
+  quartInOut: [0.76, 0, 0.24, 1],
   springOut: [0.34, 1.36, 0.64, 1],
 };
 
@@ -2642,17 +3139,36 @@ export async function encodeChunk({
     cache.set(key, task);
     return task;
   };
+  const ensureVignetteFile = (spec) => {
+    const cache = blurMaskCache ?? (encodeChunk._fallbackMaskCache ??= new Map());
+    const tint = Array.isArray(spec.tintColor)
+      ? spec.tintColor.map((v) => Number(v).toFixed(3)).join(',')
+      : '0.180,0.100,0.050';
+    const key = `vig_${spec.width}x${spec.height}_${Number(spec.amount ?? 0.52).toFixed(3)}_${Number(spec.softness ?? 0.55).toFixed(3)}_${Number(spec.roundness ?? 1.15).toFixed(3)}_${tint}`;
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const filePath = path.join(maskDir, `vig-${cache.size}.png`);
+    const task = (async () => {
+      await mkdir(maskDir, { recursive: true });
+      await writeFile(filePath, createArchivalVignettePng(spec));
+      return filePath;
+    })();
+    cache.set(key, task);
+    return task;
+  };
 
   const outFile = path.join(temporary, `chunk-${chunkIdx}.mp4`);
   const chunkMosaics = (plan.mosaics ?? []).filter((m) => m.endFrame > chunk.from && m.startFrame < chunk.to);
   const chunkOverlayVideos = (plan.overlayVideos ?? []).filter((ov) => ov.endFrame > chunk.from && ov.startFrame < chunk.to);
   const chunkOverlaySprites = (plan.overlaySprites ?? []).filter((sp) => sp.endFrame > chunk.from && sp.startFrame < chunk.to);
+  const chunkPostEffects = (plan.postEffects ?? []).filter((pe) => pe.to > chunk.from && pe.from < chunk.to);
   const isPureOpaquePlateChunk = (
     chunkSegs.every((s) => s.kind === 'black')
     && !hasAnyUnderlay
     && chunkMosaics.length === 0
     && chunkOverlayVideos.length === 0
     && chunkOverlaySprites.length === 0
+    && chunkPostEffects.length === 0
     && hasAnyOverlay
     && chunkSpans.every((s) => s.sampleFrame !== null && /\.(?:jpe?g)$/i.test(plateFiles.get(s.sampleFrame) ?? ''))
   );
@@ -2730,10 +3246,22 @@ export async function encodeChunk({
 
     const attachVideoSegment = async (videoSeg, labelKey) => {
       const pendingMasks = [];
+      const pendingVignettes = [];
+      const pendingSendCmds = [];
       const chain = buildClipFilterChain(videoSeg, labelKey, fps, width, height, {
         registerBlurMask: (spec) => {
           const token = `__CC_BLUR_MASK_${labelKey}_${pendingMasks.length}__`;
           pendingMasks.push({ token, spec });
+          return token;
+        },
+        registerVignette: (spec) => {
+          const token = `__CC_VIG_${labelKey}_${pendingVignettes.length}__`;
+          pendingVignettes.push({ token, spec });
+          return token;
+        },
+        registerSendCmdFile: (cmdText) => {
+          const token = `__CC_SENDCMD_${labelKey}_${pendingSendCmds.length}__`;
+          pendingSendCmds.push({ token, cmdText });
           return token;
         },
         resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
@@ -2749,6 +3277,18 @@ export async function encodeChunk({
           const maskIdx = inputIdx++;
           args.push('-i', maskPath);
           resolvedFilter = resolvedFilter.replace(maskEntry.token, `[${maskIdx}:v]`);
+        }
+        for (const vigEntry of pendingVignettes) {
+          const vigPath = await ensureVignetteFile(vigEntry.spec);
+          const vigIdx = inputIdx++;
+          args.push('-loop', '1', '-i', vigPath);
+          resolvedFilter = resolvedFilter.replace(vigEntry.token, `[${vigIdx}:v]`);
+        }
+        for (let sci = 0; sci < pendingSendCmds.length; sci++) {
+          const cmdEntry = pendingSendCmds[sci];
+          const cmdPath = path.join(temporary, `sendcmd-c${chunkIdx}-${labelKey}-${sci}.txt`);
+          await writeFile(cmdPath, cmdEntry.cmdText, 'utf8');
+          resolvedFilter = resolvedFilter.replace(cmdEntry.token, escapeFfmpegFilterPath(cmdPath));
         }
         filters.push(`[${videoInputIdx}:v]${resolvedFilter}`);
       } else {
@@ -2916,10 +3456,22 @@ export async function encodeChunk({
 
       const ov = layer.data;
       const pendingMasks = [];
+      const pendingVignettes = [];
+      const pendingSendCmds = [];
       const chain = buildOverlayVideoFilterChain(ov, `u${ui}`, fps, width, height, chunk.from, chunk.to, {
         registerBlurMask: (spec) => {
           const token = `__CC_OV_MASK_${ui}_${pendingMasks.length}__`;
           pendingMasks.push({ token, spec });
+          return token;
+        },
+        registerVignette: (spec) => {
+          const token = `__CC_OV_VIG_${ui}_${pendingVignettes.length}__`;
+          pendingVignettes.push({ token, spec });
+          return token;
+        },
+        registerSendCmdFile: (cmdText) => {
+          const token = `__CC_OV_SENDCMD_${ui}_${pendingSendCmds.length}__`;
+          pendingSendCmds.push({ token, cmdText });
           return token;
         },
         resolveLutPath: (relPath) => defaultResolveLutPath(relPath, plan.assetsDirectory),
@@ -2944,12 +3496,24 @@ export async function encodeChunk({
         args.push('-i', maskPath);
         resolvedFilter = resolvedFilter.replace(maskEntry.token, `[${maskIdx}:v]`);
       }
+      for (const vigEntry of pendingVignettes) {
+        const vigPath = await ensureVignetteFile(vigEntry.spec);
+        const vigIdx = inputIdx++;
+        args.push('-loop', '1', '-i', vigPath);
+        resolvedFilter = resolvedFilter.replace(vigEntry.token, `[${vigIdx}:v]`);
+      }
+      for (let sci = 0; sci < pendingSendCmds.length; sci++) {
+        const cmdEntry = pendingSendCmds[sci];
+        const cmdPath = path.join(temporary, `sendcmd-c${chunkIdx}-ov${ui}-${sci}.txt`);
+        await writeFile(cmdPath, cmdEntry.cmdText, 'utf8');
+        resolvedFilter = resolvedFilter.replace(cmdEntry.token, escapeFfmpegFilterPath(cmdPath));
+      }
       filters.push(`[${ovInputIdx}:v]${resolvedFilter}`);
       const ovPosX = chain.overlayXExpr ?? chain.overlayX;
       const ovPosY = chain.overlayYExpr ?? chain.overlayY;
       const enableStart = `${chain.localStart - 0.5}/${fps}`;
       const enableEnd = `${chain.localEnd + 0.5}/${fps}`;
-      if (ov.dropShadow && ov.dropShadow.opacity > 0.005 && chain.visW > 2 && chain.visH > 2 && !ov.transform?.rotation) {
+      if (ov.dropShadow && ov.dropShadow.opacity > 0.005 && chain.visW > 2 && chain.visH > 2 && !ov.archivalCard && !ov.dynamicTransform && !ov.transform?.rotation) {
         const pad = Math.max(4, Math.ceil(ov.dropShadow.blur * 2.5));
         const shW = chain.visW + pad * 2;
         const shH = chain.visH + pad * 2;
@@ -3050,6 +3614,43 @@ export async function encodeChunk({
         `${baseOutLabel}[ov]overlay=0:0:eof_action=repeat:format=yuv420[vout]`,
       );
       baseOutLabel = '[vout]';
+    }
+
+    for (let pi = 0; pi < chunkPostEffects.length; pi++) {
+      const pe = chunkPostEffects[pi];
+      const locStart = Math.max(0, pe.from - chunk.from);
+      const locEnd = Math.min(chunkFrames - 1, pe.to - 1 - chunk.from);
+      if (locEnd < locStart) continue;
+      if (pe.kind === 'archival-vignette' && pe.amount > 0.001) {
+        const vigPath = await ensureVignetteFile({
+          width,
+          height,
+          amount: pe.amount,
+          softness: pe.softness,
+          roundness: pe.roundness,
+          tintColor: pe.tintColor,
+        });
+        const vigIdx = inputIdx++;
+        args.push('-loop', '1', '-i', vigPath);
+        filters.push(
+          `[${vigIdx}:v]fps=${fps},settb=1/${fps},setpts=N,trim=end_frame=${chunkFrames},format=gbrp[postvig_${pi}]`,
+          `${baseOutLabel}settb=1/${fps},setpts=N,format=gbrp[postvgin_${pi}]`,
+          `[postvgin_${pi}][postvig_${pi}]blend=all_mode=multiply:shortest=1:enable='between(n,${locStart},${locEnd})',format=yuv420p[post_${pi}]`,
+        );
+        baseOutLabel = `[post_${pi}]`;
+      } else if (pe.kind === 'film-grain' && (pe.amount > 0.001 || pe.flicker > 0.005)) {
+        const fgSteps = [];
+        if (pe.amount > 0.001) {
+          const lumaStr = Math.max(1, Math.min(45, Math.round(pe.amount * 55)));
+          const chromaStr = pe.warmth > 0.01 ? Math.max(1, Math.round(lumaStr * 0.35)) : 0;
+          fgSteps.push(`noise=c0s=${lumaStr}:c1s=${chromaStr}:c2s=${chromaStr}:allf=t+u:enable='between(n,${locStart},${locEnd})'`);
+        }
+        if (pe.flicker > 0.005) {
+          fgSteps.push(`eq=brightness='${(pe.flicker * 0.16).toFixed(4)}*sin(n*1.7+0.3)*cos(n*2.9)':eval=frame:enable='between(n,${locStart},${locEnd})'`);
+        }
+        filters.push(`${baseOutLabel}${fgSteps.join(',')}[post_${pi}]`);
+        baseOutLabel = `[post_${pi}]`;
+      }
     }
 
     if (outputWidth !== width || outputHeight !== height) {
@@ -3478,13 +4079,13 @@ function hybridVideoSourceSupported(metadata, plan, segments, { allowAlpha = fal
 export async function inspectOverlayHybridExport(options, { run = directCutCommand, probe, onDecline } = {}) {
   const { signal, uploadsDirectory, assetsDirectory, ffmpegExecutable, ffprobeExecutable, allowCompatSpans = false } = options;
   signal?.throwIfAborted();
-  const decline = (reason) => { onDecline?.(reason); return null; };
+  const decline = (reason, declinedPlan = null) => { onDecline?.(reason, declinedPlan); return null; };
   if (process.env.CC_DIRECT_CUT_EXPORT === '0') return decline('disabled');
   const allowImageSprites = options.allowImageSprites ?? (typeof options.renderSpritePlates === 'function');
   const plan = planOverlayHybridExport({ ...options, allowCompatSpans, allowImageSprites });
   if (!plan.eligible) {
     console.info(`[render] overlay hybrid declined: ${plan.reason}`);
-    return decline(plan.reason);
+    return decline(plan.reason, plan);
   }
   if (!ffmpegExecutable || !ffprobeExecutable) {
     console.info('[render] overlay hybrid declined: full-media-binaries');
@@ -3494,6 +4095,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
   const probeSourceSet = async () => {
     const sources = new Map();
     const extraCompat = [];
+    const badAudioSrcs = new Set();
     const baseVideoLeafSegs = [];
     for (const s of plan.baseSegments) {
       if (s.kind === 'video') baseVideoLeafSegs.push(s);
@@ -3532,6 +4134,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
         for (const s of videoSegs) extraCompat.push({ from: s.timelineFrame, to: s.timelineFrame + s.frames, compatAudio: audioBad, reason });
         for (const s of ovSegs) extraCompat.push({ from: s.startFrame, to: s.endFrame, compatAudio: audioBad, reason });
         if (audioBad) {
+          badAudioSrcs.add(src);
           for (const s of audioSegs) extraCompat.push({ from: s.timelineStartFrame, to: s.timelineStartFrame + s.frames, compatAudio: true, reason });
         }
       };
@@ -3605,7 +4208,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
         ...(gifTiming ? { gifTiming } : {}),
       });
     }
-    return { sources, extraCompat };
+    return { sources, extraCompat, badAudioSrcs };
   };
 
   const firstPass = await probeSourceSet();
@@ -3617,7 +4220,7 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
     const rebuilt = plan._rebuildForExtraCompat(firstPass.extraCompat);
     if (!rebuilt.eligible) {
       console.info(`[render] overlay hybrid declined: ${rebuilt.reason}`);
-      return decline(rebuilt.reason);
+      return decline(rebuilt.reason, rebuilt);
     }
     plan.compatSpans = rebuilt.compatSpans;
     plan.fastSpans = rebuilt.fastSpans;
@@ -3627,11 +4230,20 @@ export async function inspectOverlayHybridExport(options, { run = directCutComma
     plan.overlayVideos = rebuilt.overlayVideos ?? [];
     plan.overlaySprites = rebuilt.overlaySprites ?? [];
     plan.mosaics = rebuilt.mosaics ?? [];
+    plan.postEffects = rebuilt.postEffects ?? [];
+    if (firstPass.badAudioSrcs.size > 0) {
+      plan.audioSegments = plan.audioSegments.filter((seg) => !firstPass.badAudioSrcs.has(seg.src));
+    }
     plan.hybridMode = plan.compatSpans.length > 0 ? 'segmented-hybrid' : 'overlay-plates';
     const secondPass = await probeSourceSet();
     if (secondPass.declineReason) {
       console.info(`[render] overlay hybrid declined: ${secondPass.declineReason}`);
       return decline(secondPass.declineReason);
+    }
+    if (secondPass.extraCompat.length > 0) {
+      const reason = secondPass.extraCompat[0]?.reason ?? 'source-metadata';
+      console.info(`[render] overlay hybrid declined: ${reason}`);
+      return decline(reason);
     }
     return { plan, sources: secondPass.sources };
   }

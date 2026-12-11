@@ -6,6 +6,7 @@ import { setPreviewSourceMode } from '../../media/qualityPolicy';
 setPreviewSourceMode('original');
 let html = renderToStaticMarkup(<PreviewSourceToggle />);
 assert.match(html, /aria-label="预览画质"/);
+assert.match(html, /data-cc-shortcut-passthrough="shuttle"/);
 assert.match(html, /画质：原片/);
 assert.match(html, /<option value="original" selected=""/);
 setPreviewSourceMode('proxy');

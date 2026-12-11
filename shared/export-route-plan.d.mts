@@ -56,6 +56,7 @@ export interface OverlayHybridPlanResult {
   baseSegments?: unknown[];
   overlayVideos?: unknown[];
   mosaics?: unknown[];
+  postEffects?: unknown[];
   visualTrackIds?: string[];
   audioSegments?: unknown[];
   hasCaptions?: boolean;
@@ -67,6 +68,10 @@ export interface OverlayHybridPlanResult {
   _rebuildForExtraCompat?: (extraRawCompatSpans: readonly unknown[]) => OverlayHybridPlanResult;
 }
 
+export const STATIC_OVERLAY_EFFECT_IDS: ReadonlySet<string>;
+export const POST_SEQUENCE_EFFECT_IDS: ReadonlySet<string>;
+export function hasTimeVaryingEffects(effects: unknown): boolean;
+export function evalKeyframeCurveAt(pts: readonly unknown[] | undefined, fallback: number, frame: number): number;
 export function collectActiveCameraControllers(state: unknown, item: unknown): unknown[];
 
 export function planOverlayHybridExport(options?: {

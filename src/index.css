@@ -90,6 +90,12 @@ body { user-select: none; font-family: var(--cc-ui-font); -webkit-font-smoothing
   outline-offset: 1px;
 }
 
+/* Programmatic shortcut-routing panel containers (tabIndex=-1) are not interactive controls and must never paint a focus ring around an entire pane. */
+[data-cc-shortcut-surface][tabindex="-1"]:focus,
+[data-cc-shortcut-surface][tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 /* Motion effect degradation (a11y hard requirement): UI transition/animation is approximately instantaneous; Remotion synthesis and JS frame driver are not affected */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -2588,6 +2594,22 @@ html[data-cc-tooltip-host="ready"] .cc-tip::after { display:none !important; }
   box-shadow:0 1px 4px rgba(var(--cc-shadow-rgb), 0.45);
 }
 .cc-capedit-edge:hover::after { transform:scale(1.15); }
+.cc-capedit-corner {
+  position:absolute; width:14px; height:14px;
+  display:flex; align-items:center; justify-content:center;
+  pointer-events:auto; touch-action:none; z-index:2;
+}
+.cc-capedit-corner.nw { top:-7px; left:-7px; cursor:nwse-resize; }
+.cc-capedit-corner.ne { top:-7px; right:-7px; cursor:nesw-resize; }
+.cc-capedit-corner.sw { bottom:-7px; left:-7px; cursor:nesw-resize; }
+.cc-capedit-corner.se { bottom:-7px; right:-7px; cursor:nwse-resize; }
+.cc-capedit-corner::after {
+  content:""; width:8px; height:8px; border-radius:2px;
+  background:var(--cc-panel); border:1.5px solid var(--cc-accent);
+  box-shadow:0 1px 4px rgba(var(--cc-shadow-rgb), 0.45);
+  transition:transform .1s;
+}
+.cc-capedit-corner:hover::after { transform:scale(1.2); }
 .cc-capedit-bar {
   position:absolute; bottom:calc(100% + 12px); left:50%; transform:translateX(-50%);
   /* The toolbar is hung in the caption block and must be explicitly returned to the application UI font - otherwise it will inherit the font/font weight of the caption preset (such as white on black background 700) and make all members bold */

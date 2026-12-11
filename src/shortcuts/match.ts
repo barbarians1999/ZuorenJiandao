@@ -150,6 +150,31 @@ export function parseBindingAlts(keys: string): ParsedChord[] {
     .filter((c): c is ParsedChord => !!c);
 }
 
+const SHUTTLE_PASSTHROUGH_ACTIONS = new Set([
+  'shuttle-back',
+  'shuttle-fwd',
+  'shuttle-pause',
+  'shuttle-jog-back',
+  'shuttle-jog-fwd',
+]);
+
+export function isClosedShuttlePassthroughSelect(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as {
+    tagName?: string;
+    getAttribute?: (name: string) => string | null;
+    matches?: (selector: string) => boolean;
+  };
+  if (el.tagName !== 'SELECT') return false;
+  if (el.getAttribute?.('data-cc-shortcut-passthrough') !== 'shuttle') return false;
+  try {
+    if (el.matches?.(':open')) return false;
+  } catch {
+    // Ignore unsupported :open pseudo-class checks in older/non-DOM environments.
+  }
+  return true;
+}
+
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== 'object') return false;
   const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (s: string) => unknown };
@@ -201,6 +226,7 @@ export function matchShortcut(
   if (['shift', 'control', 'alt', 'meta'].includes(key)) return null;
 
   const typing = isTypingTarget(e.target);
+  const allowShuttlePassthrough = typing && isClosedShuttlePassthroughSelect(e.target);
   const isMac = ctx.isMac ?? isMacPlatform();
 
   type Cand = { id: string; score: number };
@@ -208,7 +234,9 @@ export function matchShortcut(
 
   for (const action of catalog) {
     if (action.id === 'copy' && ctx.hasTextSelection) continue;
-    if ((action.disabledWhenTyping !== false) && typing) continue;
+    if ((action.disabledWhenTyping !== false) && typing && !(allowShuttlePassthrough && SHUTTLE_PASSTHROUGH_ACTIONS.has(action.id))) {
+      continue;
+    }
     const alts = parseBindingAlts(action.keys);
     for (const chord of alts) {
       if (chord.key !== key && ARROW[key] !== chord.key && (!codeFallback || chord.key !== codeFallback)) {

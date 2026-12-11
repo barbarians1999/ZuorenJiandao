@@ -767,6 +767,11 @@
   box-shadow: 0 6px 20px rgba(var(--cc-shadow-rgb), 0.26);
 }
 
+.cc-editor-shell .cc-preview-panel:focus,
+.cc-editor-shell .cc-preview-panel:focus-visible {
+  outline: none;
+}
+
 .cc-editor-shell .cc-preview-header {
   height: 30px !important;
   min-height: 30px !important;
@@ -1776,6 +1781,7 @@ body > div > .cc-modal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-inline-size: 28px;
   min-block-size: 28px;
   padding: 0 6px;
@@ -1795,6 +1801,9 @@ body > div > .cc-modal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
   gap: 6px;
 }
 
@@ -1833,7 +1842,8 @@ body > div > .cc-modal {
 
 .cc-editor-shell .cc-preview-quality-select {
   min-block-size: 26px;
-  padding: 0 10px;
+  max-width: 100%;
+  padding: 0 8px;
   border: 1px solid var(--cc-border);
   border-radius: 999px;
   background: var(--cc-panel-alt);
@@ -2157,6 +2167,8 @@ body > div > .cc-modal {
 
 /* --- Preview Monitor Bar (timecode, scrubbar with synced markers + in/out zone, shuttle & still capture) --- */
 .cc-editor-shell .cc-preview-monitor-bar {
+  container-type: inline-size;
+  container-name: preview-bar;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2168,8 +2180,33 @@ body > div > .cc-modal {
 }
 
 .cc-editor-shell .cc-preview-monitor-bar .cc-preview-transport {
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   padding: 2px 0 2px !important;
   border-top: 0;
+}
+
+@container preview-bar (max-width: 580px) {
+  .cc-editor-shell .cc-preview-monitor-bar .cc-preview-transport {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .cc-editor-shell .cc-preview-monitor-bar .cc-preview-quality-select {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 7px;
+  }
+}
+
+@container preview-bar (max-width: 460px) {
+  .cc-editor-shell .cc-preview-monitor-bar .cc-preview-transport {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 8px;
+  }
 }
 
 .cc-editor-shell .cc-preview-timecode-row {

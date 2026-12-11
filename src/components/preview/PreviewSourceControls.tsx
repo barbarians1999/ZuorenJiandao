@@ -22,16 +22,43 @@ function displayClipName(src: string, sourceNames?: ReadonlyMap<string, string>)
   }
 }
 
+function releasePreviewSelectFocus(select: HTMLSelectElement): void {
+  select.blur();
+  select.closest<HTMLElement>('[data-cc-shortcut-surface="preview"]')?.focus({ preventScroll: true });
+}
+
 export function PreviewSourceToggle() {
   const t = useT();
   const mode = useSyncExternalStore(subscribeQualityMode, getPreviewSourceMode, getPreviewSourceMode);
   return (
     <select
       className="cc-branded-select cc-preview-quality-select"
+      data-cc-shortcut-passthrough="shuttle"
       aria-label={t('预览画质')}
       title={t('预览画质（仅影响编辑播放，不影响导出）')}
       value={mode}
-      onChange={(event) => setPreviewSourceMode(event.target.value as PreviewSourceMode)}
+      onChange={(event) => {
+        setPreviewSourceMode(event.target.value as PreviewSourceMode);
+        releasePreviewSelectFocus(event.currentTarget);
+      }}
+      onClick={(event) => {
+        const select = event.currentTarget;
+        requestAnimationFrame(() => {
+          if (document.activeElement !== select) return;
+          let isOpen = true;
+          try {
+            isOpen = select.matches(':open');
+          } catch {
+            isOpen = true;
+          }
+          if (!isOpen) releasePreviewSelectFocus(select);
+        });
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          releasePreviewSelectFocus(event.currentTarget);
+        }
+      }}
     >
       <option value="proxy">{t('画质：流畅（智能）')}</option>
       <option value="original">{t('画质：原片')}</option>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { shortcutAllowedForSurface } from './shortcutScope';
-import { normalizeKey } from './match';
+import { isClosedShuttlePassthroughSelect, matchShortcut, normalizeKey } from './match';
+import { SHORTCUT_CATALOG } from './catalog';
 import { isShortcutBlockedByModalOrMenu } from './useShortcutDispatcher';
 import { resolveMacNativeEditAction } from '../hooks/useMacNativeEditFallback';
 import { resolveUiScaleShortcut } from '../hooks/useUiScaleShortcuts';
@@ -93,5 +94,54 @@ assert.equal(resolveUiScaleShortcut({ key: '–', code: 'Minus', metaKey: true, 
 assert.equal(resolveUiScaleShortcut({ key: '0', code: 'Digit0', metaKey: true, ctrlKey: false, altKey: false, defaultPrevented: false }, { inEditor: true, isMac: true }), 'reset');
 assert.equal(resolveUiScaleShortcut({ key: '=', code: 'Equal', metaKey: true, ctrlKey: false, altKey: false, defaultPrevented: false }, { inEditor: false, isMac: true }), 0.05);
 assert.equal(resolveUiScaleShortcut({ key: '-', code: 'Minus', metaKey: false, ctrlKey: true, altKey: false, defaultPrevented: false }, { inEditor: false, isMac: false }), -0.05);
+
+const makeSelectTarget = (opts: { passthrough?: boolean; open?: boolean } = {}) => ({
+  tagName: 'SELECT',
+  isContentEditable: false,
+  getAttribute: (name: string) => (opts.passthrough && name === 'data-cc-shortcut-passthrough' ? 'shuttle' : null),
+  matches: (selector: string) => selector === ':open' && Boolean(opts.open),
+  closest: () => null,
+}) as unknown as EventTarget;
+
+const makeShortcutKey = (key: string, target: EventTarget) => ({
+  key,
+  code: key === ' ' ? 'Space' : key.startsWith('Arrow') ? key : `Key${key.toUpperCase()}`,
+  shiftKey: false,
+  altKey: false,
+  metaKey: false,
+  ctrlKey: false,
+  repeat: false,
+  target,
+}) as unknown as KeyboardEvent;
+
+const closedPassthroughSelect = makeSelectTarget({ passthrough: true, open: false });
+const openPassthroughSelect = makeSelectTarget({ passthrough: true, open: true });
+const plainSelect = makeSelectTarget({ passthrough: false, open: false });
+
+assert.equal(isClosedShuttlePassthroughSelect(closedPassthroughSelect), true);
+assert.equal(isClosedShuttlePassthroughSelect(openPassthroughSelect), false);
+assert.equal(isClosedShuttlePassthroughSelect(plainSelect), false);
+
+assert.equal(matchShortcut(makeShortcutKey('j', closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), 'shuttle-back');
+assert.equal(matchShortcut(makeShortcutKey('k', closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), 'shuttle-pause');
+assert.equal(matchShortcut(makeShortcutKey('l', closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), 'shuttle-fwd');
+assert.equal(matchShortcut(makeShortcutKey('j', closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(['k']), isMac: false }), 'shuttle-jog-back');
+assert.equal(matchShortcut(makeShortcutKey('l', closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(['k']), isMac: false }), 'shuttle-jog-fwd');
+
+assert.equal(matchShortcut(makeShortcutKey('j', openPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+assert.equal(matchShortcut(makeShortcutKey('k', openPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+assert.equal(matchShortcut(makeShortcutKey('l', openPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+
+assert.equal(matchShortcut(makeShortcutKey('j', plainSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+assert.equal(matchShortcut(makeShortcutKey('k', plainSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+assert.equal(matchShortcut(makeShortcutKey('l', plainSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }), null);
+
+for (const blockedKey of [' ', 'ArrowLeft', 'ArrowRight', 'Delete']) {
+  assert.equal(
+    matchShortcut(makeShortcutKey(blockedKey, closedPassthroughSelect), SHORTCUT_CATALOG, { held: new Set(), isMac: false }),
+    null,
+    `closed passthrough select must keep ${blockedKey} blocked`,
+  );
+}
 
 console.log('shortcutScope.verify: surface routing OK');

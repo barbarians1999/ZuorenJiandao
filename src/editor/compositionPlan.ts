@@ -26,6 +26,7 @@ export function previewLayerWindow(
   radius: number,
   neighborsPerDirection = 2,
   beforeRadius = radius,
+  beforeNeighbors = neighborsPerDirection,
 ): Set<string> {
   const active = new Set<string>();
   const before = [];
@@ -37,8 +38,8 @@ export function previewLayerWindow(
   }
   before.sort((a, b) => b.to - a.to);
   after.sort((a, b) => a.from - b.from);
-  for (const range of before.slice(0, neighborsPerDirection)) active.add(range.key);
-  for (const range of after.slice(0, neighborsPerDirection)) active.add(range.key);
+  for (const range of before.slice(0, Math.max(0, beforeNeighbors))) active.add(range.key);
+  for (const range of after.slice(0, Math.max(0, neighborsPerDirection))) active.add(range.key);
   return active;
 }
 
@@ -49,10 +50,11 @@ export function previewTrackLayerWindow(
   radius: number,
   neighborsPerDirection = 2,
   beforeRadius = radius,
+  beforeNeighbors = neighborsPerDirection,
 ): Set<string> {
   const active = new Set<string>();
   for (const trackRanges of rangesByTrack.values()) {
-    for (const key of previewLayerWindow(trackRanges, frame, radius, neighborsPerDirection, beforeRadius)) {
+    for (const key of previewLayerWindow(trackRanges, frame, radius, neighborsPerDirection, beforeRadius, beforeNeighbors)) {
       active.add(key);
     }
   }

@@ -6,6 +6,32 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.3] - 2026-12-11
+
+### 导出稳定性止损修复与兼容兜底完善
+- **3 处静默丢效果防线（`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`、`src/export/exportPreflight.verify.ts`）**：
+  - 为全屏遮挡剔除补齐 2.5D 透视倾斜（`rotateX`/`rotateY`/`skewX`/`skewY`）保护，避免 2.5D 卡片误把底层当作完全不透明遮挡掉；
+  - 图层阴影/外描边、`posterizeFps` 低帧率版画定格、滤镜关键帧与嵌套子序列外壳滤镜不再被静态快导或中性外壳拆分规则吞掉；
+  - 修正胶片颗粒与暗角叠加滤镜顺序及 BT.709 色彩矩阵参数，避免亮色暖纸与叠加暗角产生色偏。
+- **2 处显卡异常软件兜底与混合通道修复（`remotion/render.mjs`、`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`、`remotion/overlay-hybrid.verify.mjs`）**：
+  - 为 `renderClip` 与 `renderTimelineStills` 补充显卡渲染失败自动退回软件渲染（`swangle`）兜底与半截残片清理；
+  - 修复短 `.wav` 音效触发局部兼容回退时 `eligible` 标记缺失与混音清单未剔除失效短音轨导致的崩溃，并修复兼容段精渲误向不支持 AMD AMF 的内置组件传参问题。
+- **导出界面显卡加速文案如实对齐（`src/export/ExportDialogMain.tsx`、`src/export/ExportDialogTabs.tsx`）**：
+  - 准确区分「最后阶段硬件压片编码」与「逐帧画面渲染」，不再误报显卡全链路加速。
+- **预览回放、字幕、字体与交互细节打磨（`server/preview-proxy-manager.ts`、`src/agent/useExternalAgentBridge.ts`、`src/captions/CaptionPreviewEditor.tsx`、`src/fonts/FontPicker.tsx`、`src/shortcuts/useShortcutDispatcher.ts`）**：
+  - 汇总 `v0.7.1` 以来的交互稳定性改进：视频播放失败时支持自动回退代理播放、外部桥接取消监听改为按需连接以避免长期占用浏览器并发连接池、画布内联字幕编辑框几何更紧凑贴合、字体选择器与预览样本一致性提升，以及收起的穿梭倍速下拉框直接透传回放快捷键。
+
+## [0.7.2] - 2026-12-09
+
+### 极速混合导出覆盖率与预检诊断升级
+- **带胶片质感特效的嵌套子序列原生拆平导出（`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`）**：
+  - 支持在安全无遮挡条件下拆平挂载 `builtin:fx-film-grain`（16mm 胶片颗粒）与 `builtin:fx-archival-vignette`（档案胶片暗角）的章节子序列，将全屏胶片氛围层下沉至原生 FFmpeg 后处理合成（`noise` + `eq` 微闪 + `gbrp` 正片叠底暗角），消除整片退回逐帧慢渲的问题。
+- **视频滤镜关键帧、档案照片卡片与常规 2D 虚拟镜头加速（`shared/export-route-plan.mjs`、`remotion/overlay-hybrid.mjs`）**：
+  - 新增 `blur`、`brightness`、`contrast`、`saturate` 关键帧的 FFmpeg `sendcmd` 逐帧参数调度，呼吸对焦与明暗过渡无需退回浏览器慢渲；
+  - 支持 `archivalCard`（黑白反差怀旧调色、纸边描边、0.92 倾斜缩放与柔和投影）及带旋转/位移动画的 `dropShadow` 原生高速合成；
+  - 支持覆盖整段且无冲突的 2D 虚拟镜头（`cameraRig`，含 `expoOut`/`cubicIn`/`quartInOut` 缓动）自动合入原生透视缩放变换；
+  - 静态纸墨/网点/暗角叠加层不再按逐帧动画重绘贴图；完整保留被拒绝工程的精细渲染区间明细并补齐 `virtual-camera`、`blend-mode`、`transform-3d`、`filter:*` 等中文预检提示（`remotion/render.mjs`、`src/export/exportDiagnostics.ts`）。
+
 ## [0.7.1] - 2026-12-09
 
 ### v0.7 动效、视觉质感与视听混合能力全面升级

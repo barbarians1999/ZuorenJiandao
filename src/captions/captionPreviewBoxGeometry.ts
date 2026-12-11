@@ -119,3 +119,45 @@ export function computeTightTextareaMetrics(params: {
     rows: Math.max(1, wrappedRows),
   };
 }
+
+/**
+ * Compute updated caption `fontSize` ratio when dragging a corner handle of the
+ * caption selection frame outward or inward relative to the caption box center.
+ */
+export function computeCaptionCornerResizeFontSize(params: {
+  baseFontSize: number;
+  centerX: number;
+  centerY: number;
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  cornerX: -1 | 1;
+  cornerY: -1 | 1;
+  minFontSize?: number;
+  maxFontSize?: number;
+}): number {
+  const {
+    baseFontSize,
+    centerX,
+    centerY,
+    startX,
+    startY,
+    clientX,
+    clientY,
+    cornerX,
+    cornerY,
+    minFontSize = 0.02,
+    maxFontSize = 0.14,
+  } = params;
+  const vx = startX - centerX;
+  const vy = startY - centerY;
+  const rawDist = Math.hypot(vx, vy);
+  const ux = rawDist >= 1 ? vx / rawDist : cornerX / Math.SQRT2;
+  const uy = rawDist >= 1 ? vy / rawDist : cornerY / Math.SQRT2;
+  const startDist = Math.max(24, rawDist);
+  const deltaOut = (clientX - startX) * ux + (clientY - startY) * uy;
+  const ratio = Math.max(0.2, (startDist + deltaOut) / startDist);
+  const safeBase = Number.isFinite(baseFontSize) && baseFontSize > 0 ? baseFontSize : 0.04;
+  return Math.min(maxFontSize, Math.max(minFontSize, Math.round(safeBase * ratio * 10000) / 10000));
+}

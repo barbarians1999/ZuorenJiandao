@@ -88,10 +88,10 @@ function VideoSettings({ video, busy, qualityMode, setQualityMode }: VideoSettin
           </Row>
           <p className="cc-export-footnote">
             {video.accelMode === 'fast'
-              ? t('火力全开模式：拉高显卡并行路数并加速画图，适合尽快出片。')
+              ? t('火力全开模式：提高并行路数与渲染并发，优先调用硬件加速，适合尽快出片。')
               : video.accelMode === 'compat'
                 ? t('兼容兜底模式：改用 CPU 稳妥画图、解码与压片，适合显卡驱动报错时使用。')
-                : t('默认推荐：显卡稳定参与画图、硬解与压片（约 50% 占用），出错片段自动单段切回 CPU 不丢进度。')}
+                : t('默认推荐：优先启用可用硬件加速（约 50% 占用），无可用硬件或出错片段自动切回 CPU 兜底。')}
           </p>
         </>
       )}

@@ -44,6 +44,7 @@ export type { ExternalCall } from './externalBridgePayload';
 interface ExternalCallRuntime {
   execute: ExternalBridgeRuntime['execute'];
   binding?: ExternalBridgeRuntime['binding'];
+  hasActiveSession?: () => boolean;
   discardOwnerSessions?: (sessionIds: string[]) => Promise<void>;
   forceDiscardAllActiveSessions?: () => Promise<number>;
 }
@@ -159,6 +160,7 @@ async function pollEditor(
   cancellations: ExternalCallCancellationRegistry,
   ownership: BrowserProjectOwnership,
   signal: AbortSignal,
+  onCallActivity?: { start(): void; end(): void },
 ): Promise<void> {
   while (!signal.aborted) {
     const cachedBaseRevision = browserProjectOwnership(projectId, runtime.getEditorInstanceId())?.baseRevision;
@@ -181,20 +183,26 @@ async function pollEditor(
       }
       throw new EditorBridgeRequestError('poll', response.status);
     }
-    await executeExternalCall(
-      parseExternalCall(await response.json()),
-      runtime,
-      signal,
-      cancellations,
-      (id, outcome, value, resultSignal, baseRevision) => sendEditorBridgeResult(
-        id,
-        outcome,
-        value,
-        resultSignal,
-        ownership.registrationCapability,
-        baseRevision,
-      ),
-    );
+    const call = parseExternalCall(await response.json());
+    onCallActivity?.start();
+    try {
+      await executeExternalCall(
+        call,
+        runtime,
+        signal,
+        cancellations,
+        (id, outcome, value, resultSignal, baseRevision) => sendEditorBridgeResult(
+          id,
+          outcome,
+          value,
+          resultSignal,
+          ownership.registrationCapability,
+          baseRevision,
+        ),
+      );
+    } finally {
+      onCallActivity?.end();
+    }
     const updatedRevision = (
       browserProjectOwnership(projectId, runtime.getEditorInstanceId())?.baseRevision
       ?? runtime.binding().baseRevision
@@ -213,6 +221,7 @@ async function pollCancellations(
   cancellations: ExternalCallCancellationRegistry,
   registrationCapability: string,
   signal: AbortSignal,
+  onAfterSessionMutation?: () => void,
 ): Promise<void> {
   const query = new URLSearchParams({ projectId, editorId: editorInstanceId });
   while (!signal.aborted) {
@@ -220,15 +229,20 @@ async function pollCancellations(
       headers: editorBridgeHeaders(false, registrationCapability),
       signal,
     });
-    if (response.status === 204) continue;
+    if (response.status === 204) {
+      onAfterSessionMutation?.();
+      continue;
+    }
     if (!response.ok) throw new EditorBridgeRequestError('cancellation poll', response.status);
     const cancellation = parseCancellation(await response.json());
     if (cancellation.id === '__force_release_sessions__') {
       await runtime.forceDiscardAllActiveSessions?.();
+      onAfterSessionMutation?.();
       continue;
     }
     if (cancellation.ownerGone?.length) {
       await runtime.discardOwnerSessions?.(cancellation.ownerGone);
+      onAfterSessionMutation?.();
       continue;
     }
     cancellations.cancel(cancellation.id, cancellation.message);
@@ -244,17 +258,83 @@ async function pollRegisteredBridge(
   ownership: BrowserProjectOwnership,
   signal: AbortSignal,
 ): Promise<void> {
-  await Promise.all([
-    pollEditor(projectId, runtime, cancellations, ownership, signal),
-    pollCancellations(
+  // Keep /api/external-agent/cancellation on-demand so idle manual editing & video
+  // playback do not permanently pin a second HTTP/1.1 connection out of Chromium's
+  // 6-socket per-origin pool.
+  let inFlightCalls = 0;
+  const cancelPoll: {
+    controller: AbortController | null;
+    promise: Promise<void> | null;
+    error: unknown;
+  } = {
+    controller: null,
+    promise: null,
+    error: null,
+  };
+  const pollController = new AbortController();
+  const forwardAbort = () => {
+    pollController.abort(signal.reason);
+    cancelPoll.controller?.abort(signal.reason);
+  };
+  if (signal.aborted) forwardAbort();
+  else signal.addEventListener('abort', forwardAbort, { once: true });
+
+  const stopCancellationPollingIfIdle = () => {
+    if (inFlightCalls > 0 || runtime.hasActiveSession()) return;
+    const active = cancelPoll.controller;
+    cancelPoll.controller = null;
+    active?.abort();
+  };
+
+  const ensureCancellationPolling = () => {
+    if (pollController.signal.aborted || cancelPoll.controller) return;
+    const ctrl = new AbortController();
+    cancelPoll.controller = ctrl;
+    cancelPoll.promise = pollCancellations(
       projectId,
       editorInstanceId,
       runtime,
       cancellations,
       ownership.registrationCapability,
-      signal,
-    ),
-  ]);
+      ctrl.signal,
+      stopCancellationPollingIfIdle,
+    ).catch((error) => {
+      if (ctrl.signal.aborted && !pollController.signal.aborted) return;
+      if (cancelPoll.error === null) cancelPoll.error = error;
+      pollController.abort(error);
+    }).finally(() => {
+      if (cancelPoll.controller === ctrl) cancelPoll.controller = null;
+    });
+  };
+
+  if (runtime.hasActiveSession()) ensureCancellationPolling();
+
+  try {
+    await pollEditor(
+      projectId,
+      runtime,
+      cancellations,
+      ownership,
+      pollController.signal,
+      {
+        start: () => {
+          inFlightCalls += 1;
+          ensureCancellationPolling();
+        },
+        end: () => {
+          inFlightCalls = Math.max(0, inFlightCalls - 1);
+          stopCancellationPollingIfIdle();
+        },
+      },
+    );
+  } finally {
+    signal.removeEventListener('abort', forwardAbort);
+    const activeCtrl = cancelPoll.controller;
+    cancelPoll.controller = null;
+    activeCtrl?.abort();
+    await cancelPoll.promise?.catch(() => undefined);
+  }
+  if (cancelPoll.error !== null) throw cancelPoll.error;
 }
 
 async function runBridgeAttempt(

@@ -28,6 +28,12 @@ const DECLINE_REASON_LABELS: Record<string, string> = {
   'not-plain-single-track': '非单轨纯视频拼接',
   'clip-processing': '含片段滤镜或变换',
   'dense-title-windows': '密集文字叠加区间',
+  'virtual-camera': '含虚拟镜头或父子联动',
+  'blend-mode': '含混合模式叠加',
+  'transform-3d': '含 2.5D 透视或斜切变换',
+  'video-source': '视频源路径或入点无效',
+  'audio-source': '音频源路径或入点无效',
+  'probe-failed': '素材信息读取失败',
 };
 
 export function formatDiagnosticsDuration(ms: number, t: Translate): string {
@@ -45,6 +51,9 @@ export function formatDiagnosticsDuration(ms: number, t: Translate): string {
 export function formatDeclineReason(reason: string | undefined, t: Translate): string | null {
   if (!reason) return null;
   if (reason in DECLINE_REASON_LABELS) return t(DECLINE_REASON_LABELS[reason]!);
+  if (reason.startsWith('filter:')) {
+    return t('含特殊画面滤镜');
+  }
   if (reason.startsWith('unsupported-kind:')) {
     return t('含特殊图层 ({kind})', { kind: reason.slice('unsupported-kind:'.length) });
   }

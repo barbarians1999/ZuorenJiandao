@@ -24,6 +24,18 @@ import {
 export const OVERLAY_KINDS = new Set(['text', 'solid', 'image', 'svg', 'gif', 'motion-graphic']);
 export const SUPPORTED_HYBRID_TRANSITIONS = new Set(['cross-dissolve', 'dip-to-black']);
 export const BASE_FILTER_KEYS = new Set(['brightness', 'contrast', 'saturate', 'blur']);
+export const STATIC_OVERLAY_EFFECT_IDS = new Set([
+  'builtin:fx-halftone-print',
+  'builtin:fx-archival-vignette',
+  'builtin:fx-ink-roughen',
+]);
+export const POST_SEQUENCE_EFFECT_IDS = new Set([
+  'builtin:fx-film-grain',
+  'builtin:fx-archival-vignette',
+]);
+export function hasTimeVaryingEffects(effects) {
+  return Array.isArray(effects) && effects.some((fx) => fx && !STATIC_OVERLAY_EFFECT_IDS.has(fx.assetId));
+}
 export const LOCAL_GAUSSIAN_BLUR_ASSET_ID = 'builtin:fx-local-gaussian-blur';
 export const LOCAL_MOSAIC_ASSET_ID = 'builtin:fx-local-mosaic';
 export const PIXELATE_ASSET_ID = 'builtin:fx-pixelate';
@@ -343,7 +355,10 @@ function resolveFullCanvasOpaqueIntervals(item, tracks, transitionItemIds, width
   }
   if (pictureAnimationWindows(item).length > 0) return [];
   if (hasNonVolumeKeyframes(item.keyframes, { allowOpacity: true })) return [];
-  if (hasOwnKeys(item.mask) || hasOwnKeys(item.zoom) || (item.effects?.length ?? 0) > 0) return [];
+  if (hasOwnKeys(item.mask) || hasOwnKeys(item.zoom)) return [];
+  if ((item.effects ?? []).some((fx) => fx && fx.assetId !== 'builtin:fx-halftone-print' && fx.assetId !== 'builtin:fx-archival-vignette')) {
+    return [];
+  }
   if (transitionItemIds.has(item.id)) return [];
   if ((item.filters?.blur ?? 0) > 0) return [];
 
@@ -358,6 +373,10 @@ function resolveFullCanvasOpaqueIntervals(item, tracks, transitionItemIds, width
       || (t.scaleY ?? t.scale ?? 1) < 1
       || (t.opacity ?? 1) < 0.999
       || (t.blendMode && t.blendMode !== 'normal')
+      || Math.abs(Number(t.rotateX ?? 0)) > 1e-4
+      || Math.abs(Number(t.rotateY ?? 0)) > 1e-4
+      || Math.abs(Number(t.skewX ?? 0)) > 1e-4
+      || Math.abs(Number(t.skewY ?? 0)) > 1e-4
       || t.parentId
       || resolveFlexCrop(t.crop, width, height)
     ) {
@@ -870,6 +889,10 @@ export function resolveBaseClipEffects(effects) {
         cubeRelPath: CUBE_LUT_ASSETS[effect.assetId],
         intensity,
       });
+    } else if (POST_SEQUENCE_EFFECT_IDS.has(effect.assetId)) {
+      const postSpec = resolveAtmosphericPostEffect(effect);
+      if (!postSpec) return { unsupported: true };
+      resolved.push(postSpec);
     } else {
       return { unsupported: true };
     }
@@ -916,10 +939,55 @@ const hasActiveVideoStyling = (props) => {
     || Number(props.singleSideFade) > 0
     || Number(props.edgeFade) > 0
     || props.dropShadow === true
-    || props.archivalCard === true;
+    || props.archivalCard === true
+    || props.layerShadowEnabled === true
+    || props.layerOutlineEnabled === true;
 };
 
-const VIDEO_SHADOW_PROP_KEYS = new Set(['dropShadow', 'dropShadowBlur', 'dropShadowOpacity', 'dropShadowOffsetY']);
+export function resolveAtmosphericPostEffect(effect) {
+  if (!effect || typeof effect !== 'object' || effect.mosaicTrack) return null;
+  const o = effect.overrides ?? {};
+  if (typeof o !== 'object' || Array.isArray(o)) return null;
+  const numVal = (raw, fallback, min, max) => {
+    if (raw === undefined) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? clamp(n, min, max) : NaN;
+  };
+  if (effect.assetId === 'builtin:fx-film-grain') {
+    const amount = numVal(o.amount, 0.16, 0, 0.6);
+    const size = numVal(o.size, 1.2, 0.5, 4);
+    const flicker = numVal(o.flicker, 0.06, 0, 0.3);
+    const warmth = numVal(o.warmth, 0.08, 0, 0.5);
+    if (![amount, size, flicker, warmth].every(Number.isFinite)) return null;
+    return { kind: 'film-grain', assetId: effect.assetId, amount, size, flicker, warmth };
+  }
+  if (effect.assetId === 'builtin:fx-archival-vignette') {
+    const amount = numVal(o.amount, 0.52, 0, 1);
+    const softness = numVal(o.softness, 0.55, 0.1, 1);
+    const roundness = numVal(o.roundness, 1.15, 0.5, 2);
+    if (![amount, softness, roundness].every(Number.isFinite)) return null;
+    let tintColor = [0.18, 0.1, 0.05];
+    if (o.tintColor !== undefined) {
+      if (!Array.isArray(o.tintColor) || o.tintColor.length < 3) return null;
+      const rgb = o.tintColor.slice(0, 3).map((v) => Number(v));
+      if (!rgb.every(Number.isFinite)) return null;
+      tintColor = rgb.map((v) => clamp(v, 0, 1));
+    }
+    return { kind: 'archival-vignette', assetId: effect.assetId, amount, softness, roundness, tintColor };
+  }
+  return null;
+}
+
+const VIDEO_SHADOW_PROP_KEYS = new Set([
+  'dropShadow',
+  'dropShadowBlur',
+  'dropShadowOpacity',
+  'dropShadowOffsetY',
+  'archivalCard',
+  'archivalTilt',
+  'archivalBw',
+  'archivalBorder',
+]);
 const IMAGE_STYLING_PROP_KEYS = new Set([
   'bottomFade',
   'singleSideFade',
@@ -960,25 +1028,48 @@ function stripHandledImageProps(props) {
   return stripKeysFromProps(props, IMAGE_STYLING_PROP_KEYS);
 }
 
-export function resolveVideoDropShadow(props, transform, clipMask) {
-  if (!props || typeof props !== 'object') return { shadow: null };
+export function resolveVideoDropShadow(props, transform, clipMask, kfInfo) {
+  if (!props || typeof props !== 'object') return { shadow: null, archivalCard: null };
   if (
     Number(props.bottomFade) > 0
     || Number(props.singleSideFade) > 0
     || Number(props.edgeFade) > 0
-    || props.archivalCard === true
     || props.layerShadowEnabled === true
     || props.layerOutlineEnabled === true
   ) {
     return { unsupported: true };
   }
-  if (props.dropShadow !== true) return { shadow: null };
+  let archivalCard = null;
+  if (props.archivalCard === true) {
+    if (clipMask || transform?.crop || (transform?.borderRadius ?? 0) > 0) {
+      return { unsupported: true };
+    }
+    const sx = transform?.scaleX ?? 1;
+    const sy = transform?.scaleY ?? 1;
+    if (Math.abs(sx - sy) > 1e-4 || (kfInfo?.cleanKfs?.scaleX?.length ?? 0) > 0 || (kfInfo?.cleanKfs?.scaleY?.length ?? 0) > 0) {
+      return { unsupported: true };
+    }
+    const rawTilt = props.archivalTilt !== undefined ? Number(props.archivalTilt) : -2.5;
+    const rawBw = props.archivalBw !== undefined ? Number(props.archivalBw) : 100;
+    if (!Number.isFinite(rawTilt) || !Number.isFinite(rawBw)) {
+      return { unsupported: true };
+    }
+    const border = props.archivalBorder === 'dark-line' || props.archivalBorder === 'none' || props.archivalBorder === 'thin-paper'
+      ? props.archivalBorder
+      : 'thin-paper';
+    archivalCard = {
+      tilt: clamp(rawTilt, -12, 12),
+      bw: clamp(rawBw, 0, 100),
+      border,
+    };
+  }
+  if (props.dropShadow !== true) return { shadow: null, archivalCard };
   const rawOpacity = props.dropShadowOpacity !== undefined && Number.isFinite(Number(props.dropShadowOpacity))
     ? clamp(Number(props.dropShadowOpacity), 0, 100)
     : 45;
   // Matches imageStyling.ts `(dropShadowOpacity / 100).toFixed(2)`: <= 0.5 rounds to "0.00".
-  if (rawOpacity <= 0.5) return { shadow: null };
-  if (Math.abs(Number(transform?.rotation ?? 0) % 360) > 1e-4 || clipMask) {
+  if (rawOpacity <= 0.5) return { shadow: null, archivalCard };
+  if (clipMask) {
     return { unsupported: true };
   }
   const blur = props.dropShadowBlur !== undefined && Number.isFinite(Number(props.dropShadowBlur))
@@ -993,6 +1084,7 @@ export function resolveVideoDropShadow(props, transform, clipMask) {
       offsetY,
       opacity: clamp(rawOpacity / 100, 0, 1),
     },
+    archivalCard,
   };
 }
 
@@ -1055,6 +1147,7 @@ const VALID_KEYFRAME_EASINGS = new Set([
   'linear', 'easeIn', 'easeOut', 'easeInOut', 'cubicOut', 'cubicIn', 'expoOut', 'quartInOut', 'springOut',
 ]);
 const SPATIAL_SPRITE_KF_KEYS = new Set(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation']);
+const FILTER_KF_KEYS = new Set(['blur', 'brightness', 'contrast', 'saturate']);
 const TEXT_ANCHOR_MARGIN_X = 96;
 const TEXT_ANCHOR_MARGIN_Y = 96;
 const SPRITE_MIN_ANIMATED_FRAMES = 15;
@@ -1086,7 +1179,7 @@ function solveUnitBezierT(x, x1, x2) {
   return t;
 }
 
-function evalKeyframeCurveAt(pts, fallback, frame) {
+export function evalKeyframeCurveAt(pts, fallback, frame) {
   if (!Array.isArray(pts) || pts.length === 0) return fallback;
   if (pts.length === 1 || frame <= pts[0].frame) return pts[0].value;
   const last = pts[pts.length - 1];
@@ -1120,7 +1213,7 @@ function evalKeyframeCurveAt(pts, fallback, frame) {
   return last.value;
 }
 
-function extractSpatialKeyframes(rawKf, baseTransform, dur, zoomSpec) {
+function extractSpatialKeyframes(rawKf, baseTransform, dur, zoomSpec, { allowFilterKeyframes = false } = {}) {
   const cleanKfs = {};
   let hasSpatialMotion = false;
   let maxDimScale = Math.max(
@@ -1131,8 +1224,11 @@ function extractSpatialKeyframes(rawKf, baseTransform, dur, zoomSpec) {
   if (rawKf && typeof rawKf === 'object') {
     for (const [prop, list] of Object.entries(rawKf)) {
       if (!Array.isArray(list) || list.length === 0) continue;
-      if (prop !== 'opacity' && prop !== 'volume' && !SPATIAL_SPRITE_KF_KEYS.has(prop)) return { unsupported: true };
-      if (prop === 'opacity' || prop === 'volume') continue;
+      const isFilterKey = FILTER_KF_KEYS.has(prop);
+      if (prop !== 'opacity' && prop !== 'volume' && !(allowFilterKeyframes && isFilterKey) && !SPATIAL_SPRITE_KF_KEYS.has(prop)) {
+        return { unsupported: true };
+      }
+      if (prop === 'opacity' || prop === 'volume' || (allowFilterKeyframes && isFilterKey)) continue;
       if (list.length > 16) return { unsupported: true };
       const pts = [];
       for (const kf of list) {
@@ -1194,6 +1290,179 @@ function extractSpatialKeyframes(rawKf, baseTransform, dur, zoomSpec) {
   };
 }
 
+function clampFilterValue(prop, val) {
+  return prop === 'blur' ? clamp(val, 0, 30) : clamp(val, 0, 2);
+}
+
+export function extractFilterKeyframes(rawKf, baseFilters, dur) {
+  const cleanFilterKfs = {};
+  let hasAny = false;
+  let hasFilterMotion = false;
+  if (rawKf && typeof rawKf === 'object') {
+    for (const prop of FILTER_KF_KEYS) {
+      const list = rawKf[prop];
+      if (!Array.isArray(list) || list.length === 0) continue;
+      if (list.length > 32) return { unsupported: true };
+      const pts = [];
+      for (const kf of list) {
+        if (!kf || !Number.isFinite(kf.frame) || !Number.isFinite(kf.value) || !isValidSpriteKeyframeEasing(kf.easing)) {
+          return { unsupported: true };
+        }
+        pts.push({
+          frame: Number(kf.frame),
+          value: clampFilterValue(prop, Number(kf.value)),
+          ...(kf.easing && kf.easing !== 'linear' ? { easing: kf.easing } : {}),
+        });
+      }
+      pts.sort((a, b) => a.frame - b.frame);
+      cleanFilterKfs[prop] = pts;
+      hasAny = true;
+      for (let i = 0; i + 1 < pts.length; i += 1) {
+        if (Math.abs(pts[i + 1].value - pts[i].value) > 1e-4) {
+          hasFilterMotion = true;
+        }
+      }
+    }
+  }
+  if (!hasAny) {
+    return { hasFilterMotion: false, cleanFilterKfs: {}, constantFilters: baseFilters };
+  }
+  if (!hasFilterMotion) {
+    const brightness = cleanFilterKfs.brightness ? cleanFilterKfs.brightness[0].value : (baseFilters?.brightness ?? 1);
+    const contrast = cleanFilterKfs.contrast ? cleanFilterKfs.contrast[0].value : (baseFilters?.contrast ?? 1);
+    const saturate = cleanFilterKfs.saturate ? cleanFilterKfs.saturate[0].value : (baseFilters?.saturate ?? 1);
+    const blur = cleanFilterKfs.blur ? cleanFilterKfs.blur[0].value : (baseFilters?.blur ?? 0);
+    const constantFilters = brightness === 1 && contrast === 1 && saturate === 1 && blur === 0
+      ? null
+      : { brightness, contrast, saturate, blur };
+    return { hasFilterMotion: false, cleanFilterKfs: {}, constantFilters };
+  }
+  void dur;
+  return { hasFilterMotion: true, cleanFilterKfs, constantFilters: baseFilters };
+}
+
+function resolveSimpleVideoCameraRig(state, item, transform, kfInfo, zoomSpec) {
+  const ctrls = collectActiveCameraControllers(state, item);
+  if (ctrls.length === 0) {
+    return { handled: true, transform, kfInfo, hasCameraMotion: false };
+  }
+  if (ctrls.length > 1 || zoomSpec || kfInfo?.hasSpatialMotion) {
+    return { handled: false };
+  }
+  const cam = ctrls[0];
+  if (
+    cam.startFrame > item.startFrame
+    || cam.startFrame + cam.durationInFrames < item.startFrame + item.durationInFrames
+  ) {
+    return { handled: false };
+  }
+  if (
+    cam.mask
+    || cam.mosaic
+    || hasOwnKeys(cam.zoom)
+    || (cam.effects?.length ?? 0) > 0
+    || Number(cam.fadeInFrames ?? 0) !== 0
+    || Number(cam.fadeOutFrames ?? 0) !== 0
+  ) {
+    return { handled: false };
+  }
+  if (cam.keyframes && typeof cam.keyframes === 'object') {
+    for (const [prop, list] of Object.entries(cam.keyframes)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      if (prop !== 'volume' && !SPATIAL_SPRITE_KF_KEYS.has(prop)) {
+        return { handled: false };
+      }
+    }
+  }
+  const camTf = resolveBaseTransform(cam.transform, state.width, state.height);
+  if (camTf?.unsupported || camTf?.crop || (camTf?.borderRadius ?? 0) > 0 || (camTf?.opacity ?? 1) < 0.999) {
+    return { handled: false };
+  }
+  const camKf = extractSpatialKeyframes(cam.keyframes, cam.transform, cam.durationInFrames, null);
+  if (camKf?.unsupported) return { handled: false };
+
+  const tx = transform?.x ?? 0;
+  const ty = transform?.y ?? 0;
+  const trot = transform?.rotation ?? 0;
+  const tsx = transform?.scaleX ?? 1;
+  const tsy = transform?.scaleY ?? 1;
+  if (Math.abs(trot % 360) > 1e-4) return { handled: false };
+
+  const camHasRotOrScaleMotion = Boolean(
+    camKf.cleanKfs.rotation?.length
+    || camKf.cleanKfs.scale?.length
+    || camKf.cleanKfs.scaleX?.length
+    || camKf.cleanKfs.scaleY?.length
+    || Math.abs((camTf?.rotation ?? 0) % 360) > 1e-4,
+  );
+  if ((Math.abs(tx) > 1e-4 || Math.abs(ty) > 1e-4) && camHasRotOrScaleMotion) {
+    return { handled: false };
+  }
+
+  const parallax = clamp(Number(item.transform?.parallax ?? 1), 0, 3);
+  if (parallax === 0) {
+    return { handled: true, transform, kfInfo, hasCameraMotion: false };
+  }
+
+  const camOffset = cam.startFrame - item.startFrame;
+  const mapPts = (pts, mapVal) => pts.map((pt) => ({
+    ...pt,
+    frame: pt.frame + camOffset,
+    value: mapVal(pt.value),
+  }));
+
+  const cx = (camTf?.x ?? 0) * parallax;
+  const cy = (camTf?.y ?? 0) * parallax;
+  const crot = (camTf?.rotation ?? 0) * parallax;
+  const csx = Math.max(0.05, 1 + ((camTf?.scaleX ?? 1) - 1) * parallax);
+  const csy = Math.max(0.05, 1 + ((camTf?.scaleY ?? 1) - 1) * parallax);
+
+  const mergedTransform = {
+    scaleX: tsx * csx,
+    scaleY: tsy * csy,
+    x: cx + csx * tx,
+    y: cy + csy * ty,
+    rotation: crot,
+    borderRadius: transform?.borderRadius ?? 0,
+    opacity: transform?.opacity ?? 1,
+    crop: transform?.crop ?? null,
+  };
+
+  const mergedKfs = {};
+  if (camKf.cleanKfs.x?.length) {
+    mergedKfs.x = mapPts(camKf.cleanKfs.x, (v) => v * parallax + csx * tx);
+  }
+  if (camKf.cleanKfs.y?.length) {
+    mergedKfs.y = mapPts(camKf.cleanKfs.y, (v) => v * parallax + csy * ty);
+  }
+  if (camKf.cleanKfs.rotation?.length) {
+    mergedKfs.rotation = mapPts(camKf.cleanKfs.rotation, (v) => v * parallax);
+  }
+  const hasCamScaleX = Boolean(camKf.cleanKfs.scaleX?.length);
+  const hasCamScaleY = Boolean(camKf.cleanKfs.scaleY?.length);
+  const hasCamScale = Boolean(camKf.cleanKfs.scale?.length);
+  if (hasCamScale && !hasCamScaleX && !hasCamScaleY && Math.abs(tsx - tsy) <= 1e-4) {
+    mergedKfs.scale = mapPts(camKf.cleanKfs.scale, (v) => Math.max(0.05, 1 + (v - 1) * parallax) * tsx);
+  } else {
+    const srcX = hasCamScaleX ? camKf.cleanKfs.scaleX : hasCamScale ? camKf.cleanKfs.scale : null;
+    const srcY = hasCamScaleY ? camKf.cleanKfs.scaleY : hasCamScale ? camKf.cleanKfs.scale : null;
+    if (srcX) mergedKfs.scaleX = mapPts(srcX, (v) => Math.max(0.05, 1 + (v - 1) * parallax) * tsx);
+    if (srcY) mergedKfs.scaleY = mapPts(srcY, (v) => Math.max(0.05, 1 + (v - 1) * parallax) * tsy);
+  }
+
+  return {
+    handled: true,
+    transform: mergedTransform,
+    kfInfo: {
+      cleanKfs: mergedKfs,
+      hasSpatialMotion: camKf.hasSpatialMotion,
+      maxDimScale: Math.max(kfInfo?.maxDimScale ?? 1, camKf.maxDimScale ?? 1),
+      spatialAnimRanges: camKf.spatialAnimRanges ?? [],
+    },
+    hasCameraMotion: camKf.hasSpatialMotion,
+  };
+}
+
 function resolveTextAnchorOriginRatio(item, width, height) {
   if (item.kind !== 'text') return { originXRatio: 0.5, originYRatio: 0.5 };
   const dw = item.width > 0 ? item.width : 1920;
@@ -1219,7 +1488,7 @@ function resolveSpriteEligibility(item, width, height) {
   if (item.kind !== 'image' && item.kind !== 'svg' && item.kind !== 'solid' && item.kind !== 'text') return null;
   if ((item.kind === 'image' || item.kind === 'svg') && (typeof item.src !== 'string' || !item.src)) return null;
   if (!integer(item.startFrame, 0) || !integer(item.durationInFrames, 1)) return null;
-  if ((item.effects?.length ?? 0) > 0 || hasOwnKeys(item.mask) || item.backgroundFill) return null;
+  if (hasTimeVaryingEffects(item.effects) || hasOwnKeys(item.mask) || item.backgroundFill) return null;
   if (Number(item.posterizeFps ?? 0) > 0) return null;
   if (item.transform?.blendMode && item.transform.blendMode !== 'normal') return null;
   if (item.transform?.parentId) return null;
@@ -1478,7 +1747,7 @@ function isOverlayItemAnimated(it) {
   if (!it || typeof it !== 'object') return false;
   if (it.kind === 'motion-graphic' || it.kind === 'gif') return true;
   if (Number(it.fadeInFrames ?? 0) > 0 || Number(it.fadeOutFrames ?? 0) > 0) return true;
-  if (hasOwnKeys(it.zoom) || (it.effects?.length ?? 0) > 0) return true;
+  if (hasOwnKeys(it.zoom) || hasTimeVaryingEffects(it.effects)) return true;
   if (it.kind === 'text') {
     const isLowerThird = it.props?.textStylePreset === 'lower-third';
     const ent = it.props?.entrance ?? (isLowerThird ? 'slide-left' : 'none');
@@ -1520,7 +1789,27 @@ function isNeutralSequenceWrapper(seq, parentState) {
   if (!seq || seq.kind !== 'sequence') return false;
   const rate = Number(seq.playbackRate ?? 1);
   if (!Number.isFinite(rate) || rate !== 1) return false;
-  if ((seq.effects?.length ?? 0) > 0 || seq.mask || seq.mosaic || hasOwnKeys(seq.zoom)) return false;
+  if (seq.mask || seq.mosaic || hasOwnKeys(seq.zoom)) return false;
+  if (Number(seq.posterizeFps ?? 0) > 0) return false;
+  if (seq.transform?.parentId || collectActiveCameraControllers(parentState, seq).length > 0) return false;
+  if ((seq.effects?.length ?? 0) > 0) {
+    if (!seq.effects.every((fx) => resolveAtmosphericPostEffect(fx) !== null)) return false;
+    const order = timelineTrackIds(parentState);
+    const seqTrackIdx = order.indexOf(seq.track);
+    const seqStart = seq.startFrame;
+    const seqEnd = seqStart + seq.durationInFrames;
+    const parentTracks = parentState.tracks ?? {};
+    const hasOverlappingParentAbove = (parentState.items ?? []).some((other) => {
+      if (!other || other === seq || other.pictureDisabled === true || parentTracks[other.track]?.hidden) return false;
+      const k = trackKind(parentState, other.track);
+      if (k === 'audio' || k === 'caption' || other.kind === 'audio') return false;
+      if (other.props?.cameraRig === true) return false;
+      const oIdx = order.indexOf(other.track);
+      if (oIdx < 0 || seqTrackIdx < 0 || oIdx >= seqTrackIdx) return false;
+      return other.startFrame < seqEnd && other.startFrame + other.durationInFrames > seqStart;
+    });
+    if (hasOverlappingParentAbove) return false;
+  }
   if (hasAnyKeyframes(seq.keyframes) || hasActiveVideoStyling(seq.props) || !neutralPictureProps(seq)) return false;
   if (Number(seq.fadeInFrames ?? 0) !== 0 || Number(seq.fadeOutFrames ?? 0) !== 0) return false;
   const ent = seq.props?.visualEntrance ?? 'none';
@@ -1532,7 +1821,7 @@ function isNeutralSequenceWrapper(seq, parentState) {
     return false;
   }
   const f = resolveBaseFilters(seq.filters);
-  if (f?.unsupported) return false;
+  if (f) return false;
   return true;
 }
 
@@ -1611,19 +1900,20 @@ function shiftClipKeyframes(keyframes, cutLeft) {
  */
 export function expandTimelineSequencesForExport(state, project, rangeStart = 0, rangeEnd = Infinity, visited = new Set()) {
   if (!state || typeof state !== 'object' || !Array.isArray(state.items)) {
-    return { state, preCompatSpans: [] };
+    return { state, preCompatSpans: [], postEffects: [] };
   }
   const hasSequence = state.items.some((it) => it && it.kind === 'sequence');
   if (!hasSequence || !project?.timelines?.length) {
-    return { state, preCompatSpans: [] };
+    return { state, preCompatSpans: [], postEffects: [] };
   }
   if (visited.size >= 8) {
-    return { state, preCompatSpans: [] };
+    return { state, preCompatSpans: [], postEffects: [] };
   }
 
   const timelineById = new Map(project.timelines.map((t) => [t.id, t]));
   const itemsById = new Map(state.items.map((it) => [it.id, it]));
   const preCompatSpans = [];
+  const postEffects = [];
   const omittedTransitionIds = new Set();
 
   for (const tr of state.transitions ?? []) {
@@ -1731,6 +2021,37 @@ export function expandTimelineSequencesForExport(state, project, rangeStart = 0,
             from: mappedFrom,
             to: mappedTo,
           });
+        }
+      }
+    }
+    if ((expandedChild.postEffects?.length ?? 0) > 0) {
+      const seqStart = item.startFrame;
+      const seqEnd = item.startFrame + item.durationInFrames;
+      for (const pe of expandedChild.postEffects) {
+        const mappedFrom = Math.max(rangeStart, seqStart, seqStart + pe.from - childSrcIn);
+        const mappedTo = Math.min(rangeEnd, seqEnd, seqStart + pe.to - childSrcIn);
+        if (mappedTo > mappedFrom) {
+          postEffects.push({
+            ...pe,
+            from: mappedFrom,
+            to: mappedTo,
+          });
+        }
+      }
+    }
+    if ((item.effects?.length ?? 0) > 0) {
+      const seqStart = Math.max(rangeStart, item.startFrame);
+      const seqEnd = Math.min(rangeEnd, item.startFrame + item.durationInFrames);
+      if (seqEnd > seqStart) {
+        for (const fx of item.effects) {
+          const spec = resolveAtmosphericPostEffect(fx);
+          if (spec) {
+            postEffects.push({
+              ...spec,
+              from: seqStart,
+              to: seqEnd,
+            });
+          }
         }
       }
     }
@@ -1947,6 +2268,7 @@ export function expandTimelineSequencesForExport(state, project, rangeStart = 0,
       ...(Object.keys(mergedFxDefs).length ? { fxDefs: mergedFxDefs } : {}),
     },
     preCompatSpans,
+    postEffects,
   };
 }
 
@@ -2075,8 +2397,8 @@ export function buildBaseSegmentsForSpans({
 }) {
   const baseSegments = [];
   const makeVideoSegment = (entry, segStart, segEnd) => {
-    const { item, rate, transform, filters, visualFade, backgroundFill, localGaussianBlurs, clipMask } = entry;
-    const isSolidBlack = !backgroundFill && (transform?.opacity === 0 || filters?.brightness === 0);
+    const { item, rate, transform, filters, dynamicFilters, visualFade, backgroundFill, localGaussianBlurs, clipMask } = entry;
+    const isSolidBlack = !backgroundFill && (transform?.opacity === 0 || (!dynamicFilters && filters?.brightness === 0));
     return isSolidBlack
       ? { kind: 'black', timelineFrame: segStart, frames: segEnd - segStart }
       : {
@@ -2089,6 +2411,7 @@ export function buildBaseSegmentsForSpans({
         src: item.src,
         transform,
         filters,
+        ...(dynamicFilters ? { dynamicFilters } : {}),
         visualFade,
         ...(backgroundFill ? { backgroundFill } : {}),
         ...(localGaussianBlurs?.length ? { localGaussianBlurs } : {}),
@@ -2337,8 +2660,8 @@ export function planOverlayHybridExport({
         let videoCompatReason = null;
         const hasBgFill = item.backgroundFill === true && Boolean(item.src) && (item.track === mainVideoTrackId || tracks[item.track]?.sequenceMainTrack === true);
         if (!item.src || !finiteNonNegative(item.srcInFrame ?? 0)) videoCompatReason = 'video-source';
-        else if (collectActiveCameraControllers(state, item).length > 0) videoCompatReason = 'virtual-camera';
         else if (item.transform?.blendMode && item.transform.blendMode !== 'normal') videoCompatReason = 'video-clip-effects';
+        else if (Number(item.posterizeFps ?? 0) > 0) videoCompatReason = 'video-clip-effects';
         else if ((hasBgFill && (item.effects?.length ?? 0) > 0) || item.mosaic) {
           videoCompatReason = 'video-clip-effects';
         }
@@ -2347,7 +2670,7 @@ export function planOverlayHybridExport({
         const effectiveTransformInput = rawVisualFade?.plateauOpacity !== undefined
           ? { ...(item.transform ?? {}), opacity: rawVisualFade.plateauOpacity }
           : item.transform;
-        const transform = videoCompatReason ? null : resolveBaseTransform(effectiveTransformInput, state.width, state.height);
+        let transform = videoCompatReason ? null : resolveBaseTransform(effectiveTransformInput, state.width, state.height);
         if (!videoCompatReason && transform?.unsupported) videoCompatReason = transform.unsupported;
 
         const hasZoomKeys = hasOwnKeys(item.zoom);
@@ -2356,31 +2679,85 @@ export function planOverlayHybridExport({
         if (!videoCompatReason && zoomSpec && (transform?.crop || (transform?.borderRadius ?? 0) > 0 || hasBgFill)) {
           videoCompatReason = 'video-clip-effects';
         }
-        const kfInfo = !videoCompatReason
-          ? extractSpatialKeyframes(item.keyframes, item.transform, item.durationInFrames, zoomSpec)
+        let kfInfo = !videoCompatReason
+          ? extractSpatialKeyframes(item.keyframes, item.transform, item.durationInFrames, zoomSpec, { allowFilterKeyframes: true })
           : null;
         if (!videoCompatReason && kfInfo?.unsupported) videoCompatReason = 'video-clip-effects';
-        const dynamicTransform = !videoCompatReason && (kfInfo?.hasSpatialMotion || zoomSpec)
+
+        let hasCameraMotion = false;
+        if (!videoCompatReason) {
+          const camRes = resolveSimpleVideoCameraRig(state, item, transform, kfInfo, zoomSpec);
+          if (!camRes.handled) {
+            videoCompatReason = 'virtual-camera';
+          } else {
+            transform = camRes.transform;
+            kfInfo = camRes.kfInfo;
+            hasCameraMotion = camRes.hasCameraMotion;
+          }
+        }
+
+        const clipMask = videoCompatReason ? null : resolveBaseClipMask(item.mask, state.width, state.height);
+        if (!videoCompatReason && clipMask?.unsupported) videoCompatReason = 'video-clip-effects';
+        const localGaussianBlurs = videoCompatReason ? null : resolveBaseClipEffects(item.effects);
+        if (!videoCompatReason && localGaussianBlurs?.unsupported) videoCompatReason = 'video-clip-effects';
+        const videoShadow = videoCompatReason ? null : resolveVideoDropShadow(item.props, transform, clipMask, kfInfo);
+        if (!videoCompatReason && videoShadow?.unsupported) {
+          videoCompatReason = 'video-clip-effects';
+        }
+        if (!videoCompatReason && videoShadow?.archivalCard) {
+          if (hasBgFill) {
+            videoCompatReason = 'video-clip-effects';
+          } else {
+            const tilt = videoShadow.archivalCard.tilt;
+            if (Math.abs(tilt) > 1e-4) {
+              transform = {
+                scaleX: transform?.scaleX ?? 1,
+                scaleY: transform?.scaleY ?? 1,
+                x: transform?.x ?? 0,
+                y: transform?.y ?? 0,
+                rotation: (transform?.rotation ?? 0) + tilt,
+                borderRadius: transform?.borderRadius ?? 0,
+                opacity: transform?.opacity ?? 1,
+                crop: transform?.crop ?? null,
+              };
+              if (kfInfo?.cleanKfs?.rotation?.length) {
+                kfInfo = {
+                  ...kfInfo,
+                  cleanKfs: {
+                    ...kfInfo.cleanKfs,
+                    rotation: kfInfo.cleanKfs.rotation.map((k) => ({ ...k, value: k.value + tilt })),
+                  },
+                };
+              }
+            }
+          }
+        }
+        const dynamicTransform = !videoCompatReason && (kfInfo?.hasSpatialMotion || hasCameraMotion || zoomSpec)
           ? {
             keyframes: kfInfo.cleanKfs,
             ...(zoomSpec ? { zoom: zoomSpec } : {}),
             durationInFrames: item.durationInFrames,
           }
           : null;
-
-        const clipMask = videoCompatReason ? null : resolveBaseClipMask(item.mask, state.width, state.height);
-        if (!videoCompatReason && clipMask?.unsupported) videoCompatReason = 'video-clip-effects';
-        const localGaussianBlurs = videoCompatReason ? null : resolveBaseClipEffects(item.effects);
-        if (!videoCompatReason && localGaussianBlurs?.unsupported) videoCompatReason = 'video-clip-effects';
-        const videoShadow = videoCompatReason ? null : resolveVideoDropShadow(item.props, transform, clipMask);
-        if (!videoCompatReason && (videoShadow?.unsupported || (videoShadow?.shadow && dynamicTransform))) {
-          videoCompatReason = 'video-clip-effects';
-        }
         const visualFade = rawVisualFade && (rawVisualFade.fadeIn || rawVisualFade.fadeOut)
           ? { ...(rawVisualFade.fadeIn ? { fadeIn: rawVisualFade.fadeIn } : {}), ...(rawVisualFade.fadeOut ? { fadeOut: rawVisualFade.fadeOut } : {}) }
           : null;
-        const filters = videoCompatReason ? null : resolveBaseFilters(item.filters);
-        if (!videoCompatReason && filters?.unsupported) videoCompatReason = filters.unsupported;
+        const baseFilters = videoCompatReason ? null : resolveBaseFilters(item.filters);
+        if (!videoCompatReason && baseFilters?.unsupported) videoCompatReason = baseFilters.unsupported;
+        const filterKfInfo = !videoCompatReason
+          ? extractFilterKeyframes(item.keyframes, baseFilters, item.durationInFrames)
+          : null;
+        if (!videoCompatReason && (filterKfInfo?.unsupported || (filterKfInfo?.hasFilterMotion && hasBgFill))) {
+          videoCompatReason = 'video-clip-effects';
+        }
+        const filters = filterKfInfo ? filterKfInfo.constantFilters : baseFilters;
+        const dynamicFilters = !videoCompatReason && filterKfInfo?.hasFilterMotion
+          ? {
+            keyframes: filterKfInfo.cleanFilterKfs,
+            base: baseFilters,
+            durationInFrames: item.durationInFrames,
+          }
+          : null;
         const backgroundFill = (!videoCompatReason && hasBgFill)
           ? resolveBackgroundFillAppearance(item, state.width, state.height)
           : null;
@@ -2394,12 +2771,14 @@ export function planOverlayHybridExport({
             rate,
             transform,
             filters,
+            ...(dynamicFilters ? { dynamicFilters } : {}),
             visualFade,
             backgroundFill,
             localGaussianBlurs,
             clipMask,
             ...(dynamicTransform ? { dynamicTransform } : {}),
             ...(videoShadow?.shadow ? { dropShadow: videoShadow.shadow } : {}),
+            ...(videoShadow?.archivalCard ? { archivalCard: videoShadow.archivalCard } : {}),
           });
         }
       }
@@ -2873,7 +3252,7 @@ export function planOverlayHybridExport({
     const overlapsUnderlay = underlayOverlayItems.some(
       (u) => u.startFrame < itEnd && u.startFrame + u.durationInFrames > it.startFrame,
     );
-    if (!overlapsBase && !mosaicStrictlyBelow && !overlapsUnderlay && !entry.dropShadow && !entry.dynamicTransform) baseVideoItems.push(entry);
+    if (!overlapsBase && !mosaicStrictlyBelow && !overlapsUnderlay && !entry.dropShadow && !entry.archivalCard && !entry.dynamicTransform) baseVideoItems.push(entry);
     else overlayVideoItems.push(entry);
   }
 
@@ -2935,12 +3314,14 @@ export function planOverlayHybridExport({
       ...(entry.isGif ? { isGif: true } : {}),
       transform: entry.transform,
       filters: entry.filters,
+      ...(entry.dynamicFilters ? { dynamicFilters: entry.dynamicFilters } : {}),
       visualFade: entry.visualFade,
       ...(entry.backgroundFill ? { backgroundFill: entry.backgroundFill } : {}),
       localGaussianBlurs: entry.localGaussianBlurs,
       clipMask: entry.clipMask,
       ...(entry.dynamicTransform ? { dynamicTransform: entry.dynamicTransform } : {}),
       ...(entry.dropShadow ? { dropShadow: entry.dropShadow } : {}),
+      ...(entry.archivalCard ? { archivalCard: entry.archivalCard } : {}),
     }))
     .sort((a, b) => visualTrackIds.indexOf(b.track) - visualTrackIds.indexOf(a.track) || a.startFrame - b.startFrame);
 
@@ -3009,7 +3390,12 @@ export function planOverlayHybridExport({
       }
       return false;
     };
-    if (overlapsFade(outEntry.visualFade, out.startFrame) || overlapsFade(incEntry.visualFade, inc.startFrame)) {
+    if (
+      overlapsFade(outEntry.visualFade, out.startFrame)
+      || overlapsFade(incEntry.visualFade, inc.startFrame)
+      || outEntry.dynamicFilters
+      || incEntry.dynamicFilters
+    ) {
       if (!allowCompatSpans) return refusal('transitions');
       markCompat(winStart, L, 'transitions', false, inc.name || out.name);
       continue;
@@ -3064,11 +3450,24 @@ export function planOverlayHybridExport({
       && spans.some((sp) => m.endFrame > sp.from && m.startFrame < sp.to)
     ))
     .sort((a, b) => visualTrackIds.indexOf(b.track) - visualTrackIds.indexOf(a.track) || a.startFrame - b.startFrame);
+  const rawPostEffects = expanded.postEffects ?? [];
+  const filterFastPostEffects = (spans) => {
+    const out = [];
+    for (const pe of rawPostEffects) {
+      for (const sp of spans) {
+        const from = Math.max(rangeStart, pe.from, sp.from);
+        const to = Math.min(rangeEnd, pe.to, sp.to);
+        if (to > from) out.push({ ...pe, from, to });
+      }
+    }
+    return out;
+  };
 
   const overlayVideos = filterFastOverlayVideos(fastSpans);
   const overlaySprites = filterFastOverlaySprites(fastSpans);
 
   const mosaics = filterFastMosaics(fastSpans);
+  const postEffects = filterFastPostEffects(fastSpans);
 
   const audioRouting = resolveTrackRouting(state, {
     anchorItems: audioItems,
@@ -3123,6 +3522,7 @@ export function planOverlayHybridExport({
     overlayVideos,
     overlaySprites,
     mosaics,
+    postEffects,
     visualTrackIds,
     audioSegments,
     hasCaptions: captionsEnabled || hasLegacyCaptions,
@@ -3155,11 +3555,13 @@ export function planOverlayHybridExport({
       });
       const rebuiltOverlayVideos = filterFastOverlayVideos(merged.fastSpans);
       return {
+        eligible: true,
         ...merged,
         baseSegments: rebuiltBaseSegments,
         overlayVideos: rebuiltOverlayVideos,
         overlaySprites: filterFastOverlaySprites(merged.fastSpans),
         mosaics: filterFastMosaics(merged.fastSpans),
+        postEffects: filterFastPostEffects(merged.fastSpans),
       };
     },
   };
@@ -3214,6 +3616,7 @@ function resolveEligibleGifOverlay(item, width, height) {
   if (!Number.isFinite(rate) || rate < 0.25 || rate > 4.0) return null;
   if (!finiteNonNegative(item.srcInFrame ?? 0)) return null;
   if (item.backgroundFill || item.mosaic) return null;
+  if (Number(item.posterizeFps ?? 0) > 0) return null;
   const rawVisualFade = resolveBaseVisualFade(item, stripHandledImageProps);
   if (rawVisualFade?.unsupported) return null;
   const effectiveTransformInput = rawVisualFade?.plateauOpacity !== undefined

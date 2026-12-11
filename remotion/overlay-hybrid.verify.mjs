@@ -2364,4 +2364,249 @@ const complexState = () => ({
   }
 }
 
+// 19. v0.7.1 static texture FX sparse caching + real FFmpeg smoke tests for postEffects, dynamicFilters, archivalCard, and 2D cameraRig
+{
+  const staticFxState = {
+    fps: 30,
+    width: 320,
+    height: 180,
+    trackOrder: ['V2', 'V1'],
+    tracks: { V2: { kind: 'video' }, V1: { kind: 'video' } },
+    items: [
+      { id: 'bg', kind: 'solid', track: 'V1', startFrame: 0, durationInFrames: 90, props: { color: '#111111' } },
+      {
+        id: 'stamp',
+        kind: 'solid',
+        track: 'V2',
+        startFrame: 10,
+        durationInFrames: 60,
+        props: { color: '#cc2222' },
+        effects: [
+          { id: 'ir', assetId: 'builtin:fx-ink-roughen', overrides: { amount: 0.35 } },
+          { id: 'ht', assetId: 'builtin:fx-halftone-print', overrides: { intensity: 0.4 } },
+        ],
+      },
+    ],
+  };
+  const sparseStatic = buildSparseOverlayPlan(staticFxState, 0, 90);
+  assert.equal(sparseStatic.framesToRender.length, 3, 'static ink-roughen & halftone-print overlays only render 3 span boundary plates, not 60 per-frame plates');
+
+  const ffmpegExe = (await import('ffmpeg-static')).default;
+  const ffprobeExe = (await import('@ffprobe-installer/ffprobe')).default.path;
+  if (ffmpegExe && existsSync(ffmpegExe) && ffprobeExe && existsSync(ffprobeExe)) {
+    const tmpV07Dir = await mkdtemp(join(tmpdir(), 'overlay-hybrid-v07-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const vidA = join(tmpV07Dir, 'clipA.mp4');
+      const vidB = join(tmpV07Dir, 'clipB.mp4');
+      const blankPng = join(tmpV07Dir, 'blank.png');
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'color=c=#808080:s=320x180:r=30:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', vidA]);
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', vidB]);
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'color=c=black@0.0:s=320x180:d=1', '-frames:v', '1', '-pix_fmt', 'rgba', blankPng]);
+
+      const childTl = {
+        id: 'child_v07',
+        name: 'child_v07',
+        fps: 30,
+        width: 320,
+        height: 180,
+        trackOrder: ['CAM', 'V2', 'V1'],
+        tracks: { CAM: { kind: 'video' }, V2: { kind: 'video' }, V1: { kind: 'video' } },
+        items: [
+          {
+            id: 'cam',
+            kind: 'solid',
+            track: 'CAM',
+            startFrame: 0,
+            durationInFrames: 45,
+            props: { cameraRig: true, cameraScope: 'bound' },
+            keyframes: { scale: [{ frame: 0, value: 1, easing: 'expoOut' }, { frame: 44, value: 1.1 }] },
+          },
+          {
+            id: 'v_dyn',
+            kind: 'video',
+            track: 'V1',
+            startFrame: 0,
+            durationInFrames: 45,
+            src: '/media/uploads/clipA.mp4',
+            transform: { parentId: 'cam' },
+            filters: { brightness: 1, contrast: 1, saturate: 1, blur: 0 },
+            keyframes: {
+              brightness: [{ frame: 0, value: 0.3, easing: [0.16, 1, 0.3, 1] }, { frame: 20, value: 0.3 }, { frame: 25, value: 1.5 }],
+              blur: [{ frame: 0, value: 6 }, { frame: 20, value: 0 }],
+            },
+          },
+          {
+            id: 'v_card',
+            kind: 'video',
+            track: 'V2',
+            startFrame: 5,
+            durationInFrames: 30,
+            src: '/media/uploads/clipB.mp4',
+            transform: { scale: 0.5, x: 10, y: -5, rotation: 2 },
+            keyframes: { x: [{ frame: 0, value: 10, easing: [0.7, 0, 0.84, 0] }, { frame: 29, value: -5 }] },
+            props: { archivalCard: true, archivalBw: 100, archivalBorder: 'thin-paper', dropShadow: true, dropShadowOpacity: 50 },
+          },
+        ],
+      };
+      const parentTl = {
+        id: 'parent_v07',
+        name: 'parent_v07',
+        fps: 30,
+        width: 320,
+        height: 180,
+        trackOrder: ['V1'],
+        tracks: { V1: { kind: 'video' } },
+        items: [
+          {
+            id: 'seq1',
+            kind: 'sequence',
+            timelineId: 'child_v07',
+            track: 'V1',
+            startFrame: 0,
+            durationInFrames: 45,
+            effects: [
+              { id: 'fg', assetId: 'builtin:fx-film-grain', overrides: { amount: 0.16, flicker: 0.06, warmth: 0.08 } },
+              { id: 'av', assetId: 'builtin:fx-archival-vignette', overrides: { amount: 0.52, softness: 0.55, roundness: 1.15 } },
+            ],
+          },
+        ],
+      };
+      const proj = { version: 2, activeTimelineId: 'parent_v07', timelines: [childTl, parentTl] };
+      const { plan: v07Plan, sources: v07Sources } = await inspectOverlayHybridExport({
+        state: parentTl,
+        project: proj,
+        timelineId: 'parent_v07',
+        frameRange: [0, 44],
+        allowCompatSpans: true,
+        uploadsDirectory: tmpV07Dir,
+        assetsDirectory: tmpV07Dir,
+        ffmpegExecutable: ffmpegExe,
+        ffprobeExecutable: ffprobeExe,
+        resolveMediaSource: (src) => (src.endsWith('clipA.mp4') ? vidA : vidB),
+      });
+      assert.equal(v07Plan.compatFrames, 0, 'v07 sequence+dynamicFilters+archivalCard+cameraRig stays 100% fast');
+      assert.equal(v07Plan.postEffects?.length, 2);
+      const outMp4 = await encodeChunk({
+        chunk: { from: 0, to: 45, spans: [{ from: 0, to: 45, sampleFrame: null }], underlaySpans: [] },
+        chunkIdx: 0,
+        plan: v07Plan,
+        sources: v07Sources,
+        plateFiles: new Map(),
+        underlayPlateFiles: new Map(),
+        spriteFiles: new Map(),
+        blankPngPath: blankPng,
+        temporary: tmpV07Dir,
+        ffmpegExecutable: ffmpegExe,
+        h264Profile: { id: 'libx264', label: 'Software', hardware: false, transport: 'server' },
+        accelMode: 'balanced',
+        onChunkFrame: () => {},
+      });
+      assert.ok(existsSync(outMp4) && (await stat(outMp4)).size > 1000, 'v07 real FFmpeg encodeChunk produces valid MP4');
+      const probeJson = JSON.parse(execFileSync(ffprobeExe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=nb_frames', '-of', 'json', outMp4], { encoding: 'utf8' }));
+      assert.equal(Number(probeJson.streams[0].nb_frames), 45, 'v07 output MP4 has exact 45 frames');
+
+      // Verify sendcmd brightness actually shifts luma between dark early frames (0..3) and bright late frames (38..42) on standalone dynamicFilters clip
+      const dynOnlyState = {
+        fps: 30,
+        width: 160,
+        height: 90,
+        trackOrder: ['V1'],
+        tracks: { V1: { kind: 'video' } },
+        items: [
+          {
+            id: 'v_luma',
+            kind: 'video',
+            track: 'V1',
+            startFrame: 0,
+            durationInFrames: 30,
+            src: '/media/uploads/clipA.mp4',
+            keyframes: {
+              brightness: [{ frame: 0, value: 0.2 }, { frame: 14, value: 0.2 }, { frame: 15, value: 1.5 }],
+              contrast: [{ frame: 0, value: 1.0 }, { frame: 15, value: 1.2 }],
+              saturate: [{ frame: 0, value: 0 }, { frame: 15, value: 1 }],
+              blur: [{ frame: 0, value: 8 }, { frame: 14, value: 8 }, { frame: 15, value: 0 }],
+            },
+          },
+        ],
+      };
+      const { plan: dynPlan, sources: dynSources } = await inspectOverlayHybridExport({
+        state: dynOnlyState,
+        frameRange: [0, 29],
+        allowCompatSpans: true,
+        uploadsDirectory: tmpV07Dir,
+        assetsDirectory: tmpV07Dir,
+        ffmpegExecutable: ffmpegExe,
+        ffprobeExecutable: ffprobeExe,
+        resolveMediaSource: () => vidA,
+      });
+      const dynMp4 = await encodeChunk({
+        chunk: { from: 0, to: 30, spans: [{ from: 0, to: 30, sampleFrame: null }], underlaySpans: [] },
+        chunkIdx: 1,
+        plan: dynPlan,
+        sources: dynSources,
+        plateFiles: new Map(),
+        underlayPlateFiles: new Map(),
+        spriteFiles: new Map(),
+        blankPngPath: blankPng,
+        temporary: tmpV07Dir,
+        ffmpegExecutable: ffmpegExe,
+        h264Profile: { id: 'libx264', label: 'Software', hardware: false, transport: 'server' },
+        accelMode: 'balanced',
+        onChunkFrame: () => {},
+      });
+      const statsOut = execFileSync(ffmpegExe, ['-hide_banner', '-nostdin', '-i', dynMp4, '-vf', 'signalstats,metadata=print:file=-', '-f', 'null', '-'], { encoding: 'utf8' });
+      const yavgs = [...statsOut.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+      assert.equal(yavgs.length, 30);
+      assert.ok(yavgs[2] < 70 && yavgs[25] > 140, `sendcmd brightness shift verified (early=${yavgs[2]}, late=${yavgs[25]})`);
+    } finally {
+      await rm(tmpV07Dir, { recursive: true, force: true });
+    }
+
+    // Verify short WAV failing audioOk is removed from plan.audioSegments on _rebuildForExtraCompat (avoiding renderAudioTrack undefined source crash)
+    const tmpBadAudioDir = await mkdtemp(join(tmpdir(), 'overlay-bad-audio-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const shortWav = join(tmpBadAudioDir, 'shortSfx.wav');
+      const goodWav = join(tmpBadAudioDir, 'goodBgm.wav');
+      const bgPng = join(tmpBadAudioDir, 'bg.png');
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.2', '-c:a', 'pcm_s16le', shortWav], { stdio: 'ignore' });
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=4.0', '-c:a', 'pcm_s16le', goodWav], { stdio: 'ignore' });
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=160x90:d=0.1', '-frames:v', '1', bgPng], { stdio: 'ignore' });
+      const badAudioState = {
+        fps: 30,
+        width: 160,
+        height: 90,
+        trackOrder: ['V1', 'A1'],
+        tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } },
+        items: [
+          { id: 'bg1', kind: 'image', track: 'V1', startFrame: 0, durationInFrames: 150, src: '/media/uploads/bg.png' },
+          { id: 'sfx1', kind: 'audio', track: 'A1', startFrame: 0, durationInFrames: 30, src: '/media/uploads/shortSfx.wav' },
+          { id: 'bgm1', kind: 'audio', track: 'A1', startFrame: 30, durationInFrames: 120, src: '/media/uploads/goodBgm.wav' },
+        ],
+      };
+      const { plan: badAudioPlan, sources: badAudioSources } = await inspectOverlayHybridExport({
+        state: badAudioState,
+        frameRange: [0, 149],
+        allowCompatSpans: true,
+        uploadsDirectory: tmpBadAudioDir,
+        assetsDirectory: tmpBadAudioDir,
+        ffmpegExecutable: ffmpegExe,
+        ffprobeExecutable: ffprobeExe,
+        resolveMediaSource: (src) => {
+          if (src.endsWith('shortSfx.wav')) return shortWav;
+          if (src.endsWith('goodBgm.wav')) return goodWav;
+          return bgPng;
+        },
+      });
+      assert.ok(badAudioPlan, 'short audio compat rebuild still produces an eligible hybrid plan');
+      assert.ok(!badAudioPlan.audioSegments.some((s) => s.src.endsWith('shortSfx.wav')), 'bad audio src removed from plan.audioSegments');
+      assert.ok(badAudioPlan.audioSegments.every((s) => badAudioSources.has(s.src)), 'every remaining audioSegment has a probed source');
+      assert.ok(badAudioPlan.compatSpans.some((s) => s.from === 0 && s.to === 30 && s.compatAudio), 'shortSfx span downgraded to compatAudio');
+    } finally {
+      await rm(tmpBadAudioDir, { recursive: true, force: true });
+    }
+  }
+}
+
 console.log('[verify] overlay-hybrid unit checks passed');

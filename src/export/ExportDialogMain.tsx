@@ -53,7 +53,7 @@ function RenderBadge({ tab, renderEngine, engine, reason, accelMode, isSlowWarni
     : renderEngine === 'checking' ? t('正在检测本机') : t('本机自适应');
   const accelerated = Boolean(engine?.hardware);
   const title = engine?.hardware
-    ? t('显卡全链路参与：画图 + 硬解 + 压片')
+    ? (reason ? t(reason) : t('已启用硬件编码加速（各阶段实际硬件/CPU 分工以导出完成后明细为准）'))
     : (reason ? t(reason) : undefined);
   return <span className={`cc-export-local-badge${accelerated ? ' accelerated' : ''}`} title={title}><i />{label}</span>;
 }
@@ -165,6 +165,8 @@ function formatCompatClock(seconds: number): string {
 interface PreflightNoticeState {
   preflight: ExportRoutePreflight | null;
   checkingServer: boolean;
+  serverHardware: boolean;
+  serverEncoderLabel?: string;
   slowPct: number;
   fastPct: number;
   isSlowWarning: boolean;
@@ -205,7 +207,12 @@ function useExportPreflightNotice(state: TimelineState, model: ExportDialogModel
       : null),
     [state, model.tab, model.video.codec, model.video.fps, frameRange?.[0], frameRange?.[1], model.project, model.timelineId, mgTiming],
   );
-  const [probedState, setProbedState] = useState<{ key: string; preflight: ExportRoutePreflight } | null>(null);
+  const [probedState, setProbedState] = useState<{
+    key: string;
+    preflight: ExportRoutePreflight;
+    serverHardware: boolean;
+    serverEncoderLabel?: string;
+  } | null>(null);
   const queryKey = model.tab === 'video'
     ? `${model.video.codec}:${model.video.accelMode}:${model.video.resolution}:${model.video.fps}:${model.startFrame ?? ''}:${model.endFrameExclusive ?? ''}`
     : '';
@@ -233,9 +240,14 @@ function useExportPreflightNotice(state: TimelineState, model: ExportDialogModel
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
         });
         if (!response.ok || controller.signal.aborted) return;
-        const payload = await response.json() as { preflight?: ExportRoutePreflight };
+        const payload = await response.json() as { preflight?: ExportRoutePreflight; h264?: ExportEngineInfo };
         if (payload.preflight && !controller.signal.aborted) {
-          setProbedState({ key: queryKey, preflight: payload.preflight });
+          setProbedState({
+            key: queryKey,
+            preflight: payload.preflight,
+            serverHardware: Boolean(payload.h264?.hardware),
+            serverEncoderLabel: payload.h264?.label,
+          });
         }
       } catch {
         // Ignore abort / offline unit renders and fall back to shared planner summary.
@@ -261,17 +273,19 @@ function useExportPreflightNotice(state: TimelineState, model: ExportDialogModel
   ]);
 
   if (!localPreflight || model.workflow.progress?.phase === 'completed') {
-    return { preflight: null, checkingServer: false, slowPct: 0, fastPct: 100, isSlowWarning: false };
+    return { preflight: null, checkingServer: false, serverHardware: false, slowPct: 0, fastPct: 100, isSlowWarning: false };
   }
-  const matchedProbed = probedState?.key === queryKey ? probedState.preflight : null;
+  const matchedProbed = probedState?.key === queryKey ? probedState : null;
   const preflight = matchedProbed
     ? {
-      ...matchedProbed,
-      heavyOverlayWarnings: matchedProbed.heavyOverlayWarnings?.length
-        ? matchedProbed.heavyOverlayWarnings
+      ...matchedProbed.preflight,
+      heavyOverlayWarnings: matchedProbed.preflight.heavyOverlayWarnings?.length
+        ? matchedProbed.preflight.heavyOverlayWarnings
         : localPreflight.heavyOverlayWarnings,
     }
     : localPreflight;
+  const serverHardware = matchedProbed?.serverHardware ?? false;
+  const serverEncoderLabel = matchedProbed?.serverEncoderLabel;
   const checkingServer = !matchedProbed && model.tab === 'video' && model.video.codec === 'h264';
   const slowRatio = preflight.compatFrames / Math.max(1, preflight.totalFrames);
   const slowPct = Math.max(0, Math.min(100, Math.round(slowRatio * 100)));
@@ -280,12 +294,12 @@ function useExportPreflightNotice(state: TimelineState, model: ExportDialogModel
     && model.video.codec === 'h264'
     && !checkingServer
     && (preflight.mode === 'compat' || slowRatio > 0.3);
-  return { preflight, checkingServer, slowPct, fastPct, isSlowWarning };
+  return { preflight, checkingServer, serverHardware, serverEncoderLabel, slowPct, fastPct, isSlowWarning };
 }
 
 function ExportRoutePreflightNotice({ model, notice }: { model: ExportDialogModel; notice: PreflightNoticeState }) {
   const t = useT();
-  const { preflight, checkingServer, slowPct, fastPct, isSlowWarning } = notice;
+  const { preflight, checkingServer, serverHardware, serverEncoderLabel, slowPct, fastPct, isSlowWarning } = notice;
   if (!preflight) return null;
   const reasonText = preflight.reasons.map((r) => formatDeclineReason(r, t)).filter(Boolean).join('、');
   const message = checkingServer
@@ -293,7 +307,9 @@ function ExportRoutePreflightNotice({ model, notice }: { model: ExportDialogMode
     : model.video.accelMode === 'compat' && model.video.codec === 'h264'
       ? t('导出预检：当前为兼容模式（全程使用 CPU 稳妥画图、解码与压片）')
       : preflight.mode === 'fast'
-        ? t('导出预检：100% 极速通道 · 显卡参与：画图 / 硬解 / 压片')
+        ? (serverHardware
+          ? t('导出预检：100% 极速通道 · 支持硬件编码（{label}）', { label: serverEncoderLabel || t('显卡') })
+          : t('导出预检：100% 极速通道 · 软件编码 (CPU)'))
         : isSlowWarning
           ? t('慢速预警：当前约 {pct}% 画面（约 {sec} 秒）需逐帧精细渲染{reasons}，导出时间会明显变长。', {
             pct: slowPct,
@@ -301,11 +317,18 @@ function ExportRoutePreflightNotice({ model, notice }: { model: ExportDialogMode
             reasons: reasonText ? `（${reasonText}）` : '',
           })
           : preflight.mode === 'segmented'
-            ? t('导出预检：{pct}% 极速通道 + 约 {sec} 秒局部精细渲染{reasons} · 显卡参与：画图 / 硬解 / 压片', {
-              pct: fastPct,
-              sec: preflight.compatSeconds,
-              reasons: reasonText ? `（${reasonText}）` : '',
-            })
+            ? (serverHardware
+              ? t('导出预检：{pct}% 极速通道 + 约 {sec} 秒局部精细渲染{reasons} · 支持硬件编码（{label}）', {
+                pct: fastPct,
+                sec: preflight.compatSeconds,
+                reasons: reasonText ? `（${reasonText}）` : '',
+                label: serverEncoderLabel || t('显卡'),
+              })
+              : t('导出预检：{pct}% 极速通道 + 约 {sec} 秒局部精细渲染{reasons} · 软件编码 (CPU)', {
+                pct: fastPct,
+                sec: preflight.compatSeconds,
+                reasons: reasonText ? `（${reasonText}）` : '',
+              }))
             : t('导出预检：将走完整逐帧渲染{reasons}', { reasons: reasonText ? `（${reasonText}）` : '' });
   const visibleSpans = preflight.spanDetails.slice(0, 12);
   const extraSpans = preflight.spanDetails.length - visibleSpans.length;

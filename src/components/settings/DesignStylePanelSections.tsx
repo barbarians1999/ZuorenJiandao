@@ -170,13 +170,18 @@ function ColorsSection({ model, locale }: { model: Model; locale: Locale }) {
   </section>;
 }
 
+const LOCAL_FONT_CATALOG = FONT_CATALOG.filter((font) => font.loadable && font.source === 'bundled');
+
+function isChineseBundledFont(option: FontCatalogEntry): boolean {
+  return option.aliases.some((alias) => /[\u4e00-\u9fff]/.test(alias));
+}
+
 function useFontOptions(value: string): FontCatalogEntry[] {
   const query = value.trim();
   return useMemo(() => {
-    const loadable = FONT_CATALOG.filter((font) => font.loadable);
-    if (!query || loadable.some((font) => font.family.toLowerCase() === query.toLowerCase())) return loadable;
-    const hits = searchFontCatalog(query, FONT_CATALOG.length).filter((font) => font.loadable);
-    return hits.length ? hits : loadable;
+    if (!query || LOCAL_FONT_CATALOG.some((font) => font.family.toLowerCase() === query.toLowerCase())) return LOCAL_FONT_CATALOG;
+    const hits = searchFontCatalog(query, FONT_CATALOG.length).filter((font) => font.loadable && font.source === 'bundled');
+    return hits.length ? hits : LOCAL_FONT_CATALOG;
   }, [query]);
 }
 
@@ -228,8 +233,8 @@ function FontField({ label, role, value, onChange }: {
         onMouseDown={(event) => { event.preventDefault(); setOpen((current) => !current); }} style={caretBtn}>▾</button>
     </div>
     {open && <div style={fontMenu}>
-      <FontOptionGroup title={t('中文')} options={options.filter((option) => option.source === 'bundled')} onPick={pick} />
-      <FontOptionGroup title={t('西文')} options={options.filter((option) => option.source !== 'bundled')} onPick={pick} />
+      <FontOptionGroup title={t('中文')} options={options.filter(isChineseBundledFont)} onPick={pick} />
+      <FontOptionGroup title={t('西文')} options={options.filter((option) => !isChineseBundledFont(option))} onPick={pick} />
     </div>}
   </div>;
 }

@@ -262,4 +262,57 @@ assert.equal(controlPayloads.at(-1)?.action, 'retry');
 resetClientPreviewProxyCache();
 assert.equal(getProxySessionSummary().total, 0);
 
+// Broken proxy reporting notifies server and blocks stale server sync from resurrecting the exact broken URL.
+const brokenProxyClip = '/media/uploads/broken-proxy-clip.mp4';
+const brokenProxyUrlV1 = '/api/preview-proxy-file?src=%2Fmedia%2Fuploads%2Fbroken-proxy-clip.mp4&revision=100';
+const fixedProxyUrlV2 = '/api/preview-proxy-file?src=%2Fmedia%2Fuploads%2Fbroken-proxy-clip.mp4&revision=200';
+const brokenControlCalls: Array<Record<string, unknown>> = [];
+let serveFixedProxy = false;
+globalThis.fetch = async (input, init) => {
+  const url = String(input);
+  if (url.startsWith('/api/preview-proxy/control')) {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    brokenControlCalls.push(body);
+    if (body.action === 'retry') serveFixedProxy = true;
+    const proxy = body.action === 'playback-failed'
+      ? { status: 'ready', reason: 'high-hd-bitrate', previewSrc: brokenProxyUrlV1 }
+      : { status: 'ready', reason: 'retry', previewSrc: serveFixedProxy ? fixedProxyUrlV2 : brokenProxyUrlV1 };
+    return Response.json({
+      paused: false,
+      playbackPaused: false,
+      userPaused: false,
+      resolution: '720p',
+      summary: {
+        total: 1, queued: 0, probing: 0, running: 0, ready: 1, failed: 0, skipped: 0,
+        paused: false, playbackPaused: false, userPaused: false, resolution: '720p',
+        activeSrc: null, activeProgress: null,
+      },
+      items: [{
+        src: brokenProxyClip,
+        source: { src: brokenProxyClip, durationMs: 10_000, width: 1920, height: 1080, codec: 'h264', longGop: false },
+        proxy,
+        forced: false,
+      }],
+    });
+  }
+  return Response.json({
+    source: { src: brokenProxyClip, durationMs: 10_000, width: 1920, height: 1080, codec: 'h264', longGop: false },
+    proxy: { status: 'ready', reason: 'high-hd-bitrate', previewSrc: brokenProxyUrlV1 },
+  });
+};
+await requestPreviewProxy(brokenProxyClip);
+assert.equal(previewProxyState(brokenProxyClip).status, 'ready');
+reportPreviewPlaybackFailure(brokenProxyClip, 'proxy-decode-stalled');
+await Promise.resolve();
+await Promise.resolve();
+assert.equal(previewProxyState(brokenProxyClip).status, 'failed', 'stale ready response with same broken URL cannot resurrect broken proxy');
+assert.equal(brokenControlCalls.some((c) => c.action === 'playback-failed'), true, 'client notifies server of playback-failed proxy');
+await retryPreviewProxies([brokenProxyClip]);
+const recoveredState = previewProxyState(brokenProxyClip);
+assert.equal(recoveredState.status, 'ready', 'explicit retry producing a new revision URL recovers cleanly');
+if (recoveredState.status === 'ready') {
+  assert.equal(recoveredState.previewSrc, fixedProxyUrlV2);
+}
+resetClientPreviewProxyCache();
+
 console.log('previewMedia.verify: ok');

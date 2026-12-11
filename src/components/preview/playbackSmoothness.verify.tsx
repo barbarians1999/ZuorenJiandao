@@ -203,6 +203,31 @@ try {
     /data-caption-selection-owner="preview-caption"/,
   );
 
+  // Regression guard: overlays that unmount rootRef on overlaySleeping must re-observe on wake
+  // and never hide CaptionsLayer or lock transforms using a stale 0x0 size.
+  const captionPreviewEditorSource = readFileSync(new URL('../../captions/CaptionPreviewEditor.tsx', import.meta.url), 'utf8');
+  assert.match(
+    captionPreviewEditorSource,
+    /useEffect\(\(\)\s*=>\s*\{\s*if \(overlaySleeping\) return;[\s\S]*?new ResizeObserver\(measure\)[\s\S]*?\},\s*\[overlaySleeping\]\)/,
+    'CaptionPreviewEditor must re-attach ResizeObserver when waking from overlaySleeping',
+  );
+  assert.match(
+    captionPreviewEditorSource,
+    /const hasValidBox = Boolean\(box && box\.w > 0 && box\.h > 0\);[\s\S]*?const hiddenKey = hasValidBox && target/,
+    'CaptionPreviewEditor must require valid non-zero box dimensions before hiding CaptionsLayer',
+  );
+  assert.match(
+    captionPreviewEditorSource,
+    /data-caption-resize-handle=\{corner\.id\}/,
+    'CaptionPreviewEditor must expose corner handles for dragging caption size',
+  );
+  const transformOverlaySource = readFileSync(new URL('./PreviewTransformOverlay.tsx', import.meta.url), 'utf8');
+  assert.match(
+    transformOverlaySource,
+    /useEffect\(\(\)\s*=>\s*\{\s*if \(overlaySleeping\) return undefined;[\s\S]*?root\.isConnected[\s\S]*?width > 0 && height > 0[\s\S]*?\},\s*\[overlaySleeping\]\)/,
+    'PreviewTransformOverlay must re-attach ResizeObserver on wake and ignore disconnected/0x0 callbacks',
+  );
+
   const trackHeadHtml = renderToStaticMarkup(createElement(TrackHead, {
     trackId: 'V1',
     kind: 'video',

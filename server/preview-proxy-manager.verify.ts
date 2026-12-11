@@ -130,9 +130,36 @@ try {
   const forcedLight = manager.getStatus([lightSrc]).items[0];
   assert.equal(forcedLight?.proxy.status, 'ready', 'forced lightweight clip generates proxy when resumed');
 
+  // 3b. Client playback-failed report marks entry failed, survives intervening syncSession(),
+  //     and retry (even without explicit srcs) unlinks & rebuilds the broken proxy file.
+  const lightProxyFile = join(root, 'light.mp4.proxy-720-v2.mp4');
+  assert.equal(existsSync(lightProxyFile), true);
+  const encodeCountBefore = encodeOrder.length;
+  const failedSnap = await manager.markPlaybackFailed([lightSrc], 'media-error');
+  const failedLight = failedSnap.items.find((i) => i.src === lightSrc);
+  assert.equal(failedLight?.proxy.status, 'failed');
+  if (failedLight?.proxy.status === 'failed') {
+    assert.equal(failedLight.proxy.reason, 'proxy-playback-failed');
+  }
+  // An intervening syncSession (e.g. user pauses or seeks) must NOT resurrect the broken proxy file back to ready.
+  const syncedAfterFail = await manager.syncSession({
+    sources: [heavySrc, lightSrc],
+    mode: 'proxy',
+    playing: false,
+  });
+  const syncedLight = syncedAfterFail.items.find((i) => i.src === lightSrc);
+  assert.equal(syncedLight?.proxy.status, 'failed', 'syncSession must not resurrect a playback-failed proxy from disk');
+  if (syncedLight?.proxy.status === 'failed') {
+    assert.equal(syncedLight.proxy.reason, 'proxy-playback-failed');
+  }
+  await manager.retrySources();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(encodeOrder.length > encodeCountBefore, 'retrying all failed proxies unlinks old file and re-encodes');
+  assert.equal(manager.getStatus([lightSrc]).items[0]?.proxy.status, 'ready');
+
   // 4. Reset after cache clear wipes in-memory items cleanly
   manager.resetAfterCacheClear();
-  assert.equal(existsSync(join(root, 'light.mp4.proxy-720-v2.mp4')), true);
+  assert.equal(existsSync(lightProxyFile), true);
   assert.equal(manager.getStatus([lightSrc]).items[0]?.proxy.status, 'not-needed');
 
   manager.dispose();

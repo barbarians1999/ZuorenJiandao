@@ -1,7 +1,7 @@
 import { useRef, type CSSProperties, type ReactNode } from 'react';
 import { theme } from '../../theme';
 import type { PropSpec } from '../../types';
-import { FONT_CATALOG } from '../../fonts/googleFonts';
+import { FONT_CATALOG } from '../../fonts/googleFontCatalog';
 import { useT } from '../../i18n/locale';
 import { importMedia } from '../../media/upload';
 import { resolveInspectorTextAreaRows } from './inspectorTextArea';
@@ -97,15 +97,17 @@ function NumberField({ spec, value, onChange }: PropSchemaFieldProps) {
   );
 }
 
+const LOCAL_FONT_OPTIONS = FONT_CATALOG.filter((font) => font.source === 'bundled');
+
 function FontField({ spec, value, onChange }: PropSchemaFieldProps) {
   const t = useT();
   const selected = String(value ?? spec.defaultValue ?? 'Inter');
   return (
     <select className="cc-insp-select" value={selected} onChange={(event) => onChange(event.target.value)} style={{ fontFamily: selected }}>
-      {FONT_CATALOG.map((font) => <option key={font.family} value={font.family} style={{ fontFamily: font.family }}>
+      {LOCAL_FONT_OPTIONS.map((font) => <option key={font.family} value={font.family} style={{ fontFamily: font.family }}>
         {font.family}{font.aliases[0] ? ` · ${font.aliases[0]}` : ''}{font.loadable ? '' : ` ${t('(预览)')}`}
       </option>)}
-      {typeof value === 'string' && value && !FONT_CATALOG.some((font) => font.family === value) ? <option value={value}>{value}</option> : null}
+      {typeof value === 'string' && value && !LOCAL_FONT_OPTIONS.some((font) => font.family === value) ? <option value={value}>{value}</option> : null}
     </select>
   );
 }

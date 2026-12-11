@@ -247,6 +247,7 @@ export function loadTimelineFonts(
         return ensureFont(family, weights[0] ?? 400, {
           ...(weights.length ? { weights } : {}),
           ...(usedChars && usedChars.size > 0 ? { usedChars } : {}),
+          ...(opts?.tolerateErrors ? { timeoutMs: 4_000, maxAttempts: 1 } : {}),
         });
       }),
     ...collectReferencedFontAssetIds(state).map((id) => ensureReferencedAssetFont(id, state.assets ?? [])),

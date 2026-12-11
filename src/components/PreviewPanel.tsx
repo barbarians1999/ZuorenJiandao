@@ -33,6 +33,7 @@ import { useT } from '../i18n/locale';
 import { invokeAction } from '../shortcuts/actionRegistry';
 import { type ReviewOpenRequest } from '../review/ReviewCommentsButton';
 import { usePreviewProjectDoc } from '../media/previewMedia';
+import { extractOriginalPreviewSrc } from '../media/nativePlaybackGuard';
 import { setPlaybackBusy } from '../media/playbackActivity';
 import { loadTimelineView } from '../persist/sessionPrefs';
 import { PreviewProxyStatus } from './preview/PreviewSourceControls';
@@ -424,9 +425,16 @@ export const PreviewPanel = memo(function PreviewPanel({
       onPointerDownCapture={(event) => {
         const target = event.target as HTMLElement;
         const active = document.activeElement;
-        if (active instanceof HTMLElement && !event.currentTarget.contains(active)
-          && !target.closest('input, select, textarea, [contenteditable="true"]')) {
+        const targetIsEditable = Boolean(target.closest('input, select, textarea, [contenteditable="true"]'));
+        const activeIsLocalSelect = active instanceof HTMLSelectElement
+          && event.currentTarget.contains(active)
+          && !active.contains(target);
+        if (active instanceof HTMLElement && !targetIsEditable
+          && (!event.currentTarget.contains(active) || activeIsLocalSelect)) {
           active.blur();
+          if (activeIsLocalSelect) {
+            event.currentTarget.focus({ preventScroll: true });
+          }
         }
         if (!target.closest('button, input, select, textarea, [contenteditable="true"], [role="slider"]')) {
           event.currentTarget.focus({ preventScroll: true });
@@ -479,7 +487,7 @@ export const PreviewPanel = memo(function PreviewPanel({
             )}
             <div className="cc-preview-header-actions" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
               {state.items.length > 0 && (
-                <button type="button" onClick={() => setShowSafe((v) => !v)} aria-pressed={showSafe}
+                <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setShowSafe((v) => !v)} aria-pressed={showSafe}
                   title={t('切换安全区参考框')}
                   style={{
                     fontSize: 11, lineHeight: 1, padding: '3px 8px', borderRadius: 5, cursor: 'pointer',
@@ -535,7 +543,12 @@ export const PreviewPanel = memo(function PreviewPanel({
               const urls = [src, proxy.status === 'ready' ? proxy.previewSrc : ''].filter(Boolean);
               return urls.some((url) => new URL(url, window.location.href).href.split('#')[0] === failedBase);
             });
-            if (source) preview.requestFallback(source.src, 'media-error');
+            if (source) {
+              preview.requestFallback(source.src, 'media-error');
+              return;
+            }
+            const unwrapped = extractOriginalPreviewSrc(failedUrl);
+            if (unwrapped) preview.requestFallback(unwrapped, 'media-error');
           }}>
             <PreviewPlaybackRateContext.Provider value={playbackRate}>
               <LiveItemTransformContext.Provider value={liveTransformStore}>

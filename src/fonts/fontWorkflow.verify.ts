@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { captionFontPatch, captionFontKey, captionSelectedFontsPatch } from './captionFontScope';
 import { filterFontEntries, fontPickerEntries, mergeFontAssets, nextFontRecent } from './fontPickerModel';
 import { assetFontFamily, fontAssetMetadata } from '../../shared/desktop-fonts';
@@ -141,4 +142,36 @@ assert.equal(editedRows.length, 2);
 assert.equal(editedRows[0]?.fontOverride?.fontAssetId, asset.id, 'Selected display part reads the font written by its selection');
 assert.equal(editedRows[1]?.fontOverride, undefined, 'Changing one display part must not change its sibling');
 assert.deepEqual(editedFont.styleOverride, editedCaptions.styleOverride, 'Font changes preserve white text and stroke');
+
+// Font picker exposes only local/bundled/system/imported/generic fonts (no online Google fonts or unclosable busy lock).
+assert.equal(
+  entries.some((entry) => (entry.source as string) === 'google' || entry.family === 'Playfair Display' || entry.family === 'Noto Serif SC'),
+  false,
+  'fontPickerEntries must not include online Google fonts',
+);
+assert.equal(
+  filterFontEntries(entries, 'bundled', '宋体', [], []).every((entry) => entry.source === 'generic'),
+  true,
+  'searching 宋体 should match only local generic serif, never online Noto Serif SC',
+);
+assert.equal(filterFontEntries(entries, 'bundled', '思源宋体', [], []).length, 0);
+assert.equal(filterFontEntries(entries, 'bundled', 'Roboto', [], []).length, 0);
+assert.ok(filterFontEntries(entries, 'bundled', '思源', [], []).some((entry) => entry.family === 'Noto Sans SC'));
+
+const pickerSource = readFileSync(new URL('./FontPicker.tsx', import.meta.url), 'utf8');
+assert.doesNotMatch(pickerSource, /更多字体|联网字体/);
+assert.doesNotMatch(pickerSource, /\bensureFont\b/);
+assert.match(pickerSource, /aria-label=\{t\('关闭字体选择'\)\} onClick=/, 'FontPicker close button must never be disabled during loading');
+assert.match(pickerSource, /cancelPending/, 'FontPicker must support cancelling pending font loads');
+
+const sampleSource = readFileSync(new URL('./fontSample.ts', import.meta.url), 'utf8');
+assert.doesNotMatch(sampleSource, /\bensureFont\b/);
+assert.match(sampleSource, /SAMPLE_LOAD_TIMEOUT_MS/);
+
+const propFieldSource = readFileSync(new URL('../components/inspector/PropSchemaField.tsx', import.meta.url), 'utf8');
+assert.match(propFieldSource, /font\.source === 'bundled'/);
+
+const designStyleSource = readFileSync(new URL('../components/settings/DesignStylePanelSections.tsx', import.meta.url), 'utf8');
+assert.match(designStyleSource, /font\.source === 'bundled'/);
+
 console.log('fontWorkflow.verify: independent font/scope, preview identity, persistence, media/export references and picker search passed');

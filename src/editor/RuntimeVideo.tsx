@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Video as BrowserVideo, type VideoProps } from '@remotion/media';
 import { getInputProps, Html5Video, OffthreadVideo, useRemotionEnvironment } from 'remotion';
 import {
@@ -11,11 +11,15 @@ import {
   attachNativeMediaElementGuard,
   attachNativeVideoStallWatchdog,
   extractOriginalPreviewSrc,
+  isVideoHiddenBySequence,
   nativeAcceptableTimeShiftSeconds,
   releaseNativeVideoElement,
   withOpenEndedPreviewHash,
 } from '../media/nativePlaybackGuard';
 import { usePreviewPlaybackRate } from './PreviewPlaybackContext';
+
+const MAX_NATIVE_VIDEO_RECOVERIES = 2;
+const MAX_PROXY_VIDEO_RECOVERIES = 1;
 
 type RuntimeVideoProps = Pick<VideoProps,
   'src' | 'trimBefore' | 'trimAfter' | 'playbackRate' | 'volume' | 'style' | 'muted'> & {
@@ -66,7 +70,12 @@ export function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoP
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const watchdogCleanupRef = useRef<(() => void) | null>(null);
   const srcRef = useRef(props.src);
-  srcRef.current = props.src;
+  const recoveryCountRef = useRef(0);
+  if (srcRef.current !== props.src) {
+    srcRef.current = props.src;
+    recoveryCountRef.current = 0;
+  }
+  const [recoveryNonce, setRecoveryNonce] = useState(0);
   const isAlpha = usePreviewSourceAlpha(props.src);
   const globalPlaybackRate = usePreviewPlaybackRate();
 
@@ -82,9 +91,31 @@ export function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoP
     attachNativeMediaElementGuard(el);
     if (environment.isPlayer) {
       watchdogCleanupRef.current = attachNativeVideoStallWatchdog(el, {
+        isPremounted: () => isVideoHiddenBySequence(el),
+        onReady: () => {
+          recoveryCountRef.current = 0;
+        },
         onFallback: (reason) => {
           const originalSrc = extractOriginalPreviewSrc(srcRef.current);
           if (originalSrc) reportPreviewPlaybackFailure(originalSrc, reason);
+        },
+        onRecoverElement: (reason) => {
+          const current = srcRef.current ?? '';
+          const isProxy = current.includes('/api/preview-proxy-file');
+          // A proxy media-error already switches immediately back to the original source via onFallback.
+          if (reason === 'media-error' && isProxy) return;
+          const maxRecoveries = isProxy ? MAX_PROXY_VIDEO_RECOVERIES : MAX_NATIVE_VIDEO_RECOVERIES;
+          if (recoveryCountRef.current < maxRecoveries) {
+            recoveryCountRef.current += 1;
+            setRecoveryNonce((value) => value + 1);
+            return;
+          }
+          // If fresh element remounts still wedge on a proxy file, escalate so the
+          // player drops back to the original source instead of staying black.
+          if (isProxy) {
+            const originalSrc = extractOriginalPreviewSrc(current);
+            if (originalSrc) reportPreviewPlaybackFailure(originalSrc, 'proxy-decode-stalled');
+          }
         },
       });
     }
@@ -124,6 +155,7 @@ export function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoP
     return (
       <div ref={containerRef} style={{ width: '100%', height: '100%', display: 'contents' }}>
         <Html5Video
+          key={`${recoveryNonce}:${props.src ?? ''}`}
           {...props}
           ref={handleNativeVideoRef}
           src={withOpenEndedPreviewHash(props.src)}
@@ -131,7 +163,8 @@ export function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoP
           style={style}
           pauseWhenBuffering={false}
           onError={() => {
-            // Native <video> error events still reach PreviewPanel's onErrorCapture for fallback.
+            const originalSrc = extractOriginalPreviewSrc(srcRef.current);
+            if (originalSrc) reportPreviewPlaybackFailure(originalSrc, 'media-error');
           }}
         />
       </div>

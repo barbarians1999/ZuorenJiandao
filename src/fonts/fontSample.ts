@@ -1,7 +1,24 @@
 import type { FontPickerEntry } from './fontPickerModel';
-import { ensureFont } from './googleFonts';
+import { isGenericFontFamily } from './googleFontCatalog';
+import { ensureLocalFont, findLocalFont } from './localFonts';
 import { ensureAssetFont } from './assetFonts';
 import { assetFontFamily } from '../../shared/desktop-fonts';
+
+const SAMPLE_LOAD_TIMEOUT_MS = 5_000;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 interface Preview { family: string; face?: FontFace }
 const samples = new Map<string, Promise<Preview>>();
@@ -31,7 +48,10 @@ export function loadFontSample(entry: FontPickerEntry): Promise<Preview> {
       return result;
     }
     if (!entry.face) {
-      await ensureFont(entry.family);
+      if (!isGenericFontFamily(entry.family)) {
+        if (!findLocalFont(entry.family)) throw new Error('仅支持预览本地字体');
+        await ensureLocalFont(entry.family);
+      }
       const result = { family: entry.family };
       resolvedSamples.set(cacheKey, result);
       return result;
@@ -56,7 +76,9 @@ export function loadFontSample(entry: FontPickerEntry): Promise<Preview> {
     }
     return result;
   };
-  const promise = queue.then(run).catch((error: unknown) => { samples.delete(cacheKey); resolvedSamples.delete(cacheKey); throw error; });
+  const promise = queue
+    .then(() => withTimeout(run(), SAMPLE_LOAD_TIMEOUT_MS, '字体预览超时'))
+    .catch((error: unknown) => { samples.delete(cacheKey); resolvedSamples.delete(cacheKey); throw error; });
   queue = promise.catch(() => undefined);
   samples.set(cacheKey, promise);
   return promise;

@@ -90,6 +90,7 @@ interface ProxyEntry {
 
 const proxyEntries = new Map<string, ProxyEntry>();
 const hardFailedPlaybackSrcs = new Set<string>();
+const brokenProxyUrls = new Map<string, string>();
 
 function proxyEntry(src: string): ProxyEntry {
   let entry = proxyEntries.get(src);
@@ -317,6 +318,10 @@ function applyServerSnapshot(snapshot: ServerProxySnapshot, expectedRevision: nu
   for (const item of snapshot.items) {
     const entry = proxyEntry(item.src);
     const forced = Boolean(item.forced);
+    // Never let a stale server sync resurrect the exact proxy URL that already failed playback.
+    if (item.proxy.status === 'ready' && brokenProxyUrls.get(item.src) === item.proxy.previewSrc) {
+      continue;
+    }
     const nextSig = statusSignature(item.proxy, forced);
     const changed = entry.signature !== nextSig;
     entry.signature = nextSig;
@@ -340,6 +345,7 @@ function applyServerSnapshot(snapshot: ServerProxySnapshot, expectedRevision: nu
       };
       if (item.proxy.status === 'ready') {
         hardFailedPlaybackSrcs.delete(item.src);
+        brokenProxyUrls.delete(item.src);
       }
       recordAudioPresence(item.src, entry.response);
       recordAlphaPresence(item.src, entry.response);
@@ -459,6 +465,11 @@ export function forcePreviewProxy(srcs: string | readonly string[]): Promise<voi
 
 export function retryPreviewProxies(srcs?: readonly string[]): Promise<void> {
   const list = srcs?.filter(isPreviewable);
+  if (list?.length) {
+    for (const src of list) brokenProxyUrls.delete(src);
+  } else {
+    brokenProxyUrls.clear();
+  }
   return sendProxyControl({ action: 'retry', ...(list?.length ? { srcs: list } : {}) });
 }
 
@@ -475,6 +486,7 @@ export function resetClientPreviewProxyCache(): void {
     syncTimer = null;
   }
   hardFailedPlaybackSrcs.clear();
+  brokenProxyUrls.clear();
   for (const entry of proxyEntries.values()) {
     entry.controller?.abort();
     entry.controller = null;
@@ -632,6 +644,7 @@ export function requestPreviewProxy(src: string, force = false, retry = false, p
 
 /** Explicit user action only: failed results remain cached until this is called. */
 export function retryPreviewProxy(src: string): Promise<void> {
+  brokenProxyUrls.delete(src);
   return requestPreviewProxy(src, true, true);
 }
 
@@ -646,12 +659,13 @@ export function reportPreviewPlaybackFailure(src: string, error = 'preview media
     }
     return;
   }
-  // Never permanently kill a healthy ready proxy because of a transient stall/seek jitter.
+  // Never permanently kill a healthy ready proxy because of a single transient stall/seek jitter.
   if (isStallOnly) {
     console.warn(`[preview-proxy] transient decode stall on ready proxy for ${src}; keeping ready proxy`);
     return;
   }
   hardFailedPlaybackSrcs.add(src);
+  brokenProxyUrls.set(src, entry.response.proxy.previewSrc);
   entry.response = {
     ...entry.response,
     proxy: {
@@ -664,6 +678,7 @@ export function reportPreviewPlaybackFailure(src: string, error = 'preview media
   entry.loadingState = null;
   entry.signature = `failed:proxy-playback-failed:${error}:${entry.force}`;
   notify(entry);
+  void sendProxyControl({ action: 'playback-failed', srcs: [src], error });
 }
 
 export function mediaPosterUrl(src: string | undefined): string | undefined {

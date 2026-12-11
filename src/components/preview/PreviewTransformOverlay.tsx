@@ -201,16 +201,26 @@ export function PreviewTransformOverlay({
   stateRef.current = state;
   const endHistoryRef = useRef(onEndHistoryGesture);
   endHistoryRef.current = onEndHistoryGesture;
+  const overlaySleeping = (playing || scrubbing) && !gestureRef.current && !textAutoEdit;
 
   useEffect(() => {
+    if (overlaySleeping) return undefined;
     const root = rootRef.current;
-    if (!root || typeof ResizeObserver === 'undefined') return undefined;
-    const measure = () => setPreviewSize({ width: root.clientWidth, height: root.clientHeight });
+    if (!root) return undefined;
+    const measure = () => {
+      if (!root.isConnected) return;
+      const width = root.clientWidth;
+      const height = root.clientHeight;
+      if (width > 0 && height > 0) {
+        setPreviewSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(root);
-    measure();
     return () => observer.disconnect();
-  }, []);
+  }, [overlaySleeping]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -249,7 +259,6 @@ export function PreviewTransformOverlay({
     }
   }, [playing, scrubbing, playerRef]);
 
-  const overlaySleeping = (playing || scrubbing) && !gestureRef.current && !textAutoEdit;
   const candidates = useMemo(() => (overlaySleeping ? [] : visiblePreviewCandidates(state, frame)), [overlaySleeping, frame, state]);
   const baseSelectedCandidate = useMemo(
     () => state.width > 0 && state.height > 0

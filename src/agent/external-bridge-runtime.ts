@@ -432,6 +432,10 @@ export class ExternalBridgeRuntime {
     );
   }
 
+  hasActiveSession(): boolean {
+    return Boolean(findActiveExternalSession(this.sessions));
+  }
+
   /** Force-discard every active session (used by the Settings UI recovery button). */
   async forceDiscardAllActiveSessions(): Promise<number> {
     let released = 0;

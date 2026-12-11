@@ -107,21 +107,27 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function loadSingleShard(shard: SelectedGoogleFontShard, resolvedUrl: string): Promise<void> {
+async function loadSingleShard(
+  shard: SelectedGoogleFontShard,
+  resolvedUrl: string,
+  opts?: { timeoutMs?: number; maxAttempts?: number },
+): Promise<void> {
+  const timeoutMs = opts?.timeoutMs ?? SHARD_ATTEMPT_TIMEOUT_MS;
+  const maxAttempts = Math.max(1, opts?.maxAttempts ?? SHARD_MAX_ATTEMPTS);
   let lastError: unknown;
-  for (let attempt = 1; attempt <= SHARD_MAX_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const face = new FontFace(shard.family, `url(${resolvedUrl}) format('woff2')`, {
       weight: shard.weight,
       style: shard.style,
       ...(shard.unicodeRange ? { unicodeRange: shard.unicodeRange } : {}),
     });
     try {
-      await loadFontFaceWithTimeout(face, SHARD_ATTEMPT_TIMEOUT_MS);
+      await loadFontFaceWithTimeout(face, timeoutMs);
       document.fonts.add(face);
       return;
     } catch (error: unknown) {
       lastError = error;
-      if (attempt < SHARD_MAX_ATTEMPTS) {
+      if (attempt < maxAttempts) {
         const waitMs = RETRY_BACKOFF_MS[attempt - 1] ?? 1200;
         await sleep(waitMs);
       }
@@ -130,12 +136,15 @@ async function loadSingleShard(shard: SelectedGoogleFontShard, resolvedUrl: stri
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-function ensureShardLoaded(shard: SelectedGoogleFontShard): Promise<void> {
+function ensureShardLoaded(
+  shard: SelectedGoogleFontShard,
+  opts?: { timeoutMs?: number; maxAttempts?: number },
+): Promise<void> {
   const resolvedUrl = resolveCachedFontUrl(shard.url);
   const key = `${shard.family}\0${shard.style}\0${shard.weight}\0${shard.subset}\0${resolvedUrl}`;
   const cached = shardPromises.get(key);
   if (cached) return cached;
-  const pending = loadSingleShard(shard, resolvedUrl).catch((error: unknown) => {
+  const pending = loadSingleShard(shard, resolvedUrl, opts).catch((error: unknown) => {
     shardPromises.delete(key);
     throw error;
   });
@@ -160,7 +169,7 @@ async function runWithConcurrency<T>(items: readonly T[], limit: number, worker:
 export async function ensureFont(
   family: string,
   fontWeight = 400,
-  opts?: { weights?: readonly number[]; usedChars?: ReadonlySet<number> },
+  opts?: { weights?: readonly number[]; usedChars?: ReadonlySet<number>; timeoutMs?: number; maxAttempts?: number },
 ): Promise<void> {
   if (isGenericFontFamily(family)) return;
   const canonical = resolveCanonicalFamily(family);
@@ -179,7 +188,7 @@ export async function ensureFont(
   if (!shards.length) return;
 
   try {
-    await runWithConcurrency(shards, MAX_CONCURRENT_SHARD_LOADS, ensureShardLoaded);
+    await runWithConcurrency(shards, MAX_CONCURRENT_SHARD_LOADS, (shard) => ensureShardLoaded(shard, opts));
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(

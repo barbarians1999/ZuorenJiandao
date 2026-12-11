@@ -212,6 +212,11 @@ export class PreviewProxyManager {
         };
         return;
       }
+      if (!sourceChanged && entry.proxy.status === 'failed' && entry.proxy.reason === 'proxy-playback-failed') {
+        entry.wantsProbe = false;
+        entry.wantsEncode = false;
+        return;
+      }
       if (existsSync(proxyPath)) {
         this.deps.touchAccess(proxyPath);
         const previewSrc = await buildProxyFileUrl(entry.src, proxyPath, preserveAlpha, entry.resolution);
@@ -571,7 +576,8 @@ export class PreviewProxyManager {
       await this.refreshItemFromDisk(entry, 'proxy', epochAtStart);
     }));
     this.pump();
-    return this.snapshotFor(this.priorityOrder.length ? this.priorityOrder : targets, res);
+    const snapshotSources = [...new Set([...this.priorityOrder, ...targets])];
+    return this.snapshotFor(snapshotSources, res);
   }
 
   async retrySources(srcs?: readonly string[], resolution?: PreviewProxyResolution): Promise<ProxySessionSnapshot> {
@@ -603,7 +609,30 @@ export class PreviewProxyManager {
       await this.refreshItemFromDisk(entry, entry.forced ? 'proxy' : this.activeMode, epochAtStart);
     }));
     this.pump();
-    return this.snapshotFor(this.priorityOrder.length ? this.priorityOrder : targets, res);
+    const snapshotSources = [...new Set([...this.priorityOrder, ...targets])];
+    return this.snapshotFor(snapshotSources, res);
+  }
+
+  async markPlaybackFailed(
+    srcs: readonly string[],
+    error = 'proxy playback failed',
+    resolution?: PreviewProxyResolution,
+  ): Promise<ProxySessionSnapshot> {
+    const res = this.currentResolution(resolution);
+    const targets = [...new Set(srcs.filter(Boolean))];
+    for (const src of targets) {
+      const entry = this.getOrCreateEntry(src, res);
+      entry.wantsProbe = false;
+      entry.wantsEncode = false;
+      entry.proxy = {
+        status: 'failed',
+        reason: 'proxy-playback-failed',
+        error,
+        friendlyError: '代理视频解码失败，已暂切回原片，可点击重试',
+      };
+    }
+    const snapshotSources = [...new Set([...this.priorityOrder, ...targets])];
+    return this.snapshotFor(snapshotSources, res);
   }
 
   resetAfterCacheClear(): void {

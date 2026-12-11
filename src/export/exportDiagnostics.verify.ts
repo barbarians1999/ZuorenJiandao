@@ -40,4 +40,29 @@ assert.match(fallback.summary, /完整逐帧渲染（因含特殊转场效果未
 assert.match(fallback.summary, /耗时 2分10秒/);
 
 assert.equal(formatExportDiagnostics(null, null, t), null);
+
+const camFallback = formatExportDiagnostics(
+  {
+    route: 'remotion',
+    fallbackReasons: { hybrid: 'virtual-camera' },
+    timingsMs: { total: 5_000 },
+  },
+  null,
+  t,
+);
+assert.ok(camFallback);
+assert.match(camFallback.summary, /含虚拟镜头或父子联动/);
+
+const customFilterFallback = formatExportDiagnostics(
+  {
+    route: 'remotion',
+    fallbackReasons: { hybrid: 'filter:hueRotate' },
+    timingsMs: { total: 5_000 },
+  },
+  null,
+  t,
+);
+assert.ok(customFilterFallback);
+assert.match(customFilterFallback.summary, /含特殊画面滤镜/);
+
 console.log('exportDiagnostics.verify: passed');
