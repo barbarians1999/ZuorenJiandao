@@ -10,6 +10,7 @@ import {
 import { localVideoPath } from './native-video.mjs';
 import {
   h264FfmpegOverride,
+  isFatalSystemOrBinaryError,
   renderFfmpegOverride,
   resolveH264VideoBitrate,
   STRIP_METADATA_ARGS,
@@ -123,6 +124,7 @@ export function resolveHybridWorkerCount({
   height = 1080,
   freeMemBytes = freemem(),
   hardware = false,
+  encoderId = '',
   accelMode = 'balanced',
   envMaxWorkers = process.env.CC_HYBRID_MAX_WORKERS,
 } = {}) {
@@ -143,6 +145,10 @@ export function resolveHybridWorkerCount({
 
   if (useHardwareWorkers && (width >= 3840 || height >= 2160)) {
     desired = Math.min(desired, accelMode === 'fast' ? 3 : 2);
+  }
+  // AMD consumer AMF + D3D11VA hardware sessions contend heavily above 2 parallel 1080p decode+encode workers.
+  if (useHardwareWorkers && encoderId === 'h264_amf') {
+    desired = Math.min(desired, 2);
   }
   if (Number.isFinite(freeMemBytes) && freeMemBytes > 0) {
     if (accelMode === 'fast' && useHardwareWorkers) {
@@ -3802,6 +3808,7 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
       const chain = [
         `aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo`,
         ...buildAtempoChain(rate),
+        'apad',
         `atrim=end_sample=${targetSamples}`,
         'asetpts=PTS-STARTPTS',
       ];
@@ -3897,8 +3904,8 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
 
     const batchSamples = Math.max(1, batchEndSample - batchStartSample);
     const combinedFilter = concatLabels.length === 1
-      ? `${filters.join(';')};${concatLabels[0]}atrim=end_sample=${batchSamples}[aout]`
-      : `${filters.join(';')};${concatLabels.join('')}concat=n=${concatLabels.length}:v=0:a=1,atrim=end_sample=${batchSamples}[aout]`;
+      ? `${filters.join(';')};${concatLabels[0]}apad=whole_len=${batchSamples},atrim=end_sample=${batchSamples}[aout]`
+      : `${filters.join(';')};${concatLabels.join('')}concat=n=${concatLabels.length}:v=0:a=1,apad=whole_len=${batchSamples},atrim=end_sample=${batchSamples}[aout]`;
     const filterArgs = await filterComplexArgs(combinedFilter, filterScriptBase);
 
     await run(ffmpegExecutable, [
@@ -3960,7 +3967,7 @@ export async function renderAudioTrack({ plan, sources, temporary, ffmpegExecuta
   const mixedWav = path.join(temporary, 'audio-mixed.wav');
   const mixArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   for (const wav of laneWavs) mixArgs.push('-i', wav);
-  const mixFilter = `amix=inputs=${laneWavs.length}:normalize=0:dropout_transition=0,atrim=end_sample=${totalSamples}[amixout]`;
+  const mixFilter = `amix=inputs=${laneWavs.length}:duration=longest:normalize=0:dropout_transition=0,apad=whole_len=${totalSamples},atrim=end_sample=${totalSamples}[amixout]`;
   const mixFilterArgs = await filterComplexArgs(mixFilter, path.join(temporary, 'filter-audio-mix.txt'));
   mixArgs.push(
     ...mixFilterArgs,
@@ -4344,6 +4351,19 @@ export function computeHybridPlateWeight(totalPlateCount, totalFrames, hardware 
  * 2) Encode chunked MP4 video in parallel via FFmpeg + sparse `ffconcat` overlay + hardware encoder.
  * 3) Render/mix audio to lossless PCM WAV and losslessly mux `-c:v copy -c:a aac`.
  */
+function parseBitrateBps(value, fallbackBps) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string') {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$/i.exec(value);
+    if (m) {
+      const mul = m[2].toLowerCase() === 'm' ? 1_000_000 : m[2].toLowerCase() === 'k' ? 1_000 : 1;
+      const parsed = Number(m[1]) * mul;
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return fallbackBps;
+}
+
 export async function tryOverlayHybridExport(options, dependencies = {}) {
   const startedAt = Date.now();
   const inspected = await inspectOverlayHybridExport(options, dependencies);
@@ -4370,7 +4390,12 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
   const outputDirectory = path.dirname(path.resolve(outputLocation));
   await mkdir(outputDirectory, { recursive: true });
   const seconds = plan.frames / plan.fps;
-  checkDisk(outputDirectory, seconds * ((Number(videoBitrate) || 30_000_000) / 8 * 2 + 48000 * 2 * 4));
+  const defaultBitrateBps = parseBitrateBps(
+    resolveH264VideoBitrate({ width: plan.outputWidth, height: plan.outputHeight, fps: plan.fps }),
+    10_000_000,
+  );
+  const estimatedBitrateBps = parseBitrateBps(videoBitrate, defaultBitrateBps);
+  checkDisk(outputDirectory, seconds * (estimatedBitrateBps / 8 * 2 + 48000 * 2 * 4));
   const checkResources = () => checkDisk(outputDirectory);
   const temporary = await mkdtemp(path.join(outputDirectory, '.zuoren-hybrid-'));
   const stagingOut = path.join(temporary, 'final.mp4');
@@ -4489,6 +4514,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       frames: plan.frames,
       ...workerSize,
       hardware: Boolean(profile?.hardware),
+      encoderId: profile?.id ?? '',
       accelMode,
     });
     let concurrencyFallback = false;
@@ -4514,6 +4540,7 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         frames: plan.frames,
         ...workerSize,
         hardware: Boolean(activeProfile?.hardware),
+        encoderId: activeProfile?.id ?? '',
         accelMode,
       });
       usedWorkers = workerCount;
@@ -4810,8 +4837,18 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
       }
 
       const muxArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', videoOnlyFile];
-      if (audioWav) muxArgs.push('-i', audioWav, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest');
-      else muxArgs.push('-map', '0:v:0', '-c:v', 'copy', '-an');
+      if (audioWav) {
+        const totalSamples = Math.max(1, Math.round((plan.frames / plan.fps) * 48000));
+        muxArgs.push(
+          '-i', audioWav,
+          '-map', '0:v:0', '-map', '1:a:0',
+          '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+          '-ar', '48000',
+          '-af', `apad=whole_len=${totalSamples},atrim=end_sample=${totalSamples},asetpts=N/SR/TB`,
+        );
+      } else {
+        muxArgs.push('-map', '0:v:0', '-c:v', 'copy', '-an');
+      }
       muxArgs.push(...STRIP_METADATA_ARGS, '-movflags', '+faststart', '-y', stagingOut);
       const timeoutMs = exportFinalizationTimeoutMs({
         frames: plan.frames, fps: plan.fps, inputBytes: await totalFileBytes([videoOnlyFile, audioWav]),
@@ -4833,12 +4870,18 @@ export async function tryOverlayHybridExport(options, dependencies = {}) {
         frames: plan.frames,
         ...workerSize,
         hardware: Boolean(activeProfile?.hardware),
+        encoderId: activeProfile?.id ?? '',
         accelMode,
       });
       try {
         return await runEncodingAttempt(activeProfile, initialWorkers);
       } catch (err) {
-        if (signal.aborted || !activeProfile?.hardware || initialWorkers <= 1) throw err;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (signal.aborted || !activeProfile?.hardware || initialWorkers <= 1
+          || isFatalSystemOrBinaryError(err)
+          || /Overlay-hybrid final output produced \d+ frames/i.test(errMsg)) {
+          throw err;
+        }
         const reducedWorkers = Math.max(1, Math.floor(initialWorkers / 2));
         console.warn(`[render] overlay-hybrid ${activeProfile.label} failed with ${initialWorkers} workers; retrying with ${reducedWorkers}: ${err instanceof Error ? err.message : String(err)}`);
         concurrencyFallback = true;

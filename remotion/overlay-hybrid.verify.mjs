@@ -415,6 +415,7 @@ const complexState = () => ({
 {
   const gib = 1024 ** 3;
   assert.equal(resolveHybridWorkerCount({ cores: 16, frames: 3000, width: 1920, height: 1080, freeMemBytes: 16 * gib, hardware: true, envMaxWorkers: '' }), 4);
+  assert.equal(resolveHybridWorkerCount({ cores: 16, frames: 3000, width: 1920, height: 1080, freeMemBytes: 16 * gib, hardware: true, encoderId: 'h264_amf', envMaxWorkers: '' }), 2, 'h264_amf caps parallel hardware workers at 2');
   assert.equal(resolveHybridWorkerCount({ cores: 16, frames: 3000, width: 3840, height: 2160, freeMemBytes: 16 * gib, hardware: true, envMaxWorkers: '' }), 2, '4K+ caps hardware concurrency at 2');
   assert.equal(resolveHybridWorkerCount({ cores: 16, frames: 3000, width: 1920, height: 1080, freeMemBytes: 3 * gib, hardware: true, envMaxWorkers: '' }), 1, 'low free memory caps at 1');
   assert.equal(resolveHybridWorkerCount({ cores: 16, frames: 3000, width: 1920, height: 1080, freeMemBytes: 6 * gib, hardware: true, envMaxWorkers: '' }), 2, 'moderate free memory caps at 2');
@@ -2605,6 +2606,45 @@ const complexState = () => ({
       assert.ok(badAudioPlan.compatSpans.some((s) => s.from === 0 && s.to === 30 && s.compatAudio), 'shortSfx span downgraded to compatAudio');
     } finally {
       await rm(tmpBadAudioDir, { recursive: true, force: true });
+    }
+
+    // Verify slightly-short audio within 0.1s probe tolerance (e.g. 160 samples short) is padded and never drops a video frame during final mux.
+    const tmpShortTolDir = await mkdtemp(join(tmpdir(), 'overlay-short-tol-'));
+    try {
+      const { execFileSync } = await import('node:child_process');
+      const vid60 = join(tmpShortTolDir, 'v60.mp4');
+      const wavShort = join(tmpShortTolDir, 'a_short.wav');
+      const outShortTol = join(tmpShortTolDir, 'out_short_tol.mp4');
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=30:d=2', '-frames:v', '60', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', vid60], { stdio: 'ignore' });
+      execFileSync(ffmpegExe, ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-af', 'atrim=end_sample=95840', '-c:a', 'pcm_s16le', wavShort], { stdio: 'ignore' });
+      const shortTolState = {
+        fps: 30,
+        width: 160,
+        height: 90,
+        trackOrder: ['V1', 'A1'],
+        tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } },
+        items: [
+          { id: 'v60', kind: 'video', track: 'V1', startFrame: 0, durationInFrames: 60, src: '/media/uploads/v60.mp4' },
+          { id: 'a_short', kind: 'audio', track: 'A1', startFrame: 0, durationInFrames: 60, src: '/media/uploads/a_short.wav' },
+        ],
+      };
+      const shortTolRes = await tryOverlayHybridExport({
+        state: shortTolState,
+        frameRange: [0, 59],
+        outputLocation: outShortTol,
+        allowCompatSpans: true,
+        uploadsDirectory: tmpShortTolDir,
+        assetsDirectory: tmpShortTolDir,
+        ffmpegExecutable: ffmpegExe,
+        ffprobeExecutable: ffprobeExe,
+        resolveMediaSource: (src) => (src.endsWith('.wav') ? wavShort : vid60),
+        renderOverlayPlates: async () => ({ spans: [{ from: 0, to: 60, sampleFrame: null }], plateFiles: new Map() }),
+      }, { checkDisk: () => {} });
+      assert.equal(shortTolRes.renderRoute, 'hybrid');
+      const shortProbe = JSON.parse(execFileSync(ffprobeExe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=nb_frames', '-of', 'json', outShortTol], { encoding: 'utf8' }));
+      assert.equal(Number(shortProbe.streams[0].nb_frames), 60, 'slightly-short audio within tolerance keeps exact 60 video frames');
+    } finally {
+      await rm(tmpShortTolDir, { recursive: true, force: true });
     }
   }
 }

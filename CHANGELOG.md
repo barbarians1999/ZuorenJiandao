@@ -6,6 +6,19 @@ All notable changes to ZuorenJiandao are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/).  
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.4] - 2026-12-13
+
+### 长片导出稳定性与防丢帧修复
+- **音频末尾微差防裁帧修复（`remotion/overlay-hybrid.mjs`、`remotion/overlay-hybrid.verify.mjs`）**：
+  - 在 `renderAudioTrack` 分段、批次与混音滤波链以及最终封装阶段补齐 `apad` + 精确样本长度裁剪，并移除最终封装时的 `-shortest` 参数（对齐直导硬编通道），彻底解决音频比时间线短几毫秒（如 0.003s）时最终 MP4 被裁掉最后一帧（`76223 -> 76222`）导致整片导出失败的问题；新增短音频容差不丢帧回归测试。
+- **超长工程大量贴图防 GPU 通道耗尽（`remotion/render.mjs`）**：
+  - `renderOverlayPlates` 对超过 400 张的贴图自动分批轮换浏览器实例（`OVERLAY_PLATE_BROWSER_BATCH = 400`），防止长片一次连续渲染上千张字幕/图表 PNG 时触发 Chromium ANGLE `SharedImageManager::ProduceSkia` 异常或卡死。
+- **自动码率磁盘预算修正与 AMD 硬件并发限流（`remotion/overlay-hybrid.mjs`）**：
+  - 新增 `parseBitrateBps`，修复 `videoBitrate` 为默认未指定或字符串格式时回落到 30Mbps 导致启动前磁盘空间预算虚高（如 42 分钟 1080p 误报需要 20GB+）的问题；
+  - 对 `h264_amf` 硬件混合编码并发路数上限收敛至 2 路，避免空闲内存充裕时 4 路并发导致 AMD D3D11VA/AMF 通道争抢降速；跳过对确定性终帧数不匹配及致命系统错误的无效 1 路重跑。
+- **动画与文本退场方向文案明确化（`src/editor/clipAnimation.ts`、`src/editor/textStyles.ts`）**：
+  - 明确标注各推入/滑入/甩入动画对应的具体退场方向。
+
 ## [0.7.3] - 2026-12-11
 
 ### 导出稳定性止损修复与兼容兜底完善

@@ -420,6 +420,8 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
   const plateFiles = new Map();
   let glFallback = false;
   let activeGl = preferredGl;
+  // Recycle Chromium periodically on large plate exports to prevent ANGLE SharedImage mailbox exhaustion.
+  const OVERLAY_PLATE_BROWSER_BATCH = 400;
 
   const renderFrameList = async (composition, browser, framesList, glMode, offsetCount = 0, totalCount = framesList.length) => {
     const overlayConcurrency = framesList.length >= 20
@@ -460,7 +462,28 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
     await runBatch(alphaFrames, baseInputProps, 'png');
   };
 
+  const renderRemainingBatches = async (glMode) => {
+    const pendingAll = framesToRender.filter((f) => !plateFiles.has(f));
+    if (!pendingAll.length) return;
+    const completedCount = framesToRender.length - pendingAll.length;
+    const batchSelectionCommon = { ...selectionCommon, inputProps: baseInputProps };
+    for (let i = 0; i < pendingAll.length; i += OVERLAY_PLATE_BROWSER_BATCH) {
+      signal?.throwIfAborted();
+      const batch = pendingAll.slice(i, i + OVERLAY_PLATE_BROWSER_BATCH);
+      const offsetCount = completedCount + i;
+      await withAbortableCompositionSelection({
+        signal,
+        glBackend: glMode,
+        selectionOptions: batchSelectionCommon,
+        run: async (composition, browser) => {
+          await renderFrameList(composition, browser, batch, glMode, offsetCount, framesToRender.length);
+        },
+      });
+    }
+  };
+
   try {
+    let remainingStart = 0;
     await withAbortableCompositionSelection({
       signal,
       glBackend: preferredGl,
@@ -472,9 +495,15 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
         computedSpans = sparse.spans;
         framesToRender = sparse.framesToRender;
         if (!framesToRender.length) return;
-        await renderFrameList(composition, browser, framesToRender, preferredGl, 0, framesToRender.length);
+        const firstBatch = framesToRender.slice(0, OVERLAY_PLATE_BROWSER_BATCH);
+        remainingStart = firstBatch.length;
+        await renderFrameList(composition, browser, firstBatch, preferredGl, 0, framesToRender.length);
       },
     });
+    if (remainingStart < framesToRender.length) {
+      await collectCompletedOverlayPlates(platesDir, plateFiles);
+      await renderRemainingBatches(preferredGl);
+    }
   } catch (error) {
     if (signal?.aborted || preferredGl === 'swangle' || isNonGlRenderError(error)) throw error;
     await collectCompletedOverlayPlates(platesDir, plateFiles);
@@ -487,23 +516,24 @@ async function renderOverlayPlates({ overlayState, plan, platesDir, onPhaseProgr
     console.warn(`[render] overlay plates GL (${preferredGl}) failed; falling back to swangle for ${remainingFrames ? remainingFrames.length : 'remaining'} frames: ${error instanceof Error ? error.message : String(error)}`);
     glFallback = true;
     activeGl = 'swangle';
-    await withAbortableCompositionSelection({
-      signal,
-      glBackend: 'swangle',
-      selectionOptions: selectionCommon,
-      run: async (composition, browser) => {
-        if (!computedSpans) {
+    if (!computedSpans) {
+      await withAbortableCompositionSelection({
+        signal,
+        glBackend: 'swangle',
+        selectionOptions: selectionCommon,
+        run: async (composition, browser) => {
           const captionSummary = plan.hasCaptions ? composition.props?.__overlayCaptionInfo ?? null : null;
           const mgSummary = hasMg ? composition.props?.__overlayMgInfo ?? null : null;
           const sparse = buildSparseOverlayPlan(overlayState, plan.rangeStart, plan.rangeEnd, captionSummary, excludeRanges, mgSummary);
           computedSpans = sparse.spans;
           framesToRender = sparse.framesToRender;
-        }
-        const pending = framesToRender.filter((f) => !plateFiles.has(f));
-        if (!pending.length) return;
-        await renderFrameList(composition, browser, pending, 'swangle', plateFiles.size, framesToRender.length);
-      },
-    });
+          const firstBatch = framesToRender.slice(0, OVERLAY_PLATE_BROWSER_BATCH);
+          await renderFrameList(composition, browser, firstBatch, 'swangle', 0, framesToRender.length);
+        },
+      });
+      await collectCompletedOverlayPlates(platesDir, plateFiles);
+    }
+    await renderRemainingBatches('swangle');
   }
 
   signal?.throwIfAborted();

@@ -3,14 +3,14 @@ import { pictureAnimationProgress, pictureAnimationTiming } from '../../shared/p
 
 export const PICTURE_ANIMATIONS = [
   { id: 'none', label: '无' }, { id: 'fade', label: '淡入／淡出' },
-  { id: 'push-left', label: '左侧推入／退出' }, { id: 'push-right', label: '右侧推入／退出' },
-  { id: 'slide-up', label: '下方滑入／退出' }, { id: 'slide-down', label: '上方滑入／退出' },
-  { id: 'zoom', label: '缩放显现／收起' }, { id: 'whip', label: '甩入／甩出' },
+  { id: 'push-left', label: '左侧推入／向左推出' }, { id: 'push-right', label: '右侧推入／向右推出' },
+  { id: 'slide-up', label: '下方滑入／向下滑出' }, { id: 'slide-down', label: '上方滑入／向上滑出' },
+  { id: 'zoom', label: '缩放显现／收起' }, { id: 'whip', label: '甩入／向右甩出' },
   { id: 'zoom-out', label: '拉远显现／放大退出' },
   { id: 'spin-left', label: '左旋入场／左旋退出' }, { id: 'spin-right', label: '右旋入场／右旋退出' },
   { id: 'pop', label: '弹入／弹出' }, { id: 'blur', label: '柔焦显现／柔焦消失' },
-  { id: 'whip-left', label: '左甩入／左甩出' },
-  { id: 'whip-up', label: '向上甩入／向上甩出' }, { id: 'whip-down', label: '向下甩入／向下甩出' },
+  { id: 'whip-left', label: '左甩入／向左甩出' },
+  { id: 'whip-up', label: '向上甩入／向下甩出' }, { id: 'whip-down', label: '向下甩入／向上甩出' },
 ] as const;
 export type PictureAnimation = typeof PICTURE_ANIMATIONS[number]['id'];
 
